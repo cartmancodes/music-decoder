@@ -161,7 +161,7 @@ def poprap_song(
 # ---- Drums -----------------------------------------------------------------
 
 
-def _is_drum_bar(section: PopRapSection, b: int) -> bool:
+def is_drum_bar(section: PopRapSection, b: int) -> bool:
     if section.drums == "full":
         return True
     return section.drums == "drop" and b != section.bars - 1
@@ -202,7 +202,7 @@ def drum_hits(
     for section in song.sections:
         for b in range(section.bars):
             bar_start = (section.start_bar + b) * bar_s
-            drum_bar = _is_drum_bar(section, b)
+            drum_bar = is_drum_bar(section, b)
             if drum_bar:
                 steps = cfg.kick_steps_even if b % 2 == 0 else cfg.kick_steps_odd
                 root = song.parts.bar_roots[song.pass_bar(b)]
