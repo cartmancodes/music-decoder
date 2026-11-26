@@ -231,10 +231,17 @@ def run_qc(
     ffmpeg: Path | None = None,
     drum_grid: Literal["8th", "16th"] = "8th",
     check_beat_jitter: bool = True,
+    section_joins: Literal["bar", "first_beat"] = "bar",
 ) -> QcReport:
     """Every acceptance check for a finished master. With ``check_beat_jitter``
     off the beat jitter is reported but not checked (the pop-rap style: a beat
-    tracker is unreliable on half-time trap, and the drum grid covers timing)."""
+    tracker is unreliable on half-time trap, and the drum grid covers timing).
+
+    ``section_joins`` says how a section's end is held against the next one. With
+    ``"bar"`` its last beat and the next section's first beat are each compared
+    with the section's last bar. With ``"first_beat"`` (the boom-bap beat, whose
+    beat 4 is a lone snare and beat 1 kick plus bass) the last beat is only
+    reported, and the next first beat is compared with beat 1 of the last bar."""
     checks: list[Check] = []
 
     def add(name: str, passed: bool | None, value: str, expected: str) -> None:
@@ -387,7 +394,11 @@ def run_qc(
         if reference_bar <= 0.0:
             continue
         last = dsp.rms(x[end - beat : end]) / reference_bar
-        nxt = dsp.rms(x[end : end + beat]) / reference_bar
+        if section_joins == "first_beat":
+            downbeat = dsp.rms(x[end - bar : end - bar + beat])
+            nxt = dsp.rms(x[end : end + beat]) / downbeat if downbeat > 0.0 else 0.0
+        else:
+            nxt = dsp.rms(x[end : end + beat]) / reference_bar
         last_shown.append(f"{last:.2f}")
         first_shown.append(f"{nxt:.2f}")
         # Only where the groove carries on must the level carry on too. A drop bar is a
@@ -395,18 +406,24 @@ def run_qc(
         if song.sections[i].drums in grooves and song.sections[i + 1].drums in (*grooves, "drop"):
             last_ok &= _between(last, cfg.last_beat_ratio)
             first_ok &= _between(nxt, cfg.first_beat_ratio)
-    add(
-        "last beat of a section vs its last bar",
-        last_ok,
-        ", ".join(last_shown),
-        f"{cfg.last_beat_ratio[0]}-{cfg.last_beat_ratio[1]} where the groove continues",
-    )
-    add(
-        "next section's first beat vs that bar",
-        first_ok,
-        ", ".join(first_shown),
-        f"{cfg.first_beat_ratio[0]}-{cfg.first_beat_ratio[1]} where the groove continues",
-    )
+    first_range = f"{cfg.first_beat_ratio[0]}-{cfg.first_beat_ratio[1]}"
+    if section_joins == "first_beat":
+        add(
+            "last beat of a section vs its last bar",
+            None,
+            ", ".join(last_shown),
+            "not checked: the boom-bap beat's last bar is lighter by design",
+        )
+        first_expected = f"{first_range} vs beat 1 of the last bar, where the groove continues"
+    else:
+        add(
+            "last beat of a section vs its last bar",
+            last_ok,
+            ", ".join(last_shown),
+            f"{cfg.last_beat_ratio[0]}-{cfg.last_beat_ratio[1]} where the groove continues",
+        )
+        first_expected = f"{first_range} where the groove continues"
+    add("next section's first beat vs that bar", first_ok, ", ".join(first_shown), first_expected)
 
     verse = np.concatenate([x[spans[i][0] : spans[i][1]] for i in song.verse_sections])
     bands = octave_band_levels(
