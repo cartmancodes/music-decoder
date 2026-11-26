@@ -327,11 +327,21 @@ def read_composer_parts(
     )
 
 
+RETIME_MIN_BPM = 40.0  # the range a take may be re-timed into
+RETIME_MAX_BPM = 240.0
+
+
 def retime_parts(parts: ComposerParts, tempo_bpm: float) -> ComposerParts:
     """``parts`` played at ``tempo_bpm``: every note's start and end scaled to the new
     beat, so each keeps its pitch and its place in the bar. Nothing else changes."""
     if tempo_bpm <= 0:
         raise ProductionError(f"tempo must be positive, got {tempo_bpm}")
+    # Also catches inf and nan; a typo like 8 would otherwise render for an hour.
+    if not RETIME_MIN_BPM <= tempo_bpm <= RETIME_MAX_BPM:
+        raise ProductionError(
+            f"tempo must be between {RETIME_MIN_BPM:.0f} and {RETIME_MAX_BPM:.0f} BPM,"
+            f" got {tempo_bpm}"
+        )
     beat = 60.0 / tempo_bpm
     k = beat / parts.beat_s
 

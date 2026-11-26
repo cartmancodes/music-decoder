@@ -504,8 +504,8 @@ ceiling, and checked.
 - `--beat` — the pop-rap beat: `trap` (default) or `boom-bap` (see
   [Boom-bap beat](#boom-bap-beat)). Ignored by the boom-bap style.
 - `--tempo` — pop-rap only: play the take at this tempo (BPM). Every note
-  keeps its pitch and its place in the bar; only time is scaled. A usage
-  error with `--style boom-bap`.
+  keeps its pitch and its place in the bar; only time is scaled. 40-240
+  BPM. A usage error with `--style boom-bap`.
 - `--samples-dir` — where samples are kept (default
   `<data_dir>/samples`, or `MUSIC_DECODER_SAMPLES_DIR`). Pop-rap uses
   samples only for the piano lead.

@@ -421,3 +421,19 @@ def test_poprap_song_retime_keeps_bars_and_roots(tmp_path):
     assert fast.parts.bar_roots == plain.parts.bar_roots
     assert fast.sections == plain.sections
     assert [n.pitch for n in fast.parts.melody] == [n.pitch for n in plain.parts.melody]
+
+
+@pytest.mark.parametrize("tempo", [float("inf"), float("nan"), 8.0, 39.9, 240.1, 880.0])
+def test_retime_rejects_tempi_outside_40_to_240(tmp_path, tempo):
+    """A typo (``--tempo 8``) must not start a render ten times the song's length."""
+    from music_decoder.productionize.song import ProductionError, retime_parts
+
+    with pytest.raises(ProductionError, match="tempo must be between 40 and 240 BPM"):
+        retime_parts(_parts_at(tmp_path), tempo)
+
+
+@pytest.mark.parametrize("tempo", [40.0, 240.0])
+def test_retime_accepts_the_range_ends(tmp_path, tempo):
+    from music_decoder.productionize.song import retime_parts
+
+    assert retime_parts(_parts_at(tmp_path), tempo).beat_s == pytest.approx(60.0 / tempo)

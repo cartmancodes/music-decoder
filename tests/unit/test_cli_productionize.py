@@ -245,3 +245,14 @@ def test_beat_is_ignored_by_the_boom_bap_style(tmp_path):
 def test_help_lists_beat_and_tempo():
     r = CliRunner().invoke(main, ["productionize", "--help"])
     assert "--beat [trap|boom-bap]" in r.output and "--tempo" in r.output
+
+
+def test_a_mistyped_tempo_is_an_error_without_a_traceback(tmp_path):
+    with mock.patch("music_decoder.cli.main.productionize") as p:
+        p.side_effect = ProductionError("tempo must be between 40 and 240 BPM, got inf")
+        r = CliRunner().invoke(
+            main, ["productionize", "take", "--out", str(tmp_path), "--style", "pop-rap",
+                   "--tempo", "inf"],
+        )  # fmt: skip
+    assert r.exit_code == 1
+    assert "tempo must be between 40 and 240 BPM" in r.output and "Traceback" not in r.output
