@@ -26,6 +26,7 @@ VerseMelody = Literal["full", "skeleton", "guide_line"]
 EqKind = Literal["peak", "low_shelf", "high_shelf"]
 ProductionStyle = Literal["boom-bap", "pop-rap"]
 PopRapLead = Literal["guitar", "synth", "piano"]
+PopRapBeat = Literal["trap", "boom-bap"]
 
 
 # ---- Grid and form ---------------------------------------------------------
@@ -864,10 +865,62 @@ class PopRapMixConfig:
 
 
 @dataclass(frozen=True)
+class BoomBapBeatConfig:
+    """The pop-rap boom-bap beat: every number measured on the second reference
+    (youtube tTA4d3__n28, 88 bpm) and copied from ``spikes/boombap-beat``."""
+
+    # The groove, in 16th steps: kick on 1 and a double into 3, snare on 2 and 4,
+    # next to no hats (18-29 dB under the snare).
+    kick_steps: tuple[int, ...] = (0, 7, 8)
+    snare_steps: tuple[int, ...] = (4, 12)
+    snare_gain: float = 0.8
+    hat_steps: tuple[int, ...] = (2, 6, 10, 14)
+    hat_gain: float = 0.07
+    crash_gain: float = 0.35  # of the trap crash's level
+    # The reference's intro is 4 bars: 8th hats from bar 2, the bass from bar 1.
+    intro_bars: int = 4
+    intro_hats_from_bar: int = 2
+    intro_hat_gain: float = 0.3
+    # The bass: one held root per bar (beat 1, cut on the snare), folded into
+    # G1-F#2 (the reference sits on B1, 62 Hz); a pickup into every second bar
+    # and a two-note walk down once in four.
+    bass_low: int = 31
+    bass_steps: int = 4
+    intro_bass_gain: float = 0.8
+    pickup_step: int = 14
+    walk_step: int = 12
+    note_steps: int = 2  # length of a pickup or walk note
+    bass_harmonics_db: tuple[float, ...] = (0.0, -5.0, -17.0, -24.0, -23.0, -32.0)
+    bass_attack_s: float = 0.02
+    bass_release_s: float = 0.012
+    bass_glide_s: float = 0.03
+    # The music ducks less than under the trap beat (0.55).
+    sidechain_depth: float = 0.4
+    # The reference's balance: drums lead, bass 1 dB under them, the tune about
+    # 3.5 dB under, the rest 12-17 dB under. The guitar and synth leads keep their
+    # trap relation to the drums. The soft limit sits at 5x RMS: 2.6 flattens the kick.
+    mix: PopRapMixConfig = PopRapMixConfig(
+        drums_dbfs=-14.0,
+        sub_dbfs=-15.0,
+        pad_dbfs=-26.0,
+        pluck_dbfs=-27.0,
+        fx_dbfs=-31.0,
+        lead_guitar_dbfs=-17.5,
+        lead_synth_dbfs=-16.0,
+        lead_piano_dbfs=-17.5,
+        peak_ratio=5.0,
+        drums_plate_send=0.03,
+    )
+    # At the trap's -10.5 the limiter takes 4 dB off the kicks; at -12 under 1 dB.
+    target_lufs: float = -12.0
+
+
+@dataclass(frozen=True)
 class PopRapConfig:
     """Every number of the pop-rap style. Defaults are the spike's take A."""
 
     lead: PopRapLead = "guitar"
+    beat: PopRapBeat = "trap"
     seed: int = 1871
     form: PopRapFormConfig = PopRapFormConfig()
     drums: TrapDrumsConfig = TrapDrumsConfig()
@@ -879,6 +932,8 @@ class PopRapConfig:
     piano_lead: PianoConfig = PianoConfig()
     lead_bus: LeadBusConfig = LeadBusConfig()
     mix: PopRapMixConfig = PopRapMixConfig()
+    # The boom-bap beat's numbers; used only with ``beat="boom-bap"``.
+    boombap: BoomBapBeatConfig = BoomBapBeatConfig()
     # MP3 guard: re-master with a lower ceiling while the MP3's true peak is
     # within this many dB of the delivery ceiling (or above it).
     mp3_guard_margin_db: float = 0.1

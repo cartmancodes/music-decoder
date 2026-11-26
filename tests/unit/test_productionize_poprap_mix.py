@@ -287,3 +287,27 @@ def test_piano_lead_doubles_hook_2_on_a_second_piano(tmp_path):
         return _energy(lead, hooks[1]) / _energy(lead, hooks[0])
 
     assert hook2_over_hook1(0.35) > 1.2 * hook2_over_hook1(0.0)
+
+
+def _digest(x):
+    import hashlib
+
+    return hashlib.sha256(np.ascontiguousarray(x, dtype=np.float64).tobytes()).hexdigest()[:16]
+
+
+# Recorded on master (c9a90cf) before the boom-bap beat: the trap beat must not change.
+TRAP_DIGESTS = {
+    "mix": "1fc011deaed60b40",
+    "drums": "b750c08beb9bd3a3",
+    "808": "2daadd111ccf225b",
+    "pad": "e254119eacde02dd",
+    "pluck": "8e447b7481d0f495",
+    "fx": "2ab42b6aff909cbc",
+    "lead": "6b173c98dd84ae84",
+}
+
+
+def test_trap_render_is_unchanged(rendered):
+    _, result = rendered
+    digests = {"mix": _digest(result.mix)} | {k: _digest(v) for k, v in result.stems.items()}
+    assert digests == TRAP_DIGESTS
