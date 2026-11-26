@@ -279,7 +279,7 @@ def test_first_beat_joins_report_last_beat_unjudged(tmp_path):
     assert last.passed is None
     assert last.expected == "not checked: the boom-bap beat's last bar is lighter by design"
     assert first.passed is True
-    assert first.expected == "0.9-1.1 vs beat 1 of the last bar, where the groove continues"
+    assert first.expected == "0.75-1.1 vs beat 1 of the last bar, where the groove continues"
     assert [float(v) for v in first.value.split(", ")] == pytest.approx([1.0, 1.0], abs=0.1)
 
 
@@ -307,3 +307,18 @@ def test_bar_joins_are_unchanged(tmp_path):
     assert last.expected == "0.85-1.05 where the groove continues"
     assert first.expected == "0.9-1.1 where the groove continues"
     assert last == _join_rows(tmp_path, body, section_joins="bar")[0]
+
+
+@pytest.mark.parametrize(("scale", "passed"), [(0.82, True), (0.65, False)])
+def test_first_beat_join_floor_is_0_75(tmp_path, scale, passed):
+    """Decided by the user (2026-11-26): the boom-bap beat's join passes from 0.75, as
+    the melody stopping at the verse takes up to ~1.7 dB off its first beat."""
+    assert QcConfig().downbeat_join_ratio == (0.75, 1.1)
+    assert QcConfig().first_beat_ratio == (0.9, 1.1)  # the trap beat and boom-bap keep theirs
+    song = _Timeline("full")
+    body, beat = _downbeat_groove(song)
+    for i in (1, 2):
+        start = song.section_span(i)[0]
+        body[start : start + beat] *= scale
+    _, first = _join_rows(tmp_path, body, section_joins="first_beat")
+    assert first.passed is passed, first.value

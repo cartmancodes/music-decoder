@@ -133,7 +133,7 @@ For the boom-bap beat only (the trap beat and the boom-bap style keep today's ch
   beat's last bar is lighter by design").
 - **"next section's first beat vs that bar": still judged, but against the same beat one bar
   earlier.** The next section's first beat is compared with beat 1 of the section's last bar, in
-  the same range, 0.9-1.1. On the spike's renders this reads 0.90 and 0.93 (the reviewer's
+  0.75-1.1 (first written as 0.9-1.1; lowered by the user, see "Decided by the user"). On the spike's renders this reads 0.90 and 0.93 (the reviewer's
   measurement). A test where that beat is silenced must fail the check.
 
 A failed check makes `productionize` exit with an error, so every acceptance render must pass. If
@@ -206,6 +206,11 @@ Unit tests, written first, cover:
   and 126).
 - The last-beat check is reported, not judged, for this beat ("Report, don't fail").
 - The kept Hisaab melody is a test song ("use this for testing").
+- The first-beat join check passes from 0.75 for this beat ("Lower floor to 0.75"). The built
+  feature read 0.85-0.93 at the hook 1 -> verse join on the test songs: the drums and bass carry
+  on (+0.3, 0.0 dB), but the piano melody stops at the verse (-14 to -39 dB) and the pluck dips
+  (-7 to -9 dB). The range is `QcConfig.downbeat_join_ratio = (0.75, 1.1)`; the trap beat and the
+  boom-bap style keep 0.9-1.1.
 
 ## Calls to check (mine)
 

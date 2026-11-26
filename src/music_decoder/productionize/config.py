@@ -698,6 +698,10 @@ class QcConfig:
     beat_jitter_max_s: float = 0.008
     last_beat_ratio: tuple[float, float] = (0.85, 1.05)
     first_beat_ratio: tuple[float, float] = (0.9, 1.1)
+    # The boom-bap beat's joins, against beat 1 of the last bar (decided by the user,
+    # 2026-11-26): the drums and bass carry on, but the melody stopping at the verse
+    # takes up to ~1.7 dB off the first beat (0.85-0.93 on the test songs).
+    downbeat_join_ratio: tuple[float, float] = (0.75, 1.1)
     drum_grid_tolerance_s: float = 0.003
     octave_centres_hz: tuple[float, ...] = (
         31.25,

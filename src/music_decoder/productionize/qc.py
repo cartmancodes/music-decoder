@@ -241,7 +241,8 @@ def run_qc(
     ``"bar"`` its last beat and the next section's first beat are each compared
     with the section's last bar. With ``"first_beat"`` (the boom-bap beat, whose
     beat 4 is a lone snare and beat 1 kick plus bass) the last beat is only
-    reported, and the next first beat is compared with beat 1 of the last bar."""
+    reported, and the next first beat is compared with beat 1 of the last bar, in
+    ``cfg.downbeat_join_ratio``."""
     checks: list[Check] = []
 
     def add(name: str, passed: bool | None, value: str, expected: str) -> None:
@@ -388,6 +389,7 @@ def run_qc(
     last_ok, first_ok = True, True
     last_shown, first_shown = [], []
     grooves = ("light", "full")
+    first_ratio = cfg.downbeat_join_ratio if section_joins == "first_beat" else cfg.first_beat_ratio
     for i in range(len(song.sections) - 1):
         _, end = spans[i]
         reference_bar = dsp.rms(x[end - bar : end])
@@ -405,8 +407,8 @@ def run_qc(
         # break at the section's own end but carries the groove at its start.
         if song.sections[i].drums in grooves and song.sections[i + 1].drums in (*grooves, "drop"):
             last_ok &= _between(last, cfg.last_beat_ratio)
-            first_ok &= _between(nxt, cfg.first_beat_ratio)
-    first_range = f"{cfg.first_beat_ratio[0]}-{cfg.first_beat_ratio[1]}"
+            first_ok &= _between(nxt, first_ratio)
+    first_range = f"{first_ratio[0]}-{first_ratio[1]}"
     if section_joins == "first_beat":
         add(
             "last beat of a section vs its last bar",

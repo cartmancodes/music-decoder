@@ -1047,7 +1047,8 @@ the numbers of a reference rap track (88 bpm). Everything else of pop-rap
   limiter into the kicks).
 - **Checks:** the "last beat of a section" check is reported but not
   judged, because this beat's last beat is a lone snare by design. The next
-  section's first beat is compared with beat 1 of the bar before it.
+  section's first beat is compared with beat 1 of the bar before it and must
+  be 0.75-1.1 of it (the melody stopping at the verse takes a little off).
 - **Tempo:** it was built at 88 bpm; `--tempo` plays a faster or slower
   take there.
 
