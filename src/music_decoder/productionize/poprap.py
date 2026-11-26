@@ -22,7 +22,12 @@ from music_decoder.productionize.config import (
     TrapDrumsConfig,
     beat_config,
 )
-from music_decoder.productionize.song import ComposerParts, NoteEvent, read_composer_parts
+from music_decoder.productionize.song import (
+    ComposerParts,
+    NoteEvent,
+    read_composer_parts,
+    retime_parts,
+)
 from music_decoder.types import ChordSymbol, Scale
 
 PopRapDrums = Literal["none", "full", "drop"]  # "drop": full, but silent in the last bar
@@ -139,8 +144,13 @@ def poprap_song(
     scale: Scale | None = None,
     title: str = "Composition (Instrumental)",
     key: str = "",
+    retime_bpm: float | None = None,
 ) -> PopRapSong:
-    """Lay a composer MIDI file (one pass over its progression) over the pop-rap form."""
+    """Lay a composer MIDI file (one pass over its progression) over the pop-rap form.
+
+    ``tempo_bpm`` is the file's own tempo (the grid its notes are read on);
+    ``retime_bpm`` then plays the notes at another tempo (:func:`retime_parts`).
+    """
     parts = read_composer_parts(
         midi_path,
         tempo_bpm=tempo_bpm,
@@ -149,6 +159,8 @@ def poprap_song(
         key=key,
         arrange=ComposerArrangeConfig(),
     )
+    if retime_bpm is not None:
+        parts = retime_parts(parts, retime_bpm)
     return PopRapSong(
         title=title,
         key=key,

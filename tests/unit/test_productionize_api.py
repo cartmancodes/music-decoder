@@ -490,3 +490,93 @@ def test_poprap_piano_needs_no_guitar(composition_dir, tmp_path, monkeypatch):
         check=False,
     )
     assert result.wav_path.is_file()
+
+
+POPRAP_BOOMBAP = replace(POPRAP_PIANO, poprap=replace(POPRAP_PIANO.poprap, beat="boom-bap"))
+
+
+def _spy_master_and_qc(monkeypatch):
+    from music_decoder.productionize import api
+
+    seen: dict[str, list] = {"target_lufs": [], "joins": [], "qc_target": []}
+    real_master, real_qc = api.master, api.run_qc
+
+    def master_spy(mix, cfg, sr):
+        seen["target_lufs"].append(cfg.target_lufs)
+        return real_master(mix, cfg, sr)
+
+    def qc_spy(*args, **kwargs):
+        seen["joins"].append(kwargs.get("section_joins", "bar"))
+        seen["qc_target"].append(args[5].target_lufs)
+        return real_qc(*args, **kwargs)
+
+    monkeypatch.setattr(api, "master", master_spy)
+    monkeypatch.setattr(api, "run_qc", qc_spy)
+    return seen
+
+
+def _render_piano(composition_dir, tmp_path, config, **kw):
+    from tests.productionize_helpers import fake_lead_store
+
+    song = resolve_poprap_song(
+        composition_dir, cfg=config.poprap, progression=PROGRESSION, tempo_bpm=kw.get("tempo_bpm")
+    )
+    fake_lead_store(tmp_path / "samples", song)
+    return productionize(
+        composition_dir,
+        out_dir=tmp_path / "out",
+        config=config,
+        progression=PROGRESSION,
+        samples_dir=tmp_path / "samples",
+        **kw,
+    )
+
+
+@needs_ffmpeg
+def test_api_boombap_beat_masters_at_minus_12_and_uses_first_beat_joins(
+    composition_dir, tmp_path, monkeypatch
+):
+    seen = _spy_master_and_qc(monkeypatch)
+    result = _render_piano(composition_dir, tmp_path, POPRAP_BOOMBAP, tempo_bpm=88.0)
+    assert set(seen["target_lufs"]) == {-12.0}
+    assert seen["joins"] == ["first_beat"]
+    assert seen["qc_target"] == [-12.0]
+    assert result.metadata["beat"] == "boom-bap"
+    assert result.metadata["tempo_bpm"] == pytest.approx(88.0)
+    assert result.metadata["sections"][0] == "Intro"
+    assert result.qc is not None
+    row = {c.name: c for c in result.qc.checks}["last beat of a section vs its last bar"]
+    assert row.passed is None
+
+
+@needs_ffmpeg
+def test_api_trap_keeps_master_and_joins(composition_dir, tmp_path, monkeypatch):
+    seen = _spy_master_and_qc(monkeypatch)
+    result = _render_piano(composition_dir, tmp_path, POPRAP_PIANO)
+    assert set(seen["target_lufs"]) == {-10.5}
+    assert seen["joins"] == ["bar"]
+    assert result.metadata["beat"] == "trap"
+    assert result.metadata["tempo_bpm"] == pytest.approx(92.0, abs=0.01)  # the file stores 92.0001
+
+
+def test_api_tempo_with_boombap_style_raises(tmp_path):
+    with pytest.raises(ProductionError, match="tempo_bpm is for the pop-rap style"):
+        productionize(tiny_song(), out_dir=tmp_path / "out", tempo_bpm=88.0)
+    assert not (tmp_path / "out").exists()
+
+
+@needs_ffmpeg
+def test_api_boom_bap_style_metadata_has_no_beat(tmp_path):
+    song = tiny_song()
+    fake_store(tmp_path / "samples", song)
+    result = productionize(
+        song, out_dir=tmp_path / "out", samples_dir=tmp_path / "samples", check=False
+    )
+    assert result.metadata["beat"] is None
+
+
+def test_resolve_poprap_song_retimes(composition_dir):
+    song = resolve_poprap_song(
+        composition_dir, cfg=PopRapConfig(), progression=PROGRESSION, tempo_bpm=88.0
+    )
+    assert song.grid.tempo_bpm == pytest.approx(88.0)

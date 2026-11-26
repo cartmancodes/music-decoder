@@ -354,3 +354,70 @@ def test_fingerstyle_bars_keep_their_chord_tones_in_productionize(
             n.pitch % 12 for n in song.piano if t0 - snap <= n.start_s < t0 + song.grid.bar_s - snap
         }
         assert essential_pcs(chord) <= heard, (labels, bar)
+
+
+def _parts_at(tmp_path, tempo=120.0):
+    progression = [ChordSymbol.parse(c) for c in ("Am", "F", "C", "G")]
+    arr = arrange(Scale("A", "minor"), progression, tempo_bpm=tempo, seed=7)
+    midi = tmp_path / "composition.mid"
+    build_midi(
+        melody=arr.melody,
+        voicings=arr.voicings,
+        bars_per_chord=1,
+        tempo_bpm=tempo,
+        style="fingerstyle",
+        accompaniment=arr.accompaniment,
+        out_path=midi,
+    )
+    return read_composer_parts(midi, progression=progression, scale=Scale("A", "minor"))
+
+
+def test_retime_scales_note_times_and_keeps_pitches(tmp_path):
+    from music_decoder.productionize.song import retime_parts
+
+    parts = _parts_at(tmp_path)
+    out = retime_parts(parts, 88.0)
+    assert out.beat_s == pytest.approx(60.0 / 88.0)
+    k = 120.0 / 88.0
+    for old, new in ((parts.melody, out.melody), (parts.accompaniment, out.accompaniment)):
+        assert len(old) == len(new) > 0
+        for a, b in zip(old, new, strict=True):
+            assert (b.pitch, b.velocity) == (a.pitch, a.velocity)
+            assert b.start_s == pytest.approx(a.start_s * k)
+            assert b.end_s == pytest.approx(a.end_s * k)
+    assert out.n_bars == parts.n_bars
+    assert out.bar_roots == parts.bar_roots
+    assert out.harmonies == parts.harmonies
+    assert out.voicings == parts.voicings
+    assert (out.chords, out.root_pcs, out.home) == (parts.chords, parts.root_pcs, parts.home)
+
+
+def test_retime_to_own_tempo_is_identity(tmp_path):
+    from music_decoder.productionize.song import retime_parts
+
+    parts = _parts_at(tmp_path)
+    assert retime_parts(parts, 120.0) == parts
+
+
+@pytest.mark.parametrize("tempo", [0.0, -88.0])
+def test_retime_rejects_zero_and_negative_tempo(tmp_path, tempo):
+    from music_decoder.productionize.song import ProductionError, retime_parts
+
+    with pytest.raises(ProductionError, match="tempo must be positive"):
+        retime_parts(_parts_at(tmp_path), tempo)
+
+
+def test_poprap_song_retime_keeps_bars_and_roots(tmp_path):
+    from music_decoder.productionize.config import PopRapConfig
+    from music_decoder.productionize.poprap import poprap_song
+
+    _parts_at(tmp_path)  # writes the file
+    midi = tmp_path / "composition.mid"
+    progression = [ChordSymbol.parse(c) for c in ("Am", "F", "C", "G")]
+    plain = poprap_song(midi, cfg=PopRapConfig(), progression=progression)
+    fast = poprap_song(midi, cfg=PopRapConfig(), progression=progression, retime_bpm=88.0)
+    assert fast.grid.tempo_bpm == pytest.approx(88.0)
+    assert fast.parts.n_bars == plain.parts.n_bars
+    assert fast.parts.bar_roots == plain.parts.bar_roots
+    assert fast.sections == plain.sections
+    assert [n.pitch for n in fast.parts.melody] == [n.pitch for n in plain.parts.melody]
