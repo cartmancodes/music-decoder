@@ -148,3 +148,29 @@ def test_boombap_beat_config_defaults():
     assert m.bright_lowpass_hz == PopRapMixConfig().bright_lowpass_hz
     assert PopRapConfig().beat == "trap"
     assert PopRapConfig().boombap == b
+
+
+def test_beat_config_trap_is_identity():
+    from music_decoder.productionize.config import PopRapConfig, beat_config
+
+    cfg = PopRapConfig()
+    assert beat_config(cfg) is cfg
+
+
+def test_beat_config_boombap_sets_intro_mix_and_sidechain_only():
+    from music_decoder.productionize.config import PopRapConfig, PopRapFormConfig, beat_config
+
+    form = PopRapFormConfig(section_target_bars=8, outro_bars=1, intro_bars=2)
+    cfg = PopRapConfig(beat="boom-bap", form=form)
+    out = beat_config(cfg)
+    assert out.form == dataclasses.replace(form, intro_bars=4, intro_hats_from_bar=2)
+    assert out.mix == cfg.boombap.mix
+    assert out.drums == dataclasses.replace(cfg.drums, sidechain_depth=0.4)
+    assert dataclasses.replace(out, form=form, mix=cfg.mix, drums=cfg.drums) == cfg
+
+
+def test_beat_config_is_idempotent():
+    from music_decoder.productionize.config import PopRapConfig, beat_config
+
+    once = beat_config(PopRapConfig(beat="boom-bap"))
+    assert beat_config(once) == once

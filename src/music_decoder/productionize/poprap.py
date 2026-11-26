@@ -20,6 +20,7 @@ from music_decoder.productionize.config import (
     QcReference,
     SectionRole,
     TrapDrumsConfig,
+    beat_config,
 )
 from music_decoder.productionize.song import ComposerParts, NoteEvent, read_composer_parts
 from music_decoder.types import ChordSymbol, Scale
@@ -152,7 +153,7 @@ def poprap_song(
         title=title,
         key=key,
         grid=Grid(beat_s=parts.beat_s, bars_per_section=parts.n_bars),
-        sections=poprap_form(parts.n_bars, cfg.form),
+        sections=poprap_form(parts.n_bars, beat_config(cfg).form),
         parts=parts,
         source=f"composer file {midi_path.name}",
     )

@@ -940,6 +940,21 @@ class PopRapConfig:
     mp3_guard_attempts: int = 3
 
 
+def beat_config(cfg: PopRapConfig) -> PopRapConfig:
+    """The pop-rap config a render uses: ``cfg`` itself for the trap beat; for the
+    boom-bap beat, ``cfg`` with that beat's intro, bus levels and sidechain depth.
+    Applying it twice changes nothing."""
+    if cfg.beat == "trap":
+        return cfg
+    b = cfg.boombap
+    return replace(
+        cfg,
+        form=replace(cfg.form, intro_bars=b.intro_bars, intro_hats_from_bar=b.intro_hats_from_bar),
+        mix=b.mix,
+        drums=replace(cfg.drums, sidechain_depth=b.sidechain_depth),
+    )
+
+
 # ---- The whole recipe ------------------------------------------------------
 
 
