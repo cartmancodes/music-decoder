@@ -112,3 +112,31 @@ def test_poprap_render_passes_every_check(tmp_path, lead):
     drums_floor = 0.35 if lead == "synth" else 0.40
     assert drums_floor <= drums <= 0.60, f"drums share {drums:.3f}"
     assert 0.10 <= bass <= 0.25, f"808 share {bass:.3f}"
+
+
+def test_poprap_boombap_render_passes_every_check(tmp_path):
+    progression = [ChordSymbol.parse(c) for c in ("Am", "F", "C", "G")]
+    arr = arrange(Scale("A", "minor"), progression, tempo_bpm=120.0, seed=7)
+    midi = build_midi(
+        melody=arr.melody,
+        voicings=arr.voicings,
+        bars_per_chord=2,
+        tempo_bpm=120.0,
+        style="fingerstyle",
+        accompaniment=arr.accompaniment,
+        out_path=tmp_path / "composition.mid",
+    )
+    cfg = ProductionConfig(style="pop-rap", poprap=PopRapConfig(lead="piano", beat="boom-bap"))
+    result = productionize(
+        midi,
+        out_dir=tmp_path / "out",
+        progression=progression,
+        key="Am",
+        config=cfg,
+        tempo_bpm=88.0,
+    )
+    assert result.qc is not None
+    assert result.qc.passed, "\n" + result.qc.format()
+    checks = {c.name: c for c in result.qc.checks}
+    assert checks["last beat of a section vs its last bar"].passed is None
+    assert result.master.limiter_max_reduction_db <= 2.0
