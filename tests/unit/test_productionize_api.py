@@ -643,3 +643,85 @@ def test_resolve_poprap_song_retimes(composition_dir):
         composition_dir, cfg=PopRapConfig(), progression=PROGRESSION, tempo_bpm=88.0
     )
     assert song.grid.tempo_bpm == pytest.approx(88.0)
+
+
+# ---- One override rule for every composer input --------------------------------
+
+STYLES = ["boom-bap", "trap", "boom-bap-beat"]
+D_MINOR = [ChordSymbol.parse(c) for c in ("Dm", "Bb", "F", "C")]
+
+
+@pytest.fixture(scope="module")
+def am_take(tmp_path_factory):
+    """A real take: A minor, Am F C G, 92 bpm, written by compose()."""
+    from unittest import mock
+
+    from music_decoder.compose.api import compose
+
+    with mock.patch("music_decoder.compose.api.render_wav") as render:
+        render.side_effect = lambda midi_path, out_path: out_path.write_bytes(b"RIFFWAV")
+        return compose(
+            Scale("A", "minor"),
+            PROGRESSION,
+            tempo_bpm=92.0,
+            seed=7,
+            out_dir=tmp_path_factory.mktemp("am_takes"),
+        )
+
+
+def _resolve(source, style, **kw):
+    if style == "boom-bap":
+        return resolve_song(source, **kw)
+    beat = "boom-bap" if style == "boom-bap-beat" else "trap"
+    return resolve_poprap_song(source, cfg=PopRapConfig(beat=beat), **kw)
+
+
+def _home_and_roots(song, style):
+    """(home chord's root, each bar's bass root), as pitch classes."""
+    if style == "boom-bap":
+        tail = [n.pitch for n in song.piano if n.start_s >= song.tail_start_s - 1e-9]
+        return min(tail) % 12, tuple(r % 12 for r in song.bar_roots)
+    return song.parts.home.root, tuple(r % 12 for r in song.parts.bar_roots)
+
+
+@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {},
+        {"key": "Dm", "progression": D_MINOR},
+        {"key": "Dm"},
+        {"progression": D_MINOR},
+        {"key": "C major"},
+        {"key": "Bb"},
+        {"key": "Dm", "title": "X"},
+    ],
+    ids=["none", "key+chords", "key", "chords", "tag", "flat", "key+title"],
+)
+def test_every_input_kind_obeys_the_same_overrides(am_take, style, overrides):
+    from_take = _resolve(am_take, style, **overrides)
+    assert _resolve(am_take.midi_path.parent, style, **overrides) == from_take
+    assert _resolve(am_take.midi_path, style, **overrides) == from_take
+    assert _resolve(str(am_take.midi_path), style, **overrides) == from_take
+
+
+AM_ROOTS, DM_ROOTS = (9, 5, 0, 7), (2, 10, 5, 0)
+
+
+@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.parametrize(
+    ("overrides", "key", "title", "home", "roots"),
+    [
+        ({}, "Am", "Composition in A minor", 9, AM_ROOTS),
+        ({"key": "Dm", "progression": D_MINOR}, "Dm", "Composition in D minor", 2, DM_ROOTS),
+        ({"key": "Dm"}, "Dm", "Composition in D minor", 2, AM_ROOTS),
+        ({"progression": D_MINOR}, "Am", "Composition in A minor", 9, DM_ROOTS),
+        ({"key": "C major"}, "C major", "Composition in A minor", 9, AM_ROOTS),
+        ({"key": "Dm", "title": "X"}, "Dm", "X", 2, AM_ROOTS),
+    ],
+    ids=["none", "key+chords", "key", "chords", "tag", "key+title"],
+)
+def test_overrides_reharmonize_a_composition(am_take, style, overrides, key, title, home, roots):
+    song = _resolve(am_take, style, **overrides)
+    assert (song.key, song.title) == (key, title)
+    assert _home_and_roots(song, style) == (home, roots)

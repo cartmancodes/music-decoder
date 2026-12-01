@@ -807,9 +807,12 @@ def productionize(
 file. It is imported from `music_decoder.productionize`, not from the
 package root.
 
-For a `Composition` passed from Python, `key` and `progression` only set
-the MP3 tags, as before; the take's own metadata already supplies the
-scale and the progression.
+`key` and `progression` mean the same for a `Composition`, its take folder
+and its MIDI file, in both styles. Without them the take's own metadata
+supplies the scale and the progression. An explicit `progression` replaces
+the take's chords. A `key` that parses (`"Dm"`, `"Bb"`) replaces the take's
+scale, so it sets the home chord and the default title; one that does not
+(`"C major"`) is an MP3 tag only.
 
 ```python
 release = productionize(result, out_dir=Path("./release"), name="night_drive")
