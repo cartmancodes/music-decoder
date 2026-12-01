@@ -57,3 +57,59 @@ def test_setup_help_mentions_samples():
         ["bash", str(ROOT / "setup.sh"), "--help"], capture_output=True, text=True, check=True
     ).stdout
     assert "samples" in out
+
+
+# Stands in for python in the venv setup.sh builds: logs each pip call, downloads a tiny sdist.
+_FAKE_PYTHON = """#!/usr/bin/env bash
+echo "$*" >> "$PIP_LOG"
+while [[ $# -gt 0 ]]; do
+  if [[ $1 == --dest ]]; then tar -czf "$2/madmom-0.16.1.tar.gz" -C "$SDIST" madmom-0.16.1; fi
+  shift
+done
+"""
+
+
+def test_setup_installs_a_setuptools_that_still_has_pkg_resources(tmp_path):
+    """madmom imports pkg_resources, which setuptools 82.0.0 removed. Without it,
+    beats, chords and key silently fall back to weaker backends."""
+    import os
+    import shlex
+    import subprocess
+
+    from packaging.requirements import Requirement
+
+    for folder in ("madmom/audio", "madmom/features", "madmom/ml/nn"):
+        (tmp_path / "sdist" / "madmom-0.16.1" / folder).mkdir(parents=True)
+    bin_dir = tmp_path / "venv" / "bin"
+    bin_dir.mkdir(parents=True)
+    for name, text in {
+        "python": _FAKE_PYTHON,
+        "music-decoder": "#!/usr/bin/env bash\n",
+        "activate": f"export PATH={shlex.quote(str(bin_dir))}:$PATH\n",
+    }.items():
+        (bin_dir / name).write_text(text)
+        (bin_dir / name).chmod(0o755)
+    log = tmp_path / "pip.log"
+    subprocess.run(
+        ["bash", str(ROOT / "setup.sh"), "--no-system", "--no-models", "--python", "python"],
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "VENV_DIR": str(tmp_path / "venv"),
+            "PIP_LOG": str(log),
+            "SDIST": str(tmp_path / "sdist"),
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    installs = [c.split() for c in log.read_text().splitlines() if c.startswith("-m pip install")]
+    assert installs[-1][-1] == ".[dev]"  # the script ran to its last install
+    wanted = [(c, Requirement(a)) for c in installs for a in c if a.startswith("setuptools")]
+    assert wanted
+    for command, requirement in wanted:
+        assert "--upgrade" in command  # so a venv that already has 82+ is moved back
+        for good in ("77.0.3", "80.10.2", "81.0.0"):  # torch needs at least 77.0.3
+            assert requirement.specifier.contains(good), good
+        for bad in ("82.0.0", "82.0.1", "84.2.1"):
+            assert not requirement.specifier.contains(bad), bad
