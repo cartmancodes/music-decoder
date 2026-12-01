@@ -45,7 +45,6 @@ from music_decoder.progress import NullProgress, ProgressCallback
 from music_decoder.types import ChordSymbol, Composition
 
 COMPOSITION_MIDI = "composition.mid"
-RAW_MIX = "pro_raw.wav"
 
 
 @dataclass(frozen=True)
@@ -59,6 +58,18 @@ class Production:
     master: MasterReport
     qc: QcReport | None
     metadata: dict[str, Any] = field(default_factory=dict)
+
+
+def _check_name(name: str) -> None:
+    """Refuse a run name whose files another run could write: ``a`` writes
+    ``a_raw.wav`` and ``a_stem_drums.wav``, so no run may be called ``a_raw`` or
+    ``a_stem_drums``. Case is ignored, as macOS file names ignore it."""
+    last = Path(name).name.lower()
+    if last.endswith("_raw") or "_stem_" in last:
+        raise ProductionError(
+            f"the name {name!r} could overwrite another production's files: "
+            "a name must not end in '_raw' or contain '_stem_'"
+        )
 
 
 def _path_kwargs(
@@ -164,8 +175,11 @@ def productionize(
     tempo_bpm: float | None = None,
 ) -> Production:
     """Render ``source``, master it, and write ``<name>.wav`` (24-bit),
-    ``<name>.mp3`` (320 kbps), the float pre-master mix and one float stem per
-    element into ``out_dir``.
+    ``<name>.mp3`` (320 kbps), the float pre-master mix (``<name>_raw.wav``) and
+    one float stem per element (``<name>_stem_<element>.wav``) into ``out_dir``.
+    Runs with different names can share ``out_dir``; a run replaces the files of
+    an earlier run with its name. A ``name`` that ends in ``_raw`` or contains
+    ``_stem_`` is refused, because it could be another run's file.
 
     ``config.style`` picks the sound. Boom-bap (the default) renders real
     drums, bass, sampled piano and strings from a composer source or a ready
@@ -188,6 +202,7 @@ def productionize(
     boom-bap beat: its own drums, bass, levels and master loudness
     (``PopRapConfig.boombap``), and the section joins checked against beat 1.
     """
+    _check_name(name)
     cb: ProgressCallback = progress if progress is not None else NullProgress()
     cfg = config or ProductionConfig()
     if cfg.style == "pop-rap":
@@ -338,9 +353,9 @@ def _master_and_report(
     re-masters while the MP3's true peak is too close to the delivery ceiling;
     ``check_beat_jitter`` off (pop-rap) reports the jitter without checking it."""
     sr = song.grid.sample_rate
-    raw_mix_path = write_wav(out_dir / RAW_MIX, mix.mix, sr, subtype="FLOAT")
+    raw_mix_path = write_wav(out_dir / f"{name}_raw.wav", mix.mix, sr, subtype="FLOAT")
     stem_paths = {
-        stem: write_wav(out_dir / f"stem_{stem}.wav", audio, sr, subtype="FLOAT")
+        stem: write_wav(out_dir / f"{name}_stem_{stem}.wav", audio, sr, subtype="FLOAT")
         for stem, audio in mix.stems.items()
     }
 

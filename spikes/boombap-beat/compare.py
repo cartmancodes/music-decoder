@@ -50,9 +50,16 @@ def _band(x: np.ndarray, sr: int, lo: float, hi: float) -> np.ndarray:
     return out
 
 
-def measure(folder: Path, name: str, spans: dict[str, tuple[float, float]], step_s: float):
+def measure(
+    folder: Path,
+    name: str,
+    spans: dict[str, tuple[float, float]],
+    step_s: float,
+    stem_prefix: str = "",
+):
     stems = {
-        k: _mono(folder / f"stem_{k}.wav") for k in ("drums", "808", "lead", "pad", "pluck", "fx")
+        k: _mono(folder / f"{stem_prefix}stem_{k}.wav")
+        for k in ("drums", "808", "lead", "pad", "pluck", "fx")
     }
     sr = stems["drums"][1]
     out: dict[str, float] = {}
@@ -98,7 +105,8 @@ def main(argv: list[str]) -> int:
         if s.role in ("hook", "verse"):
             bars = s.bars - 1 if s.drums == "drop" else s.bars
             spans[s.name] = (s.start_bar * bar, (s.start_bar + bars) * bar)
-    new = measure(Path(new_dir), new_name, spans, song.grid.step_s)
+    # A production's stems carry its name; the spike's own render has plain ones.
+    new = measure(Path(new_dir), new_name, spans, song.grid.step_s, f"{new_name}_")
     old = measure(Path(spike_dir), spike_name, spans, song.grid.step_s)
     worst = 0.0
     for key, value in new.items():

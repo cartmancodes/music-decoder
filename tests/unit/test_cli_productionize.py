@@ -17,8 +17,8 @@ def _production(tmp_path: Path, *, passed: bool = True) -> Production:
     return Production(
         wav_path=tmp_path / "production.wav",
         mp3_path=tmp_path / "production.mp3",
-        raw_mix_path=tmp_path / "pro_raw.wav",
-        stem_paths={"drums": tmp_path / "stem_drums.wav"},
+        raw_mix_path=tmp_path / "production_raw.wav",
+        stem_paths={"drums": tmp_path / "production_stem_drums.wav"},
         master=MasterReport(-10.5, -1.93, 4.8, 2.0, 0.9, 2),
         qc=QcReport((Check("loudness (WAV)", passed, "-10.5 LUFS", "-10.5 +-0.3 LU"),)),
         metadata={"credits": ["Piano: Salamander Grand Piano V3 by Alexander Holm (CC BY 3.0)"]},

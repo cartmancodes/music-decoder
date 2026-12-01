@@ -2,6 +2,7 @@ import json
 import shutil
 from dataclasses import replace
 
+import numpy as np
 import pytest
 import soundfile as sf
 
@@ -108,7 +109,7 @@ def test_productionize_writes_master_mp3_mix_stems_and_report(tmp_path):
     assert master.duration == pytest.approx(song.body_s + 7.0 + 0.12, abs=1e-3)
     assert sf.info(str(result.mp3_path)).format == "MP3"
     assert sf.info(str(result.raw_mix_path)).subtype == "FLOAT"
-    assert result.raw_mix_path.name == "pro_raw.wav"
+    assert result.raw_mix_path.name == "tiny_raw.wav"
     assert set(result.stem_paths) == {
         "drums", "bass", "piano", "strings", "kick", "snare", "hats", "crash"
     }  # fmt: skip
@@ -141,6 +142,68 @@ def test_checks_can_be_skipped(tmp_path):
         song, out_dir=tmp_path / "out", samples_dir=tmp_path / "samples", check=False
     )
     assert result.qc is None and result.wav_path.name == "production.wav"
+
+
+def _audio(result):
+    paths = {"raw": result.raw_mix_path, **result.stem_paths}
+    return {k: sf.read(str(path), dtype="float32")[0] for k, path in paths.items()}
+
+
+@needs_ffmpeg
+def test_two_productions_share_a_folder(tmp_path):
+    out, samples_dir = tmp_path / "out", tmp_path / "samples"
+    song_a = tiny_song()
+    song_b = replace(song_a, bar_roots=(38, 38))
+    fake_store(samples_dir, song_a)
+
+    def render(song, name):
+        return productionize(song, out_dir=out, name=name, samples_dir=samples_dir, check=False)
+
+    a = render(song_a, "a")
+    before = _audio(a)
+    b = render(song_b, "b")
+    after, other = _audio(a), _audio(b)
+    assert all(np.array_equal(after[k], before[k]) for k in before)
+    assert not np.array_equal(other["bass"], before["bass"])
+    assert not np.array_equal(other["raw"], before["raw"])
+    for name, result in (("a", a), ("b", b)):
+        assert result.raw_mix_path == out / f"{name}_raw.wav"
+        for stem, path in result.stem_paths.items():
+            assert path == out / f"{name}_stem_{stem}.wav"
+    written = sorted(p.name for p in out.iterdir())
+    assert all(f.startswith(("a", "b")) for f in written)
+
+    again = render(song_b, "a")  # the same name replaces that name's files in place
+    assert sorted(p.name for p in out.iterdir()) == written
+    assert np.array_equal(_audio(again)["bass"], other["bass"])
+
+
+@pytest.mark.parametrize(
+    "name", ["x_raw", "x_stem_drums", "x_stem_808", "X_RAW", "x_Stem_bass", "sub/x_raw"]
+)
+@pytest.mark.parametrize("style", ["boom-bap", "pop-rap"])
+def test_names_that_would_collide_are_refused(composition_dir, tmp_path, monkeypatch, name, style):
+    """``x`` writes x_raw.wav and x_stem_drums.wav; no other run may be named so."""
+    from music_decoder.productionize import api
+    from music_decoder.productionize.samples import SampleStore
+
+    # Offline, and no render: a name let through must not download or play anything.
+    monkeypatch.setattr(api, "SampleStore", lambda root=None: SampleStore(root, download=False))
+    monkeypatch.setattr(api, "render_poprap_mix", lambda *a, **kw: pytest.fail("rendered"))
+    out = tmp_path / "out"
+    config = ProductionConfig(style=style)
+    with pytest.raises(ProductionError, match=name):
+        productionize(
+            composition_dir, out_dir=out, name=name, config=config, samples_dir=tmp_path / "none"
+        )
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("name", ["production", "raw", "my_raw_take", "a_stem", "stem_drums"])
+def test_ordinary_names_are_allowed(name):
+    from music_decoder.productionize import api
+
+    api._check_name(name)
 
 
 SHORT_FORM = replace(PopRapFormConfig(), intro_bars=2, section_target_bars=8, outro_bars=1)
@@ -223,7 +286,7 @@ def test_poprap_production_writes_master_mp3_stems_and_report(composition_dir, t
     )
     assert result.wav_path.is_file() and result.mp3_path.is_file()
     assert set(result.stem_paths) == set(POPRAP_STEMS)
-    assert result.stem_paths["808"].name == "stem_808.wav"
+    assert result.stem_paths["808"].name == "rap_stem_808.wav"
     assert stages[-3:] == ["master", "export", "checks"]
     assert result.metadata["style"] == "pop-rap" and result.metadata["lead"] == "synth"
     assert result.metadata["verse_style"] is None
