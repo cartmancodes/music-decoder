@@ -1,4 +1,6 @@
+import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -7,6 +9,7 @@ import pytest
 import soundfile
 
 from music_decoder.chords.templates import QUALITIES, ROOTS, chord_label
+from music_decoder.compose import api as compose_api
 from music_decoder.compose import metrics
 from music_decoder.compose.api import (
     COMPOSE_TAB_WEIGHTS,
@@ -20,7 +23,7 @@ from music_decoder.compose.api import (
 from music_decoder.compose.melody import MAX_INTERVAL, generate_melody
 from music_decoder.compose.tabtext import render_melody_tab
 from music_decoder.compose.voicings import shape_faults, voicings_for
-from music_decoder.errors import InvalidProgressionError, InvalidScaleError
+from music_decoder.errors import InvalidProgressionError, InvalidScaleError, MusicDecoderError
 from music_decoder.tabs import _DEFAULT_WEIGHTS
 from music_decoder.tabs.tuning import PRESETS, STANDARD_EADGBE, get_preset
 from music_decoder.types import VALID_TONICS, ChordSymbol, Note, Scale
@@ -540,3 +543,56 @@ def test_compose_writes_a_manifest(tmp_path):
     assert data["manifest_version"] == 1
     expected = json.loads(json.dumps(result.metadata))
     assert {k: data[k] for k in result.metadata} == expected
+
+
+# ---- Take folders ----------------------------------------------------------
+
+
+def _file_melody(take):
+    """The melody pitches in a take's MIDI file, in onset order."""
+    midi = pretty_midi.PrettyMIDI(str(take.midi_path))
+    melody = next(i for i in midi.instruments if i.name.lower() == "melody")
+    return [n.pitch for n in sorted(melody.notes, key=lambda n: n.start)]
+
+
+@pytest.mark.parametrize("seed", [None, 7])
+def test_two_takes_in_one_second_keep_their_own_folders(tmp_path, monkeypatch, seed):
+    monkeypatch.setattr(compose_api.time, "strftime", lambda *a: "20261201T120000")
+    chords = [ChordSymbol.parse(c) for c in ("Am", "F", "C", "G")]
+    with mock.patch("music_decoder.compose.api.render_wav") as render:
+        render.side_effect = lambda midi_path, out_path: out_path.write_bytes(b"RIFFWAV")
+        first, second = (
+            compose(Scale("A", "minor"), chords, style="strum", seed=seed, out_dir=tmp_path)
+            for _ in range(2)
+        )
+    folders = first.midi_path.parent, second.midi_path.parent
+    assert re.fullmatch(r"20261201T120000-[0-9a-f]{8}", folders[0].name)
+    assert folders[1].name == folders[0].name + "-2"
+    for take, folder in zip((first, second), folders, strict=True):
+        assert take.wav_path.parent == folder and take.wav_path.is_file()
+        assert _file_melody(take) == [n.pitch for n in take.melody_notes]
+        manifest = json.loads((folder / "composition.json").read_text())
+        assert manifest["seed_used"] == take.metadata["seed_used"]
+
+
+def test_claim_folder_counts_up_and_never_reuses(tmp_path):
+    out = tmp_path / "new" / "out"
+    claimed = [compose_api._claim_folder(out, "t") for _ in range(3)]
+    assert [p.name for p in claimed] == ["t", "t-2", "t-3"]
+    assert all(p.is_dir() and p.parent == out for p in claimed)
+
+
+def test_claim_folder_is_atomic_across_threads(tmp_path):
+    with ThreadPoolExecutor(8) as pool:
+        claimed = list(pool.map(lambda _: compose_api._claim_folder(tmp_path, "t"), range(16)))
+    assert len(set(claimed)) == 16
+    assert all(p.is_dir() for p in claimed)
+
+
+def test_claim_folder_gives_up_with_a_clear_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(compose_api, "MAX_FOLDER_CLAIMS", 2)
+    for name in ("take", "take-2"):
+        (tmp_path / name).mkdir()
+    with pytest.raises(MusicDecoderError, match=r"take"):
+        compose_api._claim_folder(tmp_path, "take")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["take", "take-2"]

@@ -41,7 +41,7 @@ from music_decoder.compose.shapes import choose_bar_shapes, repair_identity
 from music_decoder.compose.tabtext import render_composition_tab, render_fingerstyle_tab
 from music_decoder.compose.tune import generate_tune
 from music_decoder.compose.voicings import voicings_for
-from music_decoder.errors import InvalidProgressionError, InvalidScaleError
+from music_decoder.errors import CompositionError, InvalidProgressionError, InvalidScaleError
 from music_decoder.synth import render_wav
 from music_decoder.synth.plucked import render_plucked, tab_for_midi_notes
 from music_decoder.tabs.assigner import assign_tab
@@ -83,6 +83,8 @@ DEFAULT_CANDIDATES = 12  # fingerstyle pieces compose_with_options arranges
 PHRASE_PICK_CANDIDATES = (
     200  # the same with melody_pick="phrase" (the blind rounds of 2026-11-25/26)
 )
+
+MAX_FOLDER_CLAIMS = 1000  # takes one name may have: <name>, <name>-2, ...
 
 
 @dataclass(frozen=True)
@@ -556,6 +558,20 @@ def compose(
     )
 
 
+def _claim_folder(out_dir: Path, name: str) -> Path:
+    """A new folder in ``out_dir``: ``name``, else ``name-2``, ``name-3``, ...
+    ``mkdir`` creates it or fails, so two calls never get the same folder, in
+    one process or several."""
+    for k in range(1, MAX_FOLDER_CLAIMS + 1):
+        folder = out_dir / (name if k == 1 else f"{name}-{k}")
+        try:
+            folder.mkdir(parents=True)
+        except FileExistsError:
+            continue
+        return folder
+    raise CompositionError(f"{out_dir} already holds {MAX_FOLDER_CLAIMS} takes named {name}")
+
+
 def _render_fingerstyle_wav(
     arrangement: Arrangement,
     wav_path: Path,
@@ -781,8 +797,7 @@ def compose_with_options(
         ).encode()
     ).hexdigest()[:8]
     ts = time.strftime("%Y%m%dT%H%M%S")
-    work = out_dir / f"{ts}-{payload_hash}"
-    work.mkdir(parents=True, exist_ok=True)
+    work = _claim_folder(out_dir, f"{ts}-{payload_hash}")
 
     midi_path = work / "composition.mid"
     build_midi(

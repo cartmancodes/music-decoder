@@ -949,7 +949,9 @@ Per-take directory: `<out_dir>/<timestamp>-<hash>/`.
 `<hash>` is the first 8 hex chars of `sha1(scale | progression |
 tempo | style | seed)`. Same inputs → same hash, but the timestamp
 differs each run, so re-running with the same inputs creates a fresh
-folder rather than overwriting. `--out` from the CLI is the parent
+folder rather than overwriting. A run that would land on an existing
+folder (same inputs in the same second) adds `-2`, `-3` and so on, so no
+take ever overwrites another. `--out` from the CLI is the parent
 `<out_dir>`. The Streamlit UI uses
 `<data_dir>/compositions/` (default `~/.music-decoder/compositions/`).
 
