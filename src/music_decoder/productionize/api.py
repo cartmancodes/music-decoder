@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
@@ -33,19 +33,16 @@ from music_decoder.productionize.samples import PIANO_CREDIT, SampleStore
 from music_decoder.productionize.song import (
     ProductionError,
     Song,
-    composition_kwargs,
     manifest_kwargs,
     parse_key_tag,
     read_manifest,
     scale_title,
-    song_from_composition,
     song_from_midi,
 )
 from music_decoder.progress import NullProgress, ProgressCallback
 from music_decoder.types import ChordSymbol, Composition
 
 COMPOSITION_MIDI = "composition.mid"
-RAW_MIX = "pro_raw.wav"
 
 
 @dataclass(frozen=True)
@@ -61,17 +58,27 @@ class Production:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
-def _path_kwargs(
-    path: Path, progression: Sequence[ChordSymbol] | None, key: str | None
+def _check_name(name: str) -> None:
+    """Refuse a run name whose files another run could write: ``a`` writes
+    ``a_raw.wav`` and ``a_stem_drums.wav``, so no run may be called ``a_raw`` or
+    ``a_stem_drums``. Case is ignored, as macOS file names ignore it."""
+    last = Path(name).name.lower()
+    if last.endswith("_raw") or "_stem_" in last:
+        raise ProductionError(
+            f"the name {name!r} could overwrite another production's files: "
+            "a name must not end in '_raw' or contain '_stem_'"
+        )
+
+
+def _override_kwargs(
+    metadata: Mapping[str, Any] | None, progression: Sequence[ChordSymbol] | None, key: str | None
 ) -> dict[str, Any]:
-    """What a composer MIDI file's take manifest says, if it has one, with an
-    explicit ``progression`` replacing the manifest's. An explicit ``key``
-    that parses (``"Am"``, ``"Bb"``) replaces the manifest's scale and its
-    title; one that does not (``"C major"``) is a tag only and leaves the
-    manifest's scale and title alone. With no manifest this is just those
-    arguments."""
-    manifest = read_manifest(path)
-    kw = manifest_kwargs(manifest) if manifest else {}
+    """What a take's metadata says, if it has any, with an explicit
+    ``progression`` replacing the take's. An explicit ``key`` that parses
+    (``"Am"``, ``"Bb"``) replaces the take's scale and its title; one that does
+    not (``"C major"``) is a tag only and leaves the take's scale and title
+    alone. With no metadata this is just those arguments."""
+    kw = manifest_kwargs(metadata) if metadata is not None else {}
     if progression is not None:
         kw["progression"] = progression
     if key is not None:
@@ -84,6 +91,25 @@ def _path_kwargs(
     return kw
 
 
+def _composer_source(
+    source: Composition | Path | str,
+    progression: Sequence[ChordSymbol] | None,
+    key: str | None,
+) -> tuple[Path, dict[str, Any]]:
+    """The MIDI file of a composition, a composition folder or a composer MIDI
+    file, and its tempo, progression, scale, title and key with the overrides
+    applied. Both styles read every composer source through here, so one take
+    gives one song however it is passed."""
+    if isinstance(source, Composition):
+        return source.midi_path, _override_kwargs(source.metadata, progression, key)
+    path = Path(source).expanduser()
+    if path.is_dir():
+        path = path / COMPOSITION_MIDI
+    if not path.is_file():
+        raise ProductionError(f"no composer MIDI file at {path}")
+    return path, _override_kwargs(read_manifest(path), progression, key)
+
+
 def resolve_song(
     source: Song | Composition | Path | str,
     *,
@@ -94,20 +120,14 @@ def resolve_song(
 ) -> Song:
     """The song for any accepted source: a ``Song``, what ``compose()``
     returned, a composition folder, or a composer MIDI file. ``arrange``
-    lays out composer sources (verse style and the rest)."""
+    lays out composer sources (verse style and the rest). ``progression`` and
+    a ``key`` that parses re-harmonize a composer source; a ``Song`` is already
+    laid out, so ``key`` only tags it."""
     if isinstance(source, Song):
         song = source
-    elif isinstance(source, Composition):
-        song = song_from_composition(source, arrange=arrange)
     else:
-        path = Path(source).expanduser()
-        if path.is_dir():
-            path = path / COMPOSITION_MIDI
-        if not path.is_file():
-            raise ProductionError(f"no composer MIDI file at {path}")
-        # The take's scale (or an explicit key tag) tells the arrangement which
-        # chord is home.
-        song = song_from_midi(path, **_path_kwargs(path, progression, key), arrange=arrange)
+        path, kw = _composer_source(source, progression, key)
+        song = song_from_midi(path, **kw, arrange=arrange)
     if title is not None:
         song = replace(song, title=title)
     if key is not None:
@@ -125,27 +145,15 @@ def resolve_poprap_song(
     tempo_bpm: float | None = None,
 ) -> PopRapSong:
     """The pop-rap song for a composition, a composition folder or a composer
-    MIDI file, re-timed to ``tempo_bpm`` when given. A ready ``Song`` is a
-    boom-bap arrangement and is refused."""
+    MIDI file, re-timed to ``tempo_bpm`` when given. ``progression`` and ``key``
+    act as in :func:`resolve_song`. A ready ``Song`` is a boom-bap arrangement
+    and is refused."""
     if isinstance(source, Song):
         raise ProductionError("pop-rap needs a composer file or composition, not a ready Song")
-    if isinstance(source, Composition):
-        song = poprap_song(
-            source.midi_path, cfg=cfg, retime_bpm=tempo_bpm, **composition_kwargs(source)
-        )
-    else:
-        path = Path(source).expanduser()
-        if path.is_dir():
-            path = path / COMPOSITION_MIDI
-        if not path.is_file():
-            raise ProductionError(f"no composer MIDI file at {path}")
-        song = poprap_song(
-            path, cfg=cfg, retime_bpm=tempo_bpm, **_path_kwargs(path, progression, key)
-        )
+    path, kw = _composer_source(source, progression, key)
+    song = poprap_song(path, cfg=cfg, retime_bpm=tempo_bpm, **kw)
     if title is not None:
         song = replace(song, title=title)
-    if key is not None:
-        song = replace(song, key=key)
     return song
 
 
@@ -164,8 +172,11 @@ def productionize(
     tempo_bpm: float | None = None,
 ) -> Production:
     """Render ``source``, master it, and write ``<name>.wav`` (24-bit),
-    ``<name>.mp3`` (320 kbps), the float pre-master mix and one float stem per
-    element into ``out_dir``.
+    ``<name>.mp3`` (320 kbps), the float pre-master mix (``<name>_raw.wav``) and
+    one float stem per element (``<name>_stem_<element>.wav``) into ``out_dir``.
+    Runs with different names can share ``out_dir``; a run replaces the files of
+    an earlier run with its name. A ``name`` that ends in ``_raw`` or contains
+    ``_stem_`` is refused, because it could be another run's file.
 
     ``config.style`` picks the sound. Boom-bap (the default) renders real
     drums, bass, sampled piano and strings from a composer source or a ready
@@ -175,12 +186,15 @@ def productionize(
 
     ``source`` is what ``compose()`` returned, a composition folder, a
     composer MIDI file, or (boom-bap only) a ready :class:`Song`.
-    ``progression`` names the chords of a MIDI source (otherwise the take
-    manifest's progression, if it has one, else each bar's lowest
-    accompaniment note is its bass root). ``title`` and ``key`` (e.g.
-    ``"F#m"``) override the MP3 tags. With ``check`` the acceptance checks run
-    on the result; a failed check is reported in ``Production.qc``, not
-    raised. ``progress`` is called with each stage's name as it starts.
+    ``progression`` and ``key`` override what a composer source recorded, and
+    act alike on a ``Composition``, its folder and its MIDI file. ``progression``
+    names the chords (otherwise the take's own, if it has any, else each bar's
+    lowest accompaniment note is its bass root). ``key`` is the MP3's key tag;
+    one that parses (e.g. ``"F#m"``) also replaces the take's scale, so it sets
+    the home chord and the default title. ``title`` overrides the title tag.
+    With ``check`` the acceptance checks run on the result; a failed check is
+    reported in ``Production.qc``, not raised. ``progress`` is called with each
+    stage's name as it starts.
     ``tempo_bpm`` (pop-rap only) re-times the composition before production:
     every note keeps its pitch and its place in the bar.
 
@@ -188,6 +202,7 @@ def productionize(
     boom-bap beat: its own drums, bass, levels and master loudness
     (``PopRapConfig.boombap``), and the section joins checked against beat 1.
     """
+    _check_name(name)
     cb: ProgressCallback = progress if progress is not None else NullProgress()
     cfg = config or ProductionConfig()
     if cfg.style == "pop-rap":
@@ -338,9 +353,9 @@ def _master_and_report(
     re-masters while the MP3's true peak is too close to the delivery ceiling;
     ``check_beat_jitter`` off (pop-rap) reports the jitter without checking it."""
     sr = song.grid.sample_rate
-    raw_mix_path = write_wav(out_dir / RAW_MIX, mix.mix, sr, subtype="FLOAT")
+    raw_mix_path = write_wav(out_dir / f"{name}_raw.wav", mix.mix, sr, subtype="FLOAT")
     stem_paths = {
-        stem: write_wav(out_dir / f"stem_{stem}.wav", audio, sr, subtype="FLOAT")
+        stem: write_wav(out_dir / f"{name}_stem_{stem}.wav", audio, sr, subtype="FLOAT")
         for stem, audio in mix.stems.items()
     }
 

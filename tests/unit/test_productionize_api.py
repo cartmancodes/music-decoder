@@ -2,6 +2,7 @@ import json
 import shutil
 from dataclasses import replace
 
+import numpy as np
 import pytest
 import soundfile as sf
 
@@ -108,7 +109,7 @@ def test_productionize_writes_master_mp3_mix_stems_and_report(tmp_path):
     assert master.duration == pytest.approx(song.body_s + 7.0 + 0.12, abs=1e-3)
     assert sf.info(str(result.mp3_path)).format == "MP3"
     assert sf.info(str(result.raw_mix_path)).subtype == "FLOAT"
-    assert result.raw_mix_path.name == "pro_raw.wav"
+    assert result.raw_mix_path.name == "tiny_raw.wav"
     assert set(result.stem_paths) == {
         "drums", "bass", "piano", "strings", "kick", "snare", "hats", "crash"
     }  # fmt: skip
@@ -141,6 +142,68 @@ def test_checks_can_be_skipped(tmp_path):
         song, out_dir=tmp_path / "out", samples_dir=tmp_path / "samples", check=False
     )
     assert result.qc is None and result.wav_path.name == "production.wav"
+
+
+def _audio(result):
+    paths = {"raw": result.raw_mix_path, **result.stem_paths}
+    return {k: sf.read(str(path), dtype="float32")[0] for k, path in paths.items()}
+
+
+@needs_ffmpeg
+def test_two_productions_share_a_folder(tmp_path):
+    out, samples_dir = tmp_path / "out", tmp_path / "samples"
+    song_a = tiny_song()
+    song_b = replace(song_a, bar_roots=(38, 38))
+    fake_store(samples_dir, song_a)
+
+    def render(song, name):
+        return productionize(song, out_dir=out, name=name, samples_dir=samples_dir, check=False)
+
+    a = render(song_a, "a")
+    before = _audio(a)
+    b = render(song_b, "b")
+    after, other = _audio(a), _audio(b)
+    assert all(np.array_equal(after[k], before[k]) for k in before)
+    assert not np.array_equal(other["bass"], before["bass"])
+    assert not np.array_equal(other["raw"], before["raw"])
+    for name, result in (("a", a), ("b", b)):
+        assert result.raw_mix_path == out / f"{name}_raw.wav"
+        for stem, path in result.stem_paths.items():
+            assert path == out / f"{name}_stem_{stem}.wav"
+    written = sorted(p.name for p in out.iterdir())
+    assert all(f.startswith(("a", "b")) for f in written)
+
+    again = render(song_b, "a")  # the same name replaces that name's files in place
+    assert sorted(p.name for p in out.iterdir()) == written
+    assert np.array_equal(_audio(again)["bass"], other["bass"])
+
+
+@pytest.mark.parametrize(
+    "name", ["x_raw", "x_stem_drums", "x_stem_808", "X_RAW", "x_Stem_bass", "sub/x_raw"]
+)
+@pytest.mark.parametrize("style", ["boom-bap", "pop-rap"])
+def test_names_that_would_collide_are_refused(composition_dir, tmp_path, monkeypatch, name, style):
+    """``x`` writes x_raw.wav and x_stem_drums.wav; no other run may be named so."""
+    from music_decoder.productionize import api
+    from music_decoder.productionize.samples import SampleStore
+
+    # Offline, and no render: a name let through must not download or play anything.
+    monkeypatch.setattr(api, "SampleStore", lambda root=None: SampleStore(root, download=False))
+    monkeypatch.setattr(api, "render_poprap_mix", lambda *a, **kw: pytest.fail("rendered"))
+    out = tmp_path / "out"
+    config = ProductionConfig(style=style)
+    with pytest.raises(ProductionError, match=name):
+        productionize(
+            composition_dir, out_dir=out, name=name, config=config, samples_dir=tmp_path / "none"
+        )
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("name", ["production", "raw", "my_raw_take", "a_stem", "stem_drums"])
+def test_ordinary_names_are_allowed(name):
+    from music_decoder.productionize import api
+
+    api._check_name(name)
 
 
 SHORT_FORM = replace(PopRapFormConfig(), intro_bars=2, section_target_bars=8, outro_bars=1)
@@ -223,7 +286,7 @@ def test_poprap_production_writes_master_mp3_stems_and_report(composition_dir, t
     )
     assert result.wav_path.is_file() and result.mp3_path.is_file()
     assert set(result.stem_paths) == set(POPRAP_STEMS)
-    assert result.stem_paths["808"].name == "stem_808.wav"
+    assert result.stem_paths["808"].name == "rap_stem_808.wav"
     assert stages[-3:] == ["master", "export", "checks"]
     assert result.metadata["style"] == "pop-rap" and result.metadata["lead"] == "synth"
     assert result.metadata["verse_style"] is None
@@ -580,3 +643,107 @@ def test_resolve_poprap_song_retimes(composition_dir):
         composition_dir, cfg=PopRapConfig(), progression=PROGRESSION, tempo_bpm=88.0
     )
     assert song.grid.tempo_bpm == pytest.approx(88.0)
+
+
+# ---- One override rule for every composer input --------------------------------
+
+STYLES = ["boom-bap", "trap", "boom-bap-beat"]
+D_MINOR = [ChordSymbol.parse(c) for c in ("Dm", "Bb", "F", "C")]
+
+
+@pytest.fixture(scope="module")
+def am_take(tmp_path_factory):
+    """A real take: A minor, Am F C G, 92 bpm, written by compose()."""
+    from unittest import mock
+
+    from music_decoder.compose.api import compose
+
+    with mock.patch("music_decoder.compose.api.render_wav") as render:
+        render.side_effect = lambda midi_path, out_path: out_path.write_bytes(b"RIFFWAV")
+        return compose(
+            Scale("A", "minor"),
+            PROGRESSION,
+            tempo_bpm=92.0,
+            seed=7,
+            out_dir=tmp_path_factory.mktemp("am_takes"),
+        )
+
+
+def _resolve(source, style, **kw):
+    if style == "boom-bap":
+        return resolve_song(source, **kw)
+    beat = "boom-bap" if style == "boom-bap-beat" else "trap"
+    return resolve_poprap_song(source, cfg=PopRapConfig(beat=beat), **kw)
+
+
+def _home_and_roots(song, style):
+    """(home chord's root, each bar's bass root), as pitch classes."""
+    if style == "boom-bap":
+        tail = [n.pitch for n in song.piano if n.start_s >= song.tail_start_s - 1e-9]
+        return min(tail) % 12, tuple(r % 12 for r in song.bar_roots)
+    return song.parts.home.root, tuple(r % 12 for r in song.parts.bar_roots)
+
+
+@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {},
+        {"key": "Dm", "progression": D_MINOR},
+        {"key": "Dm"},
+        {"progression": D_MINOR},
+        {"key": "C major"},
+        {"key": "Bb"},
+        {"key": "Dm", "title": "X"},
+    ],
+    ids=["none", "key+chords", "key", "chords", "tag", "flat", "key+title"],
+)
+def test_every_input_kind_obeys_the_same_overrides(am_take, style, overrides):
+    from_take = _resolve(am_take, style, **overrides)
+    assert _resolve(am_take.midi_path.parent, style, **overrides) == from_take
+    assert _resolve(am_take.midi_path, style, **overrides) == from_take
+    assert _resolve(str(am_take.midi_path), style, **overrides) == from_take
+
+
+AM_ROOTS, DM_ROOTS = (9, 5, 0, 7), (2, 10, 5, 0)
+
+
+@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.parametrize(
+    ("overrides", "key", "title", "home", "roots"),
+    [
+        ({}, "Am", "Composition in A minor", 9, AM_ROOTS),
+        ({"key": "Dm", "progression": D_MINOR}, "Dm", "Composition in D minor", 2, DM_ROOTS),
+        ({"key": "Dm"}, "Dm", "Composition in D minor", 2, AM_ROOTS),
+        ({"progression": D_MINOR}, "Am", "Composition in A minor", 9, DM_ROOTS),
+        ({"key": "C major"}, "C major", "Composition in A minor", 9, AM_ROOTS),
+        ({"key": "Dm", "title": "X"}, "Dm", "X", 2, AM_ROOTS),
+    ],
+    ids=["none", "key+chords", "key", "chords", "tag", "key+title"],
+)
+def test_overrides_reharmonize_a_composition(am_take, style, overrides, key, title, home, roots):
+    song = _resolve(am_take, style, **overrides)
+    assert (song.key, song.title) == (key, title)
+    assert _home_and_roots(song, style) == (home, roots)
+
+
+A_MIN, D_MIN = {9, 11, 0, 2, 4, 5, 7}, {2, 4, 5, 7, 9, 10, 0}
+
+
+@pytest.mark.parametrize("style", STYLES[1:])  # a boom-bap Song does not keep its pools
+@pytest.mark.parametrize(
+    ("overrides", "pools"),
+    [
+        # G major in D minor swaps B flat for its own B.
+        ({"key": "Dm"}, [D_MIN, D_MIN, D_MIN, (D_MIN - {10}) | {11}]),
+        # B flat major in A minor swaps B for its own root.
+        ({"progression": D_MINOR}, [A_MIN, (A_MIN - {11}) | {10}, A_MIN, A_MIN]),
+        ({"key": "C major"}, [A_MIN] * 4),
+        ({"key": "Dm", "progression": D_MINOR}, [D_MIN] * 4),
+    ],
+    ids=["key", "chords", "tag", "key+chords"],
+)
+def test_what_is_not_overridden_still_comes_from_the_take(am_take, style, overrides, pools):
+    """Each bar's pool needs both the scale and the chord, so it shows either one lost."""
+    song = _resolve(am_take, style, **overrides)
+    assert [h.scale for h in song.parts.harmonies] == pools

@@ -474,7 +474,9 @@ ceiling, and checked.
   tempo, and `--key` / `--progression` override it.
 - `--out` (required) — where the files go (see
   [Production output](#production-output)).
-- `--name` — file name of the master, default `production`.
+- `--name` — file name of the master, default `production`. Every file of
+  the run starts with it. A name that ends in `_raw` or contains `_stem_` is
+  an error, because it could overwrite another run's raw mix or stems.
 - `--title`, `--key` — title and key tags of the MP3 (key like `F#m`).
   A key that parses (`Am`, `Bb`, `F#m`) is also the home chord and
   replaces the take's scale and its default title; one that does not
@@ -551,7 +553,7 @@ Expected output (abridged):
 ```text
 WAV:     release/night_drive.wav
 MP3:     release/night_drive.mp3
-Raw mix: release/pro_raw.wav (+ 8 stems)
+Raw mix: release/night_drive_raw.wav (+ 8 stems)
 Master:  -10.6 LUFS, -1.93 dBTP, limiter up to 2.0 dB
 Credit:  Piano: Salamander Grand Piano V3 by Alexander Holm (CC BY 3.0)
 Checks:
@@ -805,9 +807,12 @@ def productionize(
 file. It is imported from `music_decoder.productionize`, not from the
 package root.
 
-For a `Composition` passed from Python, `key` and `progression` only set
-the MP3 tags, as before; the take's own metadata already supplies the
-scale and the progression.
+`key` and `progression` mean the same for a `Composition`, its take folder
+and its MIDI file, in both styles. Without them the take's own metadata
+supplies the scale and the progression. An explicit `progression` replaces
+the take's chords. A `key` that parses (`"Dm"`, `"Bb"`) replaces the take's
+scale, so it sets the home chord and the default title; one that does not
+(`"C major"`) is an MP3 tag only.
 
 ```python
 release = productionize(result, out_dir=Path("./release"), name="night_drive")
@@ -949,7 +954,9 @@ Per-take directory: `<out_dir>/<timestamp>-<hash>/`.
 `<hash>` is the first 8 hex chars of `sha1(scale | progression |
 tempo | style | seed)`. Same inputs → same hash, but the timestamp
 differs each run, so re-running with the same inputs creates a fresh
-folder rather than overwriting. `--out` from the CLI is the parent
+folder rather than overwriting. A run that would land on an existing
+folder (same inputs in the same second) adds `-2`, `-3` and so on, so no
+take ever overwrites another. `--out` from the CLI is the parent
 `<out_dir>`. The Streamlit UI uses
 `<data_dir>/compositions/` (default `~/.music-decoder/compositions/`).
 
@@ -993,8 +1000,8 @@ The quiet double in hook 2 is the other lead sound: the synth under a
 guitar lead, the guitar under a synth lead, and a second piano under a piano
 lead.
 
-- **Stems:** `stem_<name>.wav` for `drums`, `808`, `pad`, `pluck`, `fx`
-  and `lead` (float, without the lead-in).
+- **Stems:** `<name>_stem_<element>.wav` for `drums`, `808`, `pad`, `pluck`,
+  `fx` and `lead` (float, without the lead-in).
 - **Tempo:** it suits pieces of about 100–130 bpm. The drums are half-time
   trap at the piece's own tempo, so a much slower or faster piece sounds
   off.
@@ -1038,8 +1045,8 @@ the numbers of a reference rap track (88 bpm). Everything else of pop-rap
   crash is softer.
 - **Bass:** in place of the 808, one held note on each bar's root (G1-F#2),
   from beat 1 until the snare. A two-16th pickup into every second bar, and
-  once in four bars a two-note walk down into the next root, in that bar's
-  scale. No bass in the verse's break bar or the outro.
+  once in four bars a two-note walk down into the next root, both notes in
+  that bar's scale (a pickup if the scale has no such notes). No bass in the verse's break bar or the outro.
 - **Intro:** 4 bars (the trap beat's is 8): the bass from bar 1, hats on
   the 8ths from bar 3, no kick or snare.
 - **Mix and master:** drums lead, the bass 1 dB under them, the piano lead
@@ -1064,14 +1071,16 @@ release = productionize(result, out_dir=Path("./release"), config=cfg, tempo_bpm
 
 ### Production output
 
-`productionize` writes straight into `--out` (re-running overwrites):
+`productionize` writes straight into `--out`. Re-running under the same
+`--name` replaces that name's files; productions with different names can
+share the folder:
 
 - `<name>.wav` — the master: 44.1 kHz, 24-bit PCM, stereo, with 0.12 s
   of silence at the start.
 - `<name>.mp3` — 320 kbps, ID3v2.3 tags (title, BPM, key, genre).
 - `<name>.json` — metadata, what the master did, and the check report.
-- `pro_raw.wav` — the pre-master mix, 32-bit float.
-- `stem_<element>.wav` — one float stem each for `drums`, `bass`,
+- `<name>_raw.wav` — the pre-master mix, 32-bit float.
+- `<name>_stem_<element>.wav` — one float stem each for `drums`, `bass`,
   `piano`, `strings`, `kick`, `snare`, `hats`, `crash` (and `percussion`
   when on). About 35 MB per stem for a 1:40 track. The pop-rap style
   writes `drums`, `808`, `pad`, `pluck`, `fx` and `lead` instead.
