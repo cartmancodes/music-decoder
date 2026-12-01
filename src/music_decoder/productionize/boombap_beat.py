@@ -29,12 +29,17 @@ def fold_bass(pitch: int, low: int) -> int:
     return low + (pitch - low) % 12
 
 
-def walk_into(root: int, scale: frozenset[int]) -> tuple[int, int]:
-    """Two notes falling into ``root``: a fourth above (a fifth if the fourth is out
-    of ``scale``), then the scale step above (a semitone, else a whole tone)."""
-    far = root + 5 if (root + 5) % 12 in scale else root + 7
-    near = root + 1 if (root + 1) % 12 in scale else root + 2
-    return far, near
+_FAR_STEPS = (5, 7, 4, 6, 3)  # semitones above the root, best first
+_NEAR_STEPS = (1, 2, 3)
+
+
+def walk_into(root: int, scale: frozenset[int]) -> tuple[int, int] | None:
+    """Two notes of ``scale`` falling into ``root``: a fourth above (else the
+    fifth, a third, the tritone), then the scale step above (a semitone, else a
+    whole tone, else three semitones). ``None`` if ``scale`` lacks either."""
+    far = next((root + i for i in _FAR_STEPS if (root + i) % 12 in scale), None)
+    near = next((root + i for i in _NEAR_STEPS if (root + i) % 12 in scale), None)
+    return None if far is None or near is None else (far, near)
 
 
 def boombap_hits(
@@ -80,7 +85,8 @@ def bass_notes(song: PopRapSong, beat: BoomBapBeatConfig) -> list[BassNote]:
     """The bass part, in bar order. Every drum bar and every intro bar holds its root
     on beat 1; a bar followed by a drum bar adds a pickup (``b % 4`` is 1 or 3) or a
     walk down (``b % 4 == 2``) into the next root. ``b`` counts bars in the section;
-    the walk keeps to the scale of the bar it lands in."""
+    the walk keeps to the scale of the bar it lands in, and a bar whose scale has no
+    walk gets the pickup."""
     grid = song.grid
     step_s = grid.step_s
     parts = song.parts
@@ -101,10 +107,13 @@ def bass_notes(song: PopRapSong, beat: BoomBapBeatConfig) -> list[BassNote]:
             continue
         nb = bars[i + 1][1]
         length = beat.note_steps * step_s
-        if b % 4 in (1, 3):
-            notes.append(BassNote(bar_t + beat.pickup_step * step_s, length, root(nb)))
-        elif b % 4 == 2:
-            far, near = walk_into(root(nb), parts.harmonies[song.pass_bar(nb)].scale)
+        walk = None
+        if b % 4 == 2:
+            walk = walk_into(root(nb), parts.harmonies[song.pass_bar(nb)].scale)
+        if walk is not None:
+            far, near = walk
             notes.append(BassNote(bar_t + beat.walk_step * step_s, length, far))
             notes.append(BassNote(bar_t + beat.pickup_step * step_s, length, near, from_pitch=far))
+        elif b % 4 != 0:
+            notes.append(BassNote(bar_t + beat.pickup_step * step_s, length, root(nb)))
     return notes

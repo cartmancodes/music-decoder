@@ -1,11 +1,14 @@
 """The boom-bap beat as data: its drum hits and its bass plan."""
 
 from dataclasses import replace
+from itertools import product
+from typing import get_args
 
 import pytest
 
 from music_decoder.compose.api import arrange
 from music_decoder.compose.arrangement import build_midi
+from music_decoder.compose.harmony import chord_scale_pcs
 from music_decoder.productionize.boombap_beat import (
     bass_notes,
     boombap_hits,
@@ -19,7 +22,7 @@ from music_decoder.productionize.config import (
     TrapDrumsConfig,
 )
 from music_decoder.productionize.poprap import poprap_song
-from music_decoder.types import ChordSymbol, Scale
+from music_decoder.types import VALID_TONICS, ChordQuality, ChordSymbol, Scale
 
 BEAT = BoomBapBeatConfig()
 DRUMS = TrapDrumsConfig()
@@ -242,3 +245,86 @@ def test_bass_plan_counts_bars_in_the_section_with_a_2_bar_pass(tmp_path):
         root = fold_bass(song.parts.bar_roots[song.pass_bar(nb)], 31)
         far, near = walk_into(root, song.parts.harmonies[song.pass_bar(nb)].scale)
         assert [(s, n.pitch) for s, n in late] == [(12, far), (14, near)]
+
+
+# ---- The walk stays in the destination bar's pool ------------------------------
+
+ALL_CHORDS = [
+    (Scale(tonic, mode), ChordSymbol(root, quality))
+    for tonic, mode, root, quality in product(
+        VALID_TONICS, ("major", "minor"), VALID_TONICS, get_args(ChordQuality)
+    )
+]
+
+
+def _root_and_pool(scale, chord):
+    return fold_bass(VALID_TONICS.index(chord.root), 31), chord_scale_pcs(scale, chord)
+
+
+def test_walk_stays_in_the_pool_for_every_key_and_chord():
+    assert len(ALL_CHORDS) == 2304
+    misses = []
+    for scale, chord in ALL_CHORDS:
+        root, pool = _root_and_pool(scale, chord)
+        walk = walk_into(root, pool)
+        if walk is None or any(p % 12 not in pool for p in walk):
+            misses.append((scale, chord, walk))
+    assert misses == []
+
+
+def test_walk_is_unchanged_wherever_it_already_fitted():
+    fitted = 0
+    for scale, chord in ALL_CHORDS:
+        root, pool = _root_and_pool(scale, chord)
+        # The rule before 2026-12-01, which did not check its second choices.
+        far = root + 5 if (root + 5) % 12 in pool else root + 7
+        near = root + 1 if (root + 1) % 12 in pool else root + 2
+        if far % 12 in pool and near % 12 in pool:
+            fitted += 1
+            assert walk_into(root, pool) == (far, near), (scale, chord)
+    assert fitted == 2304 - 456
+
+
+def test_walk_into_g_sharp_aug_in_a_minor():
+    pool = chord_scale_pcs(Scale("A", "minor"), ChordSymbol("G#", "aug"))
+    assert walk_into(32, pool) == (36, 35)  # C, B into G#; it was D#, A#
+
+
+@pytest.mark.parametrize(
+    ("pool", "want"),
+    [
+        ({0, 5, 7, 4, 6, 3, 1, 2}, (41, 37)),
+        ({0, 7, 4, 6, 3, 2}, (43, 38)),
+        ({0, 4, 6, 3}, (40, 39)),
+        ({0, 6, 3, 1}, (42, 37)),
+        ({0, 3, 1}, (39, 37)),
+    ],
+)
+def test_walk_into_tries_each_interval_in_order(pool, want):
+    assert walk_into(36, frozenset(pool)) == want
+
+
+@pytest.mark.parametrize("pool", [{0}, {0, 5}, {0, 1}, {0, 8, 9, 10, 11}])
+def test_walk_into_without_an_approach_note_is_none(pool):
+    assert walk_into(36, frozenset(pool)) is None
+
+
+def test_bass_plays_the_pickup_when_no_walk_fits(song):
+    """Pools inferred without a scale can lack an approach note."""
+    bare = tuple(replace(h, scale=frozenset({h.root})) for h in song.parts.harmonies)
+    stuck = replace(song, parts=replace(song.parts, harmonies=bare))
+    notes, before = bass_notes(stuck, BEAT), bass_notes(song, BEAT)
+    step = song.grid.step_s
+    seen = 0
+    for section in song.sections:
+        for b in range(section.bars):
+            got = _bar_bass(stuck, notes, section, b)
+            if b % 4 != 2 or not _next_is_drum_bar(song, section, b):
+                assert got == _bar_bass(song, before, section, b)
+                continue
+            _, root = _next_root(song, section, b)
+            ((at, note),) = [(s, n) for s, n in got if s != 0]
+            assert (at, note.pitch, note.gain, note.from_pitch) == (14, root, 1.0, None)
+            assert note.length_s == pytest.approx(2 * step)
+            seen += 1
+    assert seen == 5

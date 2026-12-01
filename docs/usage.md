@@ -1045,8 +1045,8 @@ the numbers of a reference rap track (88 bpm). Everything else of pop-rap
   crash is softer.
 - **Bass:** in place of the 808, one held note on each bar's root (G1-F#2),
   from beat 1 until the snare. A two-16th pickup into every second bar, and
-  once in four bars a two-note walk down into the next root, in that bar's
-  scale. No bass in the verse's break bar or the outro.
+  once in four bars a two-note walk down into the next root, both notes in
+  that bar's scale (a pickup if the scale has no such notes). No bass in the verse's break bar or the outro.
 - **Intro:** 4 bars (the trap beat's is 8): the bass from bar 1, hats on
   the 8ths from bar 3, no kick or snare.
 - **Mix and master:** drums lead, the bass 1 dB under them, the piano lead
