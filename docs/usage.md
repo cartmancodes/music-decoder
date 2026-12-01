@@ -459,6 +459,7 @@ music-decoder productionize SOURCE --out DIR [--name NAME]
                              [--verse held | guide-line | skeleton | build]
                              [--style boom-bap | pop-rap]
                              [--lead guitar | synth | piano]
+                             [--beat trap | boom-bap] [--tempo BPM]
                              [--samples-dir DIR] [--no-qc]
                              [--format pretty | json]
 ```
@@ -500,6 +501,11 @@ ceiling, and checked.
 - `--lead` — the pop-rap lead sound: `guitar` (default, an electric
   guitar), `synth`, or `piano` (the boom-bap sampled grand). Ignored by
   boom-bap.
+- `--beat` — the pop-rap beat: `trap` (default) or `boom-bap` (see
+  [Boom-bap beat](#boom-bap-beat)). Ignored by the boom-bap style.
+- `--tempo` — pop-rap only: play the take at this tempo (BPM). Every note
+  keeps its pitch and its place in the bar; only time is scaled. 40-240
+  BPM. A usage error with `--style boom-bap`.
 - `--samples-dir` — where samples are kept (default
   `<data_dir>/samples`, or `MUSIC_DECODER_SAMPLES_DIR`). Pop-rap uses
   samples only for the piano lead.
@@ -1018,6 +1024,42 @@ from music_decoder.productionize import PopRapConfig, ProductionConfig
 
 cfg = ProductionConfig(style="pop-rap", poprap=PopRapConfig(lead="synth"))
 release = productionize(result, out_dir=Path("./release"), config=cfg)
+```
+
+#### Boom-bap beat
+
+`--beat boom-bap` swaps the trap drums and 808 for a boom-bap beat built to
+the numbers of a reference rap track (88 bpm). Everything else of pop-rap
+(form, pad, pluck, leads) stays.
+
+- **Drums:** a deep, click-free kick on 16th steps 1, 8 and 9 (beat 1 and a
+  double into beat 3), a short, fat snare on beats 2 and 4, and very quiet
+  hats on the off-beat 8ths. No ghost snares, hat rolls or open hats; the
+  crash is softer.
+- **Bass:** in place of the 808, one held note on each bar's root (G1-F#2),
+  from beat 1 until the snare. A two-16th pickup into every second bar, and
+  once in four bars a two-note walk down into the next root, in that bar's
+  scale. No bass in the verse's break bar or the outro.
+- **Intro:** 4 bars (the trap beat's is 8): the bass from bar 1, hats on
+  the 8ths from bar 3, no kick or snare.
+- **Mix and master:** drums lead, the bass 1 dB under them, the piano lead
+  3.5 dB under; mastered to -12 LUFS (the trap beat's -10.5 would take the
+  limiter into the kicks).
+- **Checks:** the "last beat of a section" check is reported but not
+  judged, because this beat's last beat is a lone snare by design. The next
+  section's first beat is compared with beat 1 of the bar before it and must
+  be 0.75-1.1 of it (the melody stopping at the verse takes a little off).
+- **Tempo:** it was built at 88 bpm; `--tempo` plays a faster or slower
+  take there.
+
+```bash
+music-decoder productionize ./out/<take-folder> --style pop-rap \
+  --beat boom-bap --lead piano --tempo 88 --out ./release --name my_track
+```
+
+```python
+cfg = ProductionConfig(style="pop-rap", poprap=PopRapConfig(beat="boom-bap", lead="piano"))
+release = productionize(result, out_dir=Path("./release"), config=cfg, tempo_bpm=88)
 ```
 
 ### Production output

@@ -115,3 +115,62 @@ def test_poprap_defaults_are_the_spike_take_a():
 def test_poprap_config_is_frozen():
     with pytest.raises(dataclasses.FrozenInstanceError):
         ProductionConfig().poprap.lead = "synth"  # type: ignore[misc]
+
+
+def test_boombap_beat_config_defaults():
+    from music_decoder.productionize.config import (
+        BoomBapBeatConfig,
+        PopRapConfig,
+        PopRapMixConfig,
+    )
+
+    b = BoomBapBeatConfig()
+    assert (b.kick_steps, b.snare_steps, b.hat_steps) == ((0, 7, 8), (4, 12), (2, 6, 10, 14))
+    assert (b.snare_gain, b.hat_gain, b.crash_gain) == (0.8, 0.07, 0.35)
+    assert (b.intro_bars, b.intro_hats_from_bar, b.intro_hat_gain) == (4, 2, 0.3)
+    assert (b.bass_low, b.bass_steps, b.intro_bass_gain) == (31, 4, 0.8)
+    assert (b.pickup_step, b.walk_step, b.note_steps) == (14, 12, 2)
+    assert b.bass_harmonics_db == (0.0, -5.0, -17.0, -24.0, -23.0, -32.0)
+    assert (b.bass_attack_s, b.bass_release_s, b.bass_glide_s) == (0.02, 0.012, 0.03)
+    assert b.sidechain_depth == 0.4
+    assert b.target_lufs == -12.0
+    m = b.mix
+    assert (m.drums_dbfs, m.sub_dbfs, m.pad_dbfs, m.pluck_dbfs, m.fx_dbfs) == (
+        -14.0,
+        -15.0,
+        -26.0,
+        -27.0,
+        -31.0,
+    )
+    assert (m.lead_guitar_dbfs, m.lead_synth_dbfs, m.lead_piano_dbfs) == (-17.5, -16.0, -17.5)
+    assert (m.peak_ratio, m.drums_plate_send) == (5.0, 0.03)
+    assert m.lead_piano_peak_ratio == PopRapMixConfig().lead_piano_peak_ratio
+    assert m.bright_lowpass_hz == PopRapMixConfig().bright_lowpass_hz
+    assert PopRapConfig().beat == "trap"
+    assert PopRapConfig().boombap == b
+
+
+def test_beat_config_trap_is_identity():
+    from music_decoder.productionize.config import PopRapConfig, beat_config
+
+    cfg = PopRapConfig()
+    assert beat_config(cfg) is cfg
+
+
+def test_beat_config_boombap_sets_intro_mix_and_sidechain_only():
+    from music_decoder.productionize.config import PopRapConfig, PopRapFormConfig, beat_config
+
+    form = PopRapFormConfig(section_target_bars=8, outro_bars=1, intro_bars=2)
+    cfg = PopRapConfig(beat="boom-bap", form=form)
+    out = beat_config(cfg)
+    assert out.form == dataclasses.replace(form, intro_bars=4, intro_hats_from_bar=2)
+    assert out.mix == cfg.boombap.mix
+    assert out.drums == dataclasses.replace(cfg.drums, sidechain_depth=0.4)
+    assert dataclasses.replace(out, form=form, mix=cfg.mix, drums=cfg.drums) == cfg
+
+
+def test_beat_config_is_idempotent():
+    from music_decoder.productionize.config import PopRapConfig, beat_config
+
+    once = beat_config(PopRapConfig(beat="boom-bap"))
+    assert beat_config(once) == once

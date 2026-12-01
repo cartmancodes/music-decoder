@@ -14,7 +14,12 @@ acceptance tests.
 """
 
 from music_decoder.productionize.api import Production, productionize
-from music_decoder.productionize.config import PopRapConfig, ProductionConfig
+from music_decoder.productionize.config import (
+    BoomBapBeatConfig,
+    PopRapBeat,
+    PopRapConfig,
+    ProductionConfig,
+)
 from music_decoder.productionize.qc import QcReport
 from music_decoder.productionize.song import (
     ProductionError,
@@ -25,6 +30,8 @@ from music_decoder.productionize.song import (
 )
 
 __all__ = [
+    "BoomBapBeatConfig",
+    "PopRapBeat",
     "PopRapConfig",
     "Production",
     "ProductionConfig",

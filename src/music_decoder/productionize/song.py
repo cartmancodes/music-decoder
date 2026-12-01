@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -324,6 +324,32 @@ def read_composer_parts(
         voicings=tuple(tuple(v) for v in voicings),
         home=home,
         home_voicing=tuple(resolve_voicing(home, voicings[-1], cfg)),
+    )
+
+
+RETIME_MIN_BPM = 40.0  # the range a take may be re-timed into
+RETIME_MAX_BPM = 240.0
+
+
+def retime_parts(parts: ComposerParts, tempo_bpm: float) -> ComposerParts:
+    """``parts`` played at ``tempo_bpm``: every note's start and end scaled to the new
+    beat, so each keeps its pitch and its place in the bar. Nothing else changes."""
+    if tempo_bpm <= 0:
+        raise ProductionError(f"tempo must be positive, got {tempo_bpm}")
+    # Also catches inf and nan; a typo like 8 would otherwise render for an hour.
+    if not RETIME_MIN_BPM <= tempo_bpm <= RETIME_MAX_BPM:
+        raise ProductionError(
+            f"tempo must be between {RETIME_MIN_BPM:.0f} and {RETIME_MAX_BPM:.0f} BPM,"
+            f" got {tempo_bpm}"
+        )
+    beat = 60.0 / tempo_bpm
+    k = beat / parts.beat_s
+
+    def scaled(notes: tuple[NoteEvent, ...]) -> tuple[NoteEvent, ...]:
+        return tuple(NoteEvent(n.start_s * k, n.end_s * k, n.pitch, n.velocity) for n in notes)
+
+    return replace(
+        parts, melody=scaled(parts.melody), accompaniment=scaled(parts.accompaniment), beat_s=beat
     )
 
 

@@ -14,19 +14,21 @@ from pathlib import Path
 
 import numpy as np
 
-from music_decoder.productionize import dsp
+from music_decoder.productionize import boombap_beat, dsp
 from music_decoder.productionize.config import (
     HALL,
     PLATE,
     MixConfig,
     PopRapConfig,
     PopRapFormConfig,
+    beat_config,
 )
 from music_decoder.productionize.dsp import Audio
-from music_decoder.productionize.instruments import synths, trap
+from music_decoder.productionize.instruments import boombap_kit, synths, trap
 from music_decoder.productionize.instruments.piano import render_piano_notes
 from music_decoder.productionize.mix import MixResult, fade_out, mono_low_end
 from music_decoder.productionize.poprap import (
+    DrumHit,
     PopRapSong,
     drum_hits,
     lead_notes,
@@ -102,6 +104,54 @@ def _render_drums(
         else:
             riser = trap.riser(hit.length_s, sr, buses.rng(_RISER, i))
             buses.put("fx", riser, t, gain=hit.velocity)
+    return kick_env
+
+
+def _hits(song: PopRapSong, cfg: PopRapConfig) -> list[DrumHit]:
+    """The drum hits of ``cfg``'s beat."""
+    if cfg.beat == "boom-bap":
+        return boombap_beat.boombap_hits(
+            song, cfg.boombap, cfg.drums, riser_bars=cfg.form.riser_bars
+        )
+    return drum_hits(song, cfg.drums, riser_bars=cfg.form.riser_bars)
+
+
+def _render_boombap_drums(
+    song: PopRapSong, cfg: PopRapConfig, buses: _Buses, progress: ProgressCallback
+) -> Audio:
+    """Place the boom-bap kit, the bass (on the 808 bus) and the riser; return the
+    kick envelope. The random streams are the trap kit's, counted per stream."""
+    sr, beat = buses.sr, cfg.boombap
+    n = len(buses.audio["drums"])
+    kick_env = np.zeros(n)
+    release = np.linspace(1.0, 0.0, int(cfg.drums.sidechain_release_s * sr))
+    counts = dict.fromkeys(("kick", "clap", "hat", "crash", "riser"), 0)
+    progress("drums", 0.0)
+    progress("808", 0.0)  # the bass is placed in the same pass
+    for hit in _hits(song, cfg):
+        i = counts[hit.kind]
+        counts[hit.kind] += 1
+        t = hit.time_s
+        if hit.kind == "kick":
+            buses.put("drums", boombap_kit.kick(sr), t, gain=hit.velocity)
+            a = round(t * sr)
+            if a < n:
+                seg = kick_env[a : a + len(release)]
+                np.maximum(seg, release[: len(seg)], out=seg)
+        elif hit.kind == "clap":
+            buses.put("drums", boombap_kit.snare(sr, buses.rng(_CLAP, i)), t, hit.pan, hit.velocity)
+        elif hit.kind == "hat":
+            clip = boombap_kit.hat(sr, buses.rng(_HAT, i)) * hit.velocity
+            buses.put("drums", clip, t, hit.pan)
+        elif hit.kind == "crash":
+            clip = trap.crash(sr, buses.rng(_CRASH, i)) * beat.crash_gain
+            buses.put("drums", clip, t, hit.pan)
+        else:
+            riser = trap.riser(hit.length_s, sr, buses.rng(_RISER, i))
+            buses.put("fx", riser, t, gain=hit.velocity)
+    for note in boombap_beat.bass_notes(song, beat):
+        clip = boombap_kit.bass(note.pitch, note.length_s, sr, beat, start_pitch=note.from_pitch)
+        buses.put("808", clip, note.start_s, gain=note.gain)
     return kick_env
 
 
@@ -251,14 +301,18 @@ def render_poprap_mix(
 ) -> MixResult:
     """Render every bus, level it, and sum to the pre-master mix.
 
-    ``store`` holds the piano samples; only the piano lead needs it.
+    ``store`` holds the piano samples; only the piano lead needs it. With
+    ``cfg.beat == "boom-bap"`` the drums, the bass and the levels are that beat's
+    (:func:`beat_config`).
     """
     cb: ProgressCallback = progress if progress is not None else NullProgress()
+    cfg = beat_config(cfg)
     sr = song.grid.sample_rate
     n = poprap_length(song, cfg.form)
     buses = _Buses(n, sr, cfg.seed)
 
-    kick_env = _render_drums(song, cfg, buses, cb)
+    render_drums = _render_boombap_drums if cfg.beat == "boom-bap" else _render_drums
+    kick_env = render_drums(song, cfg, buses, cb)
     _render_pad_and_pluck(song, cfg, buses, cb)
     duck = 1.0 - cfg.drums.sidechain_depth * kick_env
     for name in ("pad", "pluck"):
@@ -303,9 +357,5 @@ def render_poprap_mix(
         MixConfig(), fade_out_s=cfg.form.fade_out_s, fade_out_curve=cfg.form.fade_out_curve
     )
     mix_ = fade_out(mono_low_end(total, MixConfig(), sr), fade, sr)
-    onsets = sorted(
-        h.time_s
-        for h in drum_hits(song, cfg.drums, riser_bars=cfg.form.riser_bars)
-        if h.kind in ("kick", "clap")
-    )
+    onsets = sorted(h.time_s for h in _hits(song, cfg) if h.kind in ("kick", "clap"))
     return MixResult(mix_, stems, tuple(onsets))

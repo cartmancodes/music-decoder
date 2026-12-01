@@ -206,3 +206,53 @@ def test_a_missing_source_only_suggests_hisaab_for_boom_bap(tmp_path):
         r = CliRunner().invoke(main, ["productionize", "--out", str(tmp_path), "--style", style])
         assert r.exit_code == 2 and "give a composition folder" in r.output
         assert ("--hisaab" in r.output) is suggests, (style, r.output)
+
+
+def _invoke(tmp_path, *extra):
+    with mock.patch("music_decoder.cli.main.productionize") as p:
+        p.return_value = _production(tmp_path)
+        r = CliRunner().invoke(main, ["productionize", "take", "--out", str(tmp_path), *extra])
+    return r, p
+
+
+def test_beat_and_tempo_reach_the_api(tmp_path):
+    r, p = _invoke(tmp_path, "--style", "pop-rap", "--beat", "boom-bap", "--tempo", "88")
+    assert r.exit_code == 0, r.output
+    assert p.call_args.kwargs["config"].poprap.beat == "boom-bap"
+    assert p.call_args.kwargs["tempo_bpm"] == 88.0
+
+
+def test_beat_defaults_to_trap(tmp_path):
+    r, p = _invoke(tmp_path, "--style", "pop-rap")
+    assert r.exit_code == 0, r.output
+    assert p.call_args.kwargs["config"].poprap.beat == "trap"
+    assert p.call_args.kwargs["tempo_bpm"] is None
+
+
+def test_tempo_is_refused_with_the_boom_bap_style(tmp_path):
+    r, p = _invoke(tmp_path, "--tempo", "88")
+    assert r.exit_code == 2
+    assert "--tempo is for the pop-rap style, not boom-bap" in r.output
+    p.assert_not_called()
+
+
+def test_beat_is_ignored_by_the_boom_bap_style(tmp_path):
+    r, p = _invoke(tmp_path, "--beat", "boom-bap")
+    assert r.exit_code == 0, r.output
+    assert p.call_args.kwargs["config"].style == "boom-bap"
+
+
+def test_help_lists_beat_and_tempo():
+    r = CliRunner().invoke(main, ["productionize", "--help"])
+    assert "--beat [trap|boom-bap]" in r.output and "--tempo" in r.output
+
+
+def test_a_mistyped_tempo_is_an_error_without_a_traceback(tmp_path):
+    with mock.patch("music_decoder.cli.main.productionize") as p:
+        p.side_effect = ProductionError("tempo must be between 40 and 240 BPM, got inf")
+        r = CliRunner().invoke(
+            main, ["productionize", "take", "--out", str(tmp_path), "--style", "pop-rap",
+                   "--tempo", "inf"],
+        )  # fmt: skip
+    assert r.exit_code == 1
+    assert "tempo must be between 40 and 240 BPM" in r.output and "Traceback" not in r.output

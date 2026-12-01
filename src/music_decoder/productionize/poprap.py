@@ -20,8 +20,14 @@ from music_decoder.productionize.config import (
     QcReference,
     SectionRole,
     TrapDrumsConfig,
+    beat_config,
 )
-from music_decoder.productionize.song import ComposerParts, NoteEvent, read_composer_parts
+from music_decoder.productionize.song import (
+    ComposerParts,
+    NoteEvent,
+    read_composer_parts,
+    retime_parts,
+)
 from music_decoder.types import ChordSymbol, Scale
 
 PopRapDrums = Literal["none", "full", "drop"]  # "drop": full, but silent in the last bar
@@ -138,8 +144,13 @@ def poprap_song(
     scale: Scale | None = None,
     title: str = "Composition (Instrumental)",
     key: str = "",
+    retime_bpm: float | None = None,
 ) -> PopRapSong:
-    """Lay a composer MIDI file (one pass over its progression) over the pop-rap form."""
+    """Lay a composer MIDI file (one pass over its progression) over the pop-rap form.
+
+    ``tempo_bpm`` is the file's own tempo (the grid its notes are read on);
+    ``retime_bpm`` then plays the notes at another tempo (:func:`retime_parts`).
+    """
     parts = read_composer_parts(
         midi_path,
         tempo_bpm=tempo_bpm,
@@ -148,11 +159,13 @@ def poprap_song(
         key=key,
         arrange=ComposerArrangeConfig(),
     )
+    if retime_bpm is not None:
+        parts = retime_parts(parts, retime_bpm)
     return PopRapSong(
         title=title,
         key=key,
         grid=Grid(beat_s=parts.beat_s, bars_per_section=parts.n_bars),
-        sections=poprap_form(parts.n_bars, cfg.form),
+        sections=poprap_form(parts.n_bars, beat_config(cfg).form),
         parts=parts,
         source=f"composer file {midi_path.name}",
     )
@@ -161,7 +174,7 @@ def poprap_song(
 # ---- Drums -----------------------------------------------------------------
 
 
-def _is_drum_bar(section: PopRapSection, b: int) -> bool:
+def is_drum_bar(section: PopRapSection, b: int) -> bool:
     if section.drums == "full":
         return True
     return section.drums == "drop" and b != section.bars - 1
@@ -202,7 +215,7 @@ def drum_hits(
     for section in song.sections:
         for b in range(section.bars):
             bar_start = (section.start_bar + b) * bar_s
-            drum_bar = _is_drum_bar(section, b)
+            drum_bar = is_drum_bar(section, b)
             if drum_bar:
                 steps = cfg.kick_steps_even if b % 2 == 0 else cfg.kick_steps_odd
                 root = song.parts.bar_roots[song.pass_bar(b)]

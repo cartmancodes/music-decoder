@@ -38,6 +38,7 @@ from music_decoder.productionize.config import (
     PERCUSSION_OPTIONS,
     VERSE_STYLES,
     PercussionLayer,
+    PopRapBeat,
     PopRapLead,
     with_percussion,
 )
@@ -354,6 +355,19 @@ def _parse_percussion(specs: tuple[str, ...]) -> tuple[PercussionLayer, ...]:
     help="pop-rap lead sound",
 )
 @click.option(
+    "--beat",
+    type=click.Choice(["trap", "boom-bap"]),
+    default="trap",
+    show_default=True,
+    help="pop-rap beat",
+)
+@click.option(
+    "--tempo",
+    type=float,
+    default=None,
+    help="re-time the take to this BPM (pop-rap)",
+)
+@click.option(
     "--samples-dir",
     type=click.Path(file_okay=False),
     default=None,
@@ -375,6 +389,8 @@ def cli_productionize(
     verse: str,
     style: str,
     lead: str,
+    beat: str,
+    tempo: float | None,
     samples_dir: str | None,
     no_qc: bool,
     fmt: str,
@@ -395,12 +411,14 @@ def cli_productionize(
         ):
             if given:
                 raise click.UsageError(f"{option} is for the boom-bap style, not pop-rap")
+    elif tempo is not None:
+        raise click.UsageError("--tempo is for the pop-rap style, not boom-bap")
     config = with_percussion(ProductionConfig(), _parse_percussion(percussion))
     config = replace(
         config,
         style=cast(Literal["boom-bap", "pop-rap"], style),
         arrange=replace(config.arrange, verse_style=verse),
-        poprap=replace(config.poprap, lead=cast(PopRapLead, lead)),
+        poprap=replace(config.poprap, lead=cast(PopRapLead, lead), beat=cast(PopRapBeat, beat)),
     )
 
     def progress(stage: str, fraction: float) -> None:
@@ -425,6 +443,7 @@ def cli_productionize(
                 key=key,
                 check=not no_qc,
                 progress=progress,
+                tempo_bpm=tempo,
             )
     except MusicDecoderError as e:
         raise click.ClickException(str(e)) from e

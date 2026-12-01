@@ -246,3 +246,79 @@ def test_a_boundary_into_a_drop_bar_is_checked_and_one_out_of_it_is_not(tmp_path
     assert _boundary_checks(tmp_path, "drop", 2) == (True, True)
     # With a groove on both sides, both boundaries are checked.
     assert _boundary_checks(tmp_path, "full", 2) == (False, False)
+
+
+def _join_rows(tmp_path, body, **kwargs):
+    master_cfg = MasterConfig()
+    song = _Timeline("full")
+    wav = write_wav(tmp_path / "song.wav", with_lead_in(body, master_cfg, SR), SR, subtype="PCM_24")
+    report = run_qc(
+        song, wav, None, [], QcConfig(), master_cfg, tail_s=0.0, drum_grid="16th", **kwargs
+    )
+    checks = {c.name: c for c in report.checks}
+    return (
+        checks["last beat of a section vs its last bar"],
+        checks["next section's first beat vs that bar"],
+    )
+
+
+def _downbeat_groove(song):
+    """Noise whose beat 1 of every bar is loud and beats 2-4 quiet (the boom-bap shape)."""
+    rng = np.random.default_rng(0)
+    n = song.grid.samples(song.body_s)
+    body = 0.05 * rng.standard_normal((n, 2))
+    beat, bar = song.grid.samples(song.grid.beat_s), song.grid.samples(song.grid.bar_s)
+    for a in range(0, n, bar):
+        body[a : a + beat] *= 6.0
+    return body, beat
+
+
+def test_first_beat_joins_report_last_beat_unjudged(tmp_path):
+    body, _ = _downbeat_groove(_Timeline("full"))
+    last, first = _join_rows(tmp_path, body, section_joins="first_beat")
+    assert last.passed is None
+    assert last.expected == "not checked: the boom-bap beat's last bar is lighter by design"
+    assert first.passed is True
+    assert first.expected == "0.75-1.1 vs beat 1 of the last bar, where the groove continues"
+    assert [float(v) for v in first.value.split(", ")] == pytest.approx([1.0, 1.0], abs=0.1)
+
+
+def test_first_beat_join_passes_where_bar_joins_fail(tmp_path):
+    body, _ = _downbeat_groove(_Timeline("full"))
+    last, first = _join_rows(tmp_path, body)
+    assert (last.passed, first.passed) == (False, False)
+
+
+def test_first_beat_join_fails_when_the_next_downbeat_is_silenced(tmp_path):
+    song = _Timeline("full")
+    body, beat = _downbeat_groove(song)
+    start = song.section_span(1)[0]
+    body[start : start + beat] = 0.0
+    _, first = _join_rows(tmp_path, body, section_joins="first_beat")
+    assert first.passed is False
+
+
+def test_bar_joins_are_unchanged(tmp_path):
+    rng = np.random.default_rng(0)
+    song = _Timeline("full")
+    body = 0.1 * rng.standard_normal((song.grid.samples(song.body_s), 2))
+    last, first = _join_rows(tmp_path, body)
+    assert (last.passed, first.passed) == (True, True)
+    assert last.expected == "0.85-1.05 where the groove continues"
+    assert first.expected == "0.9-1.1 where the groove continues"
+    assert last == _join_rows(tmp_path, body, section_joins="bar")[0]
+
+
+@pytest.mark.parametrize(("scale", "passed"), [(0.82, True), (0.65, False)])
+def test_first_beat_join_floor_is_0_75(tmp_path, scale, passed):
+    """Decided by the user (2026-11-26): the boom-bap beat's join passes from 0.75, as
+    the melody stopping at the verse takes up to ~1.7 dB off its first beat."""
+    assert QcConfig().downbeat_join_ratio == (0.75, 1.1)
+    assert QcConfig().first_beat_ratio == (0.9, 1.1)  # the trap beat and boom-bap keep theirs
+    song = _Timeline("full")
+    body, beat = _downbeat_groove(song)
+    for i in (1, 2):
+        start = song.section_span(i)[0]
+        body[start : start + beat] *= scale
+    _, first = _join_rows(tmp_path, body, section_joins="first_beat")
+    assert first.passed is passed, first.value
