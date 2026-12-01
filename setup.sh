@@ -163,7 +163,10 @@ _setup_main() {
   source "$VENV_DIR/bin/activate"
 
   log "upgrading pip / wheel / setuptools"
-  python -m pip install --upgrade pip wheel setuptools
+  # madmom imports pkg_resources, which setuptools 82 removed; without it, beats,
+  # chords and key silently fall back to weaker backends. Python's own venv can
+  # bundle 82+, so this also moves such a venv back.
+  python -m pip install --upgrade pip wheel "setuptools<82"
 
   # madmom 0.16.x is an old source-only dependency that imports Cython during
   # its build setup. Its sdist also contains stale generated C files that do
