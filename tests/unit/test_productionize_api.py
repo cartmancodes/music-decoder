@@ -725,3 +725,25 @@ def test_overrides_reharmonize_a_composition(am_take, style, overrides, key, tit
     song = _resolve(am_take, style, **overrides)
     assert (song.key, song.title) == (key, title)
     assert _home_and_roots(song, style) == (home, roots)
+
+
+A_MIN, D_MIN = {9, 11, 0, 2, 4, 5, 7}, {2, 4, 5, 7, 9, 10, 0}
+
+
+@pytest.mark.parametrize("style", STYLES[1:])  # a boom-bap Song does not keep its pools
+@pytest.mark.parametrize(
+    ("overrides", "pools"),
+    [
+        # G major in D minor swaps B flat for its own B.
+        ({"key": "Dm"}, [D_MIN, D_MIN, D_MIN, (D_MIN - {10}) | {11}]),
+        # B flat major in A minor swaps B for its own root.
+        ({"progression": D_MINOR}, [A_MIN, (A_MIN - {11}) | {10}, A_MIN, A_MIN]),
+        ({"key": "C major"}, [A_MIN] * 4),
+        ({"key": "Dm", "progression": D_MINOR}, [D_MIN] * 4),
+    ],
+    ids=["key", "chords", "tag", "key+chords"],
+)
+def test_what_is_not_overridden_still_comes_from_the_take(am_take, style, overrides, pools):
+    """Each bar's pool needs both the scale and the chord, so it shows either one lost."""
+    song = _resolve(am_take, style, **overrides)
+    assert [h.scale for h in song.parts.harmonies] == pools
