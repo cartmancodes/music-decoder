@@ -289,11 +289,15 @@ def phrase_surprise(
     final whole-note bar left out; ``None`` when a note is outside the model's
     pitch range (or there are no notes). The pitch anchor is the tonic at or
     below the melody's median pitch."""
+    from music_decoder.compose import phrase_model
+
+    # The model loads before the progression is read, so a missing model is the error reported.
+    m = model or phrase_model.load_phrase_model()
     return phrase_surprises(
         [melody],
         Piece(scale, tuple(progression), bars_per_chord, tempo_bpm),
         final_whole_note=final_whole_note,
-        model=model,
+        model=m,
     )[0]
 
 

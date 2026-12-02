@@ -85,13 +85,22 @@ PHRASE_PICK_CANDIDATES = (
 MAX_FOLDER_CLAIMS = 1000  # takes one name may have: <name>, <name>-2, ...
 
 
-def _validate(piece: Piece) -> None:
-    if piece.scale.mode not in ("major", "minor"):
-        raise InvalidScaleError(f"Mode must be major or minor, got {piece.scale.mode!r}")
-    if not piece.progression:
+def _validate(scale: Scale, progression: Sequence[ChordSymbol], bars_per_chord: int) -> None:
+    if scale.mode not in ("major", "minor"):
+        raise InvalidScaleError(f"Mode must be major or minor, got {scale.mode!r}")
+    if not progression:
         raise InvalidProgressionError("Progression must contain at least one chord.")
-    if piece.bars_per_chord < 1:
-        raise InvalidProgressionError(f"bars_per_chord must be >= 1, got {piece.bars_per_chord}")
+    if bars_per_chord < 1:
+        raise InvalidProgressionError(f"bars_per_chord must be >= 1, got {bars_per_chord}")
+
+
+def _validated_piece(
+    scale: Scale, progression: Sequence[ChordSymbol], bars_per_chord: int, tempo_bpm: float
+) -> Piece:
+    """The piece a caller's arguments describe, built only once :func:`_validate`
+    has accepted them, so a bad progression is an ``InvalidProgressionError``."""
+    _validate(scale, progression, bars_per_chord)
+    return Piece(scale, tuple(progression), bars_per_chord, tempo_bpm)
 
 
 def _validate_candidates(candidates: int) -> None:
@@ -321,8 +330,7 @@ def arrange_candidates(
     ``melody_pick`` and give their single arrangement, its melody from the
     rules engine.
     """
-    piece = Piece(scale, tuple(progression), bars_per_chord, tempo_bpm)
-    _validate(piece)
+    piece = _validated_piece(scale, progression, bars_per_chord, tempo_bpm)
     _validate_candidates(candidates)
     _validate_engine(melody_engine)
     _validate_pick(melody_pick, melody_engine, style)
@@ -635,7 +643,6 @@ class _Options:
 
 
 def _resolve_options(
-    piece: Piece,
     *,
     style: Style,
     tuning: Tuning,
@@ -648,10 +655,9 @@ def _resolve_options(
     melody_engine: MelodyEngine,
     melody_pick: MelodyPick | None,
 ) -> _Options:
-    """The arguments of :func:`compose_with_options` checked and resolved. The
+    """The options of :func:`compose_with_options` checked and resolved. The
     pick is checked against the engine asked for, before strum and arpeggio
     drop both, and the candidate default follows the pick they keep."""
-    _validate(piece)
     _validate_engine(melody_engine)
     if melody_pick is None:
         melody_pick = "phrase" if melody_engine == "tune" else "bands"
@@ -846,9 +852,9 @@ def compose_with_options(
     ``metadata["melody_model_seconds"]`` says how many seconds it covered
     (``None`` without the model).
     """
-    piece = Piece(scale, tuple(progression), bars_per_chord, tempo_bpm)
-    opts = _resolve_options(  # every check runs before any model loads
-        piece,
+    # Every check runs before any model loads.
+    piece = _validated_piece(scale, progression, bars_per_chord, tempo_bpm)
+    opts = _resolve_options(
         style=style,
         tuning=tuning,
         seed=seed,
