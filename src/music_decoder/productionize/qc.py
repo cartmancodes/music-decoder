@@ -182,10 +182,10 @@ def off_grid(onsets_s: Sequence[float], grid_s: float, tolerance_s: float) -> li
     return [float(t) for t in onsets[error > tolerance_s]]
 
 
-def decode_mp3(mp3: Path, ffmpeg: Path | None = None) -> tuple[Audio, int]:
+def decode_mp3(mp3: Path) -> tuple[Audio, int]:
     """The MP3 decoded to float (so overs are visible, not clipped)."""
     try:
-        binary = find_ffmpeg(ffmpeg)
+        binary = find_ffmpeg()
     except FileNotFoundError as e:
         raise ProductionError(f"checking the MP3 needs ffmpeg: {e}") from e
     with tempfile.TemporaryDirectory() as tmp:
@@ -228,7 +228,6 @@ def run_qc(
     master_cfg: MasterConfig,
     *,
     tail_s: float,
-    ffmpeg: Path | None = None,
     drum_grid: Literal["8th", "16th"] = "8th",
     check_beat_jitter: bool = True,
     section_joins: Literal["bar", "first_beat"] = "bar",
@@ -280,7 +279,7 @@ def run_qc(
         f"at or below {ceiling_db:.2f}",
     )
     if mp3_path is not None:
-        mp3, mp3_sr = decode_mp3(mp3_path, ffmpeg)
+        mp3, mp3_sr = decode_mp3(mp3_path)
         mp3_lufs = loudness(mp3, mp3_sr)
         add(
             "loudness (MP3)",

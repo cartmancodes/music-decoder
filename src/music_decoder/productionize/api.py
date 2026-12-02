@@ -18,7 +18,6 @@ from music_decoder.productionize.config import (
     ProductionConfig,
 )
 from music_decoder.productionize.instruments import synths
-from music_decoder.productionize.instruments.piano import piano_note_refs
 from music_decoder.productionize.master import (
     MasterReport,
     encode_mp3,
@@ -27,8 +26,8 @@ from music_decoder.productionize.master import (
     write_wav,
 )
 from music_decoder.productionize.mix import MixResult, render_mix
-from music_decoder.productionize.poprap import PopRapSong, lead_notes, poprap_song
-from music_decoder.productionize.poprap_mix import render_poprap_mix
+from music_decoder.productionize.poprap import PopRapSong, poprap_song
+from music_decoder.productionize.poprap_mix import piano_lead_refs, render_poprap_mix
 from music_decoder.productionize.qc import QcReport, decode_mp3, run_qc
 from music_decoder.productionize.samples import PIANO_CREDIT, SampleStore
 from music_decoder.productionize.song import (
@@ -283,12 +282,7 @@ def _productionize_poprap(
     if cfg.poprap.lead == "piano":
         # Fetch (or, offline, fail on) the piano samples before writing anything.
         store = SampleStore(samples_dir)
-        main, _ = lead_notes(song)
-        store.ensure(
-            piano_note_refs(
-                main, bar_s=song.grid.bar_s, tail_start_s=song.body_s, cfg=cfg.poprap.piano_lead
-            )
-        )
+        store.ensure(piano_lead_refs(song, cfg.poprap))
     out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="productionize-") as tmp:
         mix = render_poprap_mix(song, cfg.poprap, Path(tmp), cb, store=store)

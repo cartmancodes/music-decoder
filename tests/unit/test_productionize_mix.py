@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -27,23 +29,32 @@ def test_low_end_is_made_mono_and_the_rest_is_left_alone():
     t = np.arange(2 * SR) / SR
     x = np.stack([np.sin(2 * np.pi * 50 * t), np.sin(2 * np.pi * 50 * t + 2.0)], axis=1)
     x += np.stack([np.sin(2 * np.pi * 3000 * t), np.zeros_like(t)], axis=1)
-    out = mono_low_end(x, CFG, SR)
+    out = mono_low_end(x, CFG.mono_below_hz, CFG.mono_filter_order, SR)
     assert low_band_correlation(x, SR, 80.0) < 0.5
     assert low_band_correlation(out, SR, 80.0) > 0.999
     high = dsp.butter(out, "highpass", 1000.0, SR, order=4)[SR:]
     assert dsp.rms(high[:, 1:]) < 0.01 * dsp.rms(high[:, :1])  # the 3 kHz tone stays left
     mono = np.repeat(np.sin(2 * np.pi * 50 * t)[:, None], 2, axis=1)
-    assert np.allclose(mono_low_end(mono, CFG, SR), mono)
+    assert np.allclose(mono_low_end(mono, CFG.mono_below_hz, CFG.mono_filter_order, SR), mono)
 
 
 def test_fade_out_covers_the_last_two_and_a_half_seconds():
     x = np.ones((5 * SR, 2))
-    out = fade_out(x, CFG, SR)
+    out = fade_out(x, CFG.fade_out_s, CFG.fade_out_curve, SR)
     n = int(2.5 * SR)
     assert np.all(out[:-n] == 1.0)
     assert out[-n // 2, 0] == pytest.approx(0.5**1.5, rel=1e-3)
     assert out[-1, 0] == pytest.approx(0.0, abs=1e-6)
     assert np.all(x == 1.0)  # the input is not modified
+
+
+def test_fade_out_takes_its_length_and_curve():
+    x = np.random.default_rng(0).standard_normal((2 * SR, 2))
+    old = replace(MixConfig(), fade_out_s=0.5, fade_out_curve=2.0)
+    n = min(int(old.fade_out_s * SR), len(x))
+    expected = x.copy()
+    expected[-n:] *= ((1.0 - np.arange(n) / n) ** old.fade_out_curve)[:, None]
+    assert np.array_equal(fade_out(x, 0.5, 2.0, SR), expected)
 
 
 def test_finish_adds_air():

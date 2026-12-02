@@ -22,6 +22,7 @@ from music_decoder.productionize.config import (
     TrapDrumsConfig,
 )
 from music_decoder.productionize.poprap import poprap_song
+from music_decoder.productionize.verse import fold_up
 from music_decoder.types import VALID_TONICS, ChordQuality, ChordSymbol, Scale
 
 BEAT = BoomBapBeatConfig()
@@ -231,6 +232,7 @@ def test_walk_into_uses_the_given_scale():
 
 def test_fold_bass():
     assert [fold_bass(p, 31) for p in (31, 42, 43, 30, 59)] == [31, 42, 31, 42, 35]
+    assert fold_bass is fold_up
 
 
 def test_bass_plan_counts_bars_in_the_section_with_a_2_bar_pass(tmp_path):

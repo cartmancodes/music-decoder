@@ -146,11 +146,9 @@ def mp3_command(
     return [*cmd, str(mp3)]
 
 
-def encode_mp3(
-    wav: Path, mp3: Path, tags: dict[str, str], cfg: MasterConfig, ffmpeg: Path | None = None
-) -> Path:
+def encode_mp3(wav: Path, mp3: Path, tags: dict[str, str], cfg: MasterConfig) -> Path:
     try:
-        binary = find_ffmpeg(ffmpeg)
+        binary = find_ffmpeg()
     except FileNotFoundError as e:
         raise ProductionError(f"MP3 export needs ffmpeg: {e}") from e
     result = subprocess.run(

@@ -188,3 +188,18 @@ def test_true_peak_sees_inter_sample_peaks():
     assert np.abs(x).max() == pytest.approx(0.7071, abs=1e-3)
     assert dsp.true_peak(x[200:-200]) == pytest.approx(1.0, abs=0.03)
     assert dsp.percentile_peak(np.zeros((0, 2)), 99.9) == 0.0
+
+
+def test_onset_start_backs_the_pre_roll_off_the_first_loud_sample():
+    assert dsp.onset_start(np.array([0, 0, 0.5, 1.0]), 0.25, 1) == 1
+    assert dsp.onset_start(np.array([0, 0, 0.5, 1.0]), 0.25, 5) == 0
+    assert dsp.onset_start(np.zeros(4), 0.25, 1) == 0
+
+
+def test_as_stereo_repeats_one_channel_and_leaves_two_alone():
+    mono = np.arange(5.0)[:, None]
+    out = dsp.as_stereo(mono)
+    assert out.shape == (5, 2)
+    assert np.array_equal(out[:, 0], mono[:, 0]) and np.array_equal(out[:, 1], mono[:, 0])
+    stereo = np.ones((5, 2))
+    assert dsp.as_stereo(stereo) is stereo

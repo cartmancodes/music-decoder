@@ -9,10 +9,11 @@ stream and the event's position in it, so a render is reproducible.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
+import numpy.typing as npt
 
 from music_decoder.productionize import boombap_beat, dsp
 from music_decoder.productionize.config import (
@@ -25,7 +26,7 @@ from music_decoder.productionize.config import (
 )
 from music_decoder.productionize.dsp import Audio
 from music_decoder.productionize.instruments import boombap_kit, synths, trap
-from music_decoder.productionize.instruments.piano import render_piano_notes
+from music_decoder.productionize.instruments.piano import piano_note_refs, render_piano_notes
 from music_decoder.productionize.mix import MixResult, fade_out, mono_low_end
 from music_decoder.productionize.poprap import (
     DrumHit,
@@ -35,7 +36,7 @@ from music_decoder.productionize.poprap import (
     pad_events,
     pluck_notes,
 )
-from music_decoder.productionize.samples import SampleStore
+from music_decoder.productionize.samples import SampleRef, SampleStore
 from music_decoder.productionize.song import NoteEvent, ProductionError
 from music_decoder.progress import NullProgress, ProgressCallback
 
@@ -69,14 +70,33 @@ class _Buses:
         dsp.mix_into(self.audio[bus], dsp.constant_power_pan(clip, pan), start_s, self.sr, gain)
 
 
+def _kick_envelope(
+    kick_times: Sequence[float], release_s: float, n: int, sr: int
+) -> npt.NDArray[np.float64]:
+    """``n`` samples of 1 at each kick falling linearly to 0 over ``release_s``
+    (the higher where two overlap): what the pad and pluck duck under."""
+    env = np.zeros(n)
+    release = np.linspace(1.0, 0.0, int(release_s * sr))
+    for t in kick_times:
+        a = round(t * sr)
+        if a < n:
+            seg = env[a : a + len(release)]
+            np.maximum(seg, release[: len(seg)], out=seg)
+    return env
+
+
+def _place_riser(buses: _Buses, hit: DrumHit, index: int) -> None:
+    """The riser ``hit`` on the fx bus; ``index`` counts the risers before it."""
+    riser = trap.riser(hit.length_s, buses.sr, buses.rng(_RISER, index))
+    buses.put("fx", riser, hit.time_s, gain=hit.velocity)
+
+
 def _render_drums(
     song: PopRapSong, cfg: PopRapConfig, buses: _Buses, progress: ProgressCallback
 ) -> Audio:
     """Place drums, 808 and riser; return the kick envelope (1 at a kick, 0 after its release)."""
     sr, drums = buses.sr, cfg.drums
     n = len(buses.audio["drums"])
-    kick_env = np.zeros(n)
-    release = np.linspace(1.0, 0.0, int(drums.sidechain_release_s * sr))
     counts = dict.fromkeys(("kick", "clap", "hat", "crash", "riser"), 0)
     hits = drum_hits(song, drums, riser_bars=cfg.form.riser_bars)
     progress("drums", 0.0)
@@ -90,10 +110,6 @@ def _render_drums(
             sub = trap.sub_808(hit.pitch, hit.length_s, drums, sr, buses.rng(_KICK, i))
             buses.put("808", sub, t, gain=hit.velocity * drums.sub_gain)
             buses.put("drums", trap.kick_punch(sr, buses.rng(_PUNCH, i)), t, gain=hit.velocity)
-            a = round(t * sr)
-            if a < n:
-                seg = kick_env[a : a + len(release)]
-                np.maximum(seg, release[: len(seg)], out=seg)
         elif hit.kind == "clap":
             buses.put("drums", trap.clap(sr, buses.rng(_CLAP, i)), t, hit.pan, hit.velocity)
         elif hit.kind in ("hat", "open_hat"):
@@ -102,9 +118,9 @@ def _render_drums(
         elif hit.kind == "crash":
             buses.put("drums", trap.crash(sr, buses.rng(_CRASH, i)), t, hit.pan)
         else:
-            riser = trap.riser(hit.length_s, sr, buses.rng(_RISER, i))
-            buses.put("fx", riser, t, gain=hit.velocity)
-    return kick_env
+            _place_riser(buses, hit, i)
+    kicks = [hit.time_s for hit in hits if hit.kind == "kick"]
+    return _kick_envelope(kicks, drums.sidechain_release_s, n, sr)
 
 
 def _hits(song: PopRapSong, cfg: PopRapConfig) -> list[DrumHit]:
@@ -123,21 +139,16 @@ def _render_boombap_drums(
     kick envelope. The random streams are the trap kit's, counted per stream."""
     sr, beat = buses.sr, cfg.boombap
     n = len(buses.audio["drums"])
-    kick_env = np.zeros(n)
-    release = np.linspace(1.0, 0.0, int(cfg.drums.sidechain_release_s * sr))
     counts = dict.fromkeys(("kick", "clap", "hat", "crash", "riser"), 0)
     progress("drums", 0.0)
     progress("808", 0.0)  # the bass is placed in the same pass
-    for hit in _hits(song, cfg):
+    hits = _hits(song, cfg)
+    for hit in hits:
         i = counts[hit.kind]
         counts[hit.kind] += 1
         t = hit.time_s
         if hit.kind == "kick":
             buses.put("drums", boombap_kit.kick(sr), t, gain=hit.velocity)
-            a = round(t * sr)
-            if a < n:
-                seg = kick_env[a : a + len(release)]
-                np.maximum(seg, release[: len(seg)], out=seg)
         elif hit.kind == "clap":
             buses.put("drums", boombap_kit.snare(sr, buses.rng(_CLAP, i)), t, hit.pan, hit.velocity)
         elif hit.kind == "hat":
@@ -147,12 +158,12 @@ def _render_boombap_drums(
             clip = trap.crash(sr, buses.rng(_CRASH, i)) * beat.crash_gain
             buses.put("drums", clip, t, hit.pan)
         else:
-            riser = trap.riser(hit.length_s, sr, buses.rng(_RISER, i))
-            buses.put("fx", riser, t, gain=hit.velocity)
+            _place_riser(buses, hit, i)
     for note in boombap_beat.bass_notes(song, beat):
         clip = boombap_kit.bass(note.pitch, note.length_s, sr, beat, start_pitch=note.from_pitch)
         buses.put("808", clip, note.start_s, gain=note.gain)
-    return kick_env
+    kicks = [hit.time_s for hit in hits if hit.kind == "kick"]
+    return _kick_envelope(kicks, cfg.drums.sidechain_release_s, n, sr)
 
 
 def _render_pad_and_pluck(
@@ -209,36 +220,30 @@ def _lead(
 _DOUBLE = {"guitar": "synth", "synth": "guitar", "piano": "piano"}
 
 
-def _piano_lead(
-    notes: list[NoteEvent], n: int, song: PopRapSong, cfg: PopRapConfig, store: SampleStore
-) -> Audio:
-    """The melody on the boom-bap piano, levelled against the sections with a lead."""
-    spans = [song.section_span(i) for i, s in enumerate(song.sections) if s.lead != "none"]
-    clip = render_piano_notes(
-        notes,
-        bar_s=song.grid.bar_s,
-        tail_start_s=song.body_s,
-        level_spans=spans,
-        sr=song.grid.sample_rate,
-        cfg=cfg.piano_lead,
-        store=store,
-        n_samples=n,
-    )
-    return _fit(clip, n)
+def _piano(
+    notes: list[NoteEvent],
+    n: int,
+    song: PopRapSong,
+    cfg: PopRapConfig,
+    store: SampleStore,
+    *,
+    pedal: bool,
+) -> npt.NDArray[np.float64]:
+    """``notes`` on the boom-bap piano, levelled against the sections with a lead, as
+    a mono clip of ``n`` samples. Summed to mono because a wide piano under the
+    ping-pong delay pulls the mix below the stereo-correlation floor.
 
-
-def _piano_double(
-    notes: list[NoteEvent], n: int, song: PopRapSong, cfg: PopRapConfig, store: SampleStore
-) -> Audio:
-    """The hook-2 double on a second piano, mono: each note rings for its own length
-    (no pedal), as the guitar double plays it, then releases with the piano's tail."""
+    With ``pedal`` (the lead) the pedal holds notes to their bar end until the song's
+    tail. Without it (the hook-2 double) every note is a tail note: it rings for its
+    own length, as the guitar double plays it, then releases with the piano's tail.
+    """
     if not notes:
         return np.zeros(n)
     spans = [song.section_span(i) for i, s in enumerate(song.sections) if s.lead != "none"]
     clip = render_piano_notes(
         notes,
         bar_s=song.grid.bar_s,
-        tail_start_s=0.0,  # every note is a "tail" note: held to its end, no pedal
+        tail_start_s=song.body_s if pedal else 0.0,
         level_spans=spans,
         sr=song.grid.sample_rate,
         cfg=cfg.piano_lead,
@@ -246,6 +251,16 @@ def _piano_double(
         n_samples=n,
     )
     return _fit(clip.mean(axis=1), n)
+
+
+def piano_lead_refs(song: PopRapSong, cfg: PopRapConfig) -> list[SampleRef]:
+    """The samples the piano lead loads, which cover its hook-2 double too (the
+    double plays some of the lead's notes, and a sample depends only on pitch and
+    velocity)."""
+    main, _ = lead_notes(song)
+    return list(
+        piano_note_refs(main, bar_s=song.grid.bar_s, tail_start_s=song.body_s, cfg=cfg.piano_lead)
+    )
 
 
 def _render_lead(
@@ -258,15 +273,13 @@ def _render_lead(
     if cfg.lead == "piano":
         if store is None:
             raise ProductionError("the piano lead needs a sample store")
-        # Summed to mono and centred like the other leads: a wide piano under the
-        # ping-pong delay pulls the mix below the stereo-correlation floor.
-        lead = dsp.constant_power_pan(_piano_lead(main, n, song, cfg, store).mean(axis=1), 0.0)
+        lead = dsp.constant_power_pan(_piano(main, n, song, cfg, store, pedal=True), 0.0)
     else:
         lead = dsp.constant_power_pan(_lead(cfg.lead, main, n, song, cfg, work_dir), 0.0)
     if double:
         if other == "piano":
             assert store is not None  # checked above for the piano lead
-            doubled = _piano_double(double, n, song, cfg, store)
+            doubled = _piano(double, n, song, cfg, store, pedal=False)
         else:
             doubled = _lead(other, double, n, song, cfg, work_dir)
         lead += bus.double_gain * dsp.constant_power_pan(doubled, bus.double_pan)
@@ -353,9 +366,8 @@ def render_poprap_mix(
         for name in POPRAP_STEMS
     }
     total = sum(stems.values(), np.zeros((n, 2)))
-    fade = replace(
-        MixConfig(), fade_out_s=cfg.form.fade_out_s, fade_out_curve=cfg.form.fade_out_curve
-    )
-    mix_ = fade_out(mono_low_end(total, MixConfig(), sr), fade, sr)
+    # Pop-rap keeps no crossover of its own: it uses the boom-bap style's default.
+    low_mono = mono_low_end(total, MixConfig.mono_below_hz, MixConfig.mono_filter_order, sr)
+    mix_ = fade_out(low_mono, cfg.form.fade_out_s, cfg.form.fade_out_curve, sr)
     onsets = sorted(h.time_s for h in _hits(song, cfg) if h.kind in ("kick", "clap"))
     return MixResult(mix_, stems, tuple(onsets))

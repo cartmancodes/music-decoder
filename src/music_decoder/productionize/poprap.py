@@ -28,6 +28,7 @@ from music_decoder.productionize.song import (
     read_composer_parts,
     retime_parts,
 )
+from music_decoder.productionize.verse import fold_up
 from music_decoder.types import ChordSymbol, Scale
 
 PopRapDrums = Literal["none", "full", "drop"]  # "drop": full, but silent in the last bar
@@ -202,6 +203,16 @@ def _hat_steps(b: int, cfg: TrapDrumsConfig, grid: Grid) -> list[int]:
     ]
 
 
+def _riser_hit(section: PopRapSection, riser_bars: int, bar_s: float, gain: float) -> DrumHit:
+    """The riser over the last ``riser_bars`` bars of ``section``."""
+    return DrumHit(
+        (section.start_bar + section.bars - riser_bars) * bar_s,
+        "riser",
+        gain,
+        length_s=riser_bars * bar_s,
+    )
+
+
 def drum_hits(
     song: PopRapSong, cfg: TrapDrumsConfig, *, riser_bars: int = DEFAULT_RISER_BARS
 ) -> list[DrumHit]:
@@ -255,23 +266,11 @@ def drum_hits(
             if section.crash and b == 0:
                 hits.append(DrumHit(bar_start, "crash", pan=cfg.crash_pan))
         if section.riser:
-            hits.append(
-                DrumHit(
-                    (section.start_bar + section.bars - riser_bars) * bar_s,
-                    "riser",
-                    cfg.riser_gain,
-                    length_s=riser_bars * bar_s,
-                )
-            )
+            hits.append(_riser_hit(section, riser_bars, bar_s, cfg.riser_gain))
     return hits
 
 
 # ---- Pad -------------------------------------------------------------------
-
-
-def _fold(pitch_class: int, low: int) -> int:
-    """The lowest pitch with ``pitch_class`` at or above ``low``."""
-    return low + (pitch_class - low) % 12
 
 
 def pad_events(song: PopRapSong, cfg: PopRapConfig) -> list[PadEvent]:
@@ -280,7 +279,7 @@ def pad_events(song: PopRapSong, cfg: PopRapConfig) -> list[PadEvent]:
     root_low = ComposerArrangeConfig().rh_low - 12
 
     def chord(pass_bar: int) -> tuple[int, ...]:
-        root = _fold(parts.harmonies[pass_bar].root, root_low)
+        root = fold_up(parts.harmonies[pass_bar].root, root_low)
         return tuple(sorted({*parts.voicings[pass_bar], root}))
 
     events: list[PadEvent] = []
@@ -293,7 +292,7 @@ def pad_events(song: PopRapSong, cfg: PopRapConfig) -> list[PadEvent]:
         ends = [b for b, _ in starts[1:]] + [section.bars]
         for (b, pitches), end in zip(starts, ends, strict=True):
             events.append(PadEvent((section.start_bar + b) * bar_s, (end - b) * bar_s, pitches))
-    home_root = _fold(parts.home.root, root_low)
+    home_root = fold_up(parts.home.root, root_low)
     events.append(
         PadEvent(
             song.body_s,

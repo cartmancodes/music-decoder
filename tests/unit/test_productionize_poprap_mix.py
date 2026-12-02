@@ -9,9 +9,12 @@ from music_decoder.productionize.config import PopRapConfig, PopRapFormConfig
 from music_decoder.productionize.poprap import drum_hits, poprap_song
 from music_decoder.productionize.poprap_mix import (
     POPRAP_STEMS,
+    _piano,
+    piano_lead_refs,
     poprap_length,
     render_poprap_mix,
 )
+from music_decoder.productionize.samples import SampleStore
 from music_decoder.types import ChordSymbol, Scale
 from tests.productionize_helpers import fake_lead_store, needs_guitar
 
@@ -287,6 +290,30 @@ def test_piano_lead_doubles_hook_2_on_a_second_piano(tmp_path):
         return _energy(lead, hooks[1]) / _energy(lead, hooks[0])
 
     assert hook2_over_hook1(0.35) > 1.2 * hook2_over_hook1(0.0)
+
+
+def test_piano_lead_refs_are_every_sample_the_lead_and_its_double_load(tmp_path):
+    song = _song(tmp_path)
+    store = fake_lead_store(tmp_path / "samples", song)
+    loaded = set()
+    real_load = store.load
+
+    def load(ref, **kwargs):
+        loaded.add(ref)
+        return real_load(ref, **kwargs)
+
+    store.load = load
+    cfg = replace(CFG, lead="piano")
+    render_poprap_mix(song, cfg, tmp_path, store=store)
+    assert loaded == set(piano_lead_refs(song, cfg))
+
+
+def test_unpedalled_piano_with_no_notes_is_silence(tmp_path):
+    song = _song(tmp_path)
+    n = poprap_length(song, CFG.form)
+    out = _piano([], n, song, CFG, SampleStore(tmp_path, download=False), pedal=False)
+    assert out.shape == (n,)
+    assert not out.any()
 
 
 def _digest(x):

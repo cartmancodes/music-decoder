@@ -38,6 +38,7 @@ from music_decoder.productionize.config import (
 from music_decoder.productionize.verse import (
     BarHarmony,
     bar_harmonies,
+    fold_up,
     guide_lines,
     left_hand,
     resolve_voicing,
@@ -153,11 +154,6 @@ def read_note_file(path: Path) -> tuple[tuple[NoteEvent, ...], tuple[NoteEvent, 
 
 
 # ---- Composer output -------------------------------------------------------
-
-
-def _fold(pitch_class: int, low: int) -> int:
-    """The lowest pitch with ``pitch_class`` at or above ``low``."""
-    return low + (pitch_class - low) % 12
 
 
 def _key_label(scale: str) -> str:
@@ -293,7 +289,7 @@ def read_composer_parts(
         root_pcs = [progression[b // per_chord].root_pc for b in range(n_bars)]
     else:
         root_pcs = [chord[0] % 12 for chord in chords]
-    bar_roots = tuple(_fold(pc, cfg.bass_low) for pc in root_pcs)
+    bar_roots = tuple(fold_up(pc, cfg.bass_low) for pc in root_pcs)
     if any(r > cfg.bass_high for r in bar_roots):
         raise ProductionError("bass range must span an octave (bass_high >= bass_low + 11)")
 

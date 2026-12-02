@@ -12,7 +12,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from music_decoder.productionize.config import BoomBapBeatConfig, TrapDrumsConfig
-from music_decoder.productionize.poprap import DrumHit, PopRapSection, PopRapSong, is_drum_bar
+from music_decoder.productionize.poprap import (
+    DrumHit,
+    PopRapSection,
+    PopRapSong,
+    _riser_hit,
+    is_drum_bar,
+)
+from music_decoder.productionize.verse import fold_up
 
 
 @dataclass(frozen=True)
@@ -24,9 +31,7 @@ class BassNote:
     from_pitch: int | None = None  # glides in from this pitch
 
 
-def fold_bass(pitch: int, low: int) -> int:
-    """``pitch`` moved by octaves into ``low`` .. ``low + 11``."""
-    return low + (pitch - low) % 12
+fold_bass = fold_up  # tests import it by this name
 
 
 _FAR_STEPS = (5, 7, 4, 6, 3)  # semitones above the root, best first
@@ -70,14 +75,7 @@ def boombap_hits(
             if section.crash and b == 0:
                 hits.append(DrumHit(bar_t, "crash", pan=drums.crash_pan))
         if section.riser:
-            hits.append(
-                DrumHit(
-                    (section.start_bar + section.bars - riser_bars) * grid.bar_s,
-                    "riser",
-                    drums.riser_gain,
-                    length_s=riser_bars * grid.bar_s,
-                )
-            )
+            hits.append(_riser_hit(section, riser_bars, grid.bar_s, drums.riser_gain))
     return sorted(hits, key=lambda h: h.time_s)
 
 
@@ -92,7 +90,7 @@ def bass_notes(song: PopRapSong, beat: BoomBapBeatConfig) -> list[BassNote]:
     parts = song.parts
 
     def root(b: int) -> int:
-        return fold_bass(parts.bar_roots[song.pass_bar(b)], beat.bass_low)
+        return fold_up(parts.bar_roots[song.pass_bar(b)], beat.bass_low)
 
     bars: list[tuple[PopRapSection, int]] = [(s, b) for s in song.sections for b in range(s.bars)]
     notes: list[BassNote] = []

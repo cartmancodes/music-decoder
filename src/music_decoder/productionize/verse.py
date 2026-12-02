@@ -24,7 +24,8 @@ from itertools import combinations, pairwise
 
 from music_decoder.compose.harmony import chord_pcs, chord_scale_pcs, essential_pcs
 from music_decoder.productionize.config import ComposerArrangeConfig
-from music_decoder.types import VALID_TONICS, ChordSymbol, Scale
+from music_decoder.productionize.samples import note_name
+from music_decoder.types import ChordSymbol, Scale
 
 
 @dataclass(frozen=True)
@@ -59,8 +60,7 @@ class BarHarmony:
         return self.tones | ({ninth} if ninth in self.scale else set())
 
 
-def pitch_name(pitch: int) -> str:
-    return f"{VALID_TONICS[pitch % 12]}{pitch // 12 - 1}"
+pitch_name = note_name
 
 
 def bar_harmonies(
@@ -95,13 +95,14 @@ def bar_harmonies(
 # ---- Voicings --------------------------------------------------------------
 
 
-def _fold_up(pc: int, low: int) -> int:
+def fold_up(pc: int, low: int) -> int:
+    """The lowest pitch with ``pc``'s pitch class at or above ``low``."""
     return low + (pc - low) % 12
 
 
 def left_hand(h: BarHarmony, cfg: ComposerArrangeConfig) -> tuple[int, ...]:
     """Root in the low register, with its fifth when the chord has one."""
-    root = _fold_up(h.root, cfg.lh_low)
+    root = fold_up(h.root, cfg.lh_low)
     fifths = [root + i for i in (7, 6, 8) if (h.root + i) % 12 in h.tones]
     return (root, fifths[0]) if fifths else (root,)
 

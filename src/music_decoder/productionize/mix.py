@@ -40,32 +40,31 @@ def mix_length(song: Song, cfg: MixConfig) -> int:
     return song.grid.samples(song.body_s + cfg.tail_s)
 
 
-def mono_low_end(mix: Audio, cfg: MixConfig, sr: int) -> Audio:
-    """Replace everything below the crossover with its mono average.
+def mono_low_end(mix: Audio, cutoff_hz: float, order: int, sr: int) -> Audio:
+    """Replace everything below ``cutoff_hz`` with its mono average.
 
     The low-pass is zero-phase: subtracting a phase-shifted low band would
     leave most of the stereo difference in place instead of removing it.
     """
-    low = dsp.butter(
-        mix, "lowpass", cfg.mono_below_hz, sr, order=cfg.mono_filter_order, zero_phase=True
-    )
+    low = dsp.butter(mix, "lowpass", cutoff_hz, sr, order=order, zero_phase=True)
     out: Audio = mix - low + low.mean(axis=1, keepdims=True)
     return out
 
 
-def fade_out(mix: Audio, cfg: MixConfig, sr: int) -> Audio:
-    n = min(int(cfg.fade_out_s * sr), len(mix))
+def fade_out(mix: Audio, seconds: float, curve: float, sr: int) -> Audio:
+    """The last ``seconds`` of ``mix`` faded to silence as ``(1 - ramp) ** curve``."""
+    n = min(int(seconds * sr), len(mix))
     out = mix.copy()
     if n:
-        out[-n:] *= ((1.0 - np.arange(n) / n) ** cfg.fade_out_curve)[:, None]
+        out[-n:] *= ((1.0 - np.arange(n) / n) ** curve)[:, None]
     return out
 
 
 def finish(total: Audio, cfg: MixConfig, sr: int) -> Audio:
     """Mono low end, air shelf and fade-out on the summed buses."""
-    out = mono_low_end(total, cfg, sr)
+    out = mono_low_end(total, cfg.mono_below_hz, cfg.mono_filter_order, sr)
     out = dsp.apply_eq(out, (cfg.air,), sr)
-    return fade_out(out, cfg, sr)
+    return fade_out(out, cfg.fade_out_s, cfg.fade_out_curve, sr)
 
 
 def render_mix(
