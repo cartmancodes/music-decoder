@@ -23,7 +23,15 @@ from music_decoder.compose.melody import cadence_pc
 from music_decoder.compose.voicings import voicings_for
 from music_decoder.evaluation.compose_musicality import TUNING_PROGRESSIONS
 from music_decoder.tabs.tuning import PRESETS, STANDARD_EADGBE
-from music_decoder.types import VALID_TONICS, ChordSymbol, Note, Scale, TabPosition, VoicedChord
+from music_decoder.types import (
+    VALID_TONICS,
+    ChordSymbol,
+    Note,
+    Scale,
+    TabbedNote,
+    TabPosition,
+    VoicedChord,
+)
 
 
 def P(string: int, fret: int) -> TabPosition:
@@ -694,3 +702,24 @@ def test_accompany_and_build_midi_refuse_bare_fingerstyle(tmp_path):
             style="fingerstyle",
             out_path=tmp_path / "x.mid",
         )
+
+
+def test_bar_index_puts_a_note_just_before_a_bar_line_in_the_next_bar():
+    assert fingerstyle.bar_index(1.99995, 2.0) == 1
+    assert fingerstyle.bar_index(1.9, 2.0) == 0
+
+
+def test_sounding_at_includes_a_note_starting_then_but_not_one_ending_then():
+    first = TabbedNote(note=note(0.0, 1.0, 60), position=P(4, 1))
+    second = TabbedNote(note=note(1.0, 2.0, 62), position=P(4, 3))
+    assert fingerstyle.sounding_at([first, second], 0.5) == [first]
+    assert fingerstyle.sounding_at([first, second], 1.0) == [second]
+
+
+def test_thumb_notes_play_the_root_on_beats_1_and_3_and_the_alternate_on_2_and_4():
+    thumb = fingerstyle.thumb_notes(C_HAND, 2.0, 0.5)
+    assert [t.position for t in thumb] == [P(1, 3), P(2, 2), P(1, 3), P(2, 2)]
+    assert [t.note.pitch for t in thumb] == [48, 52, 48, 52]
+    assert [t.note.start_s for t in thumb] == [2.0, 2.5, 3.0, 3.5]
+    assert [t.note.end_s for t in thumb] == pytest.approx([2.475, 2.975, 3.475, 3.975])
+    assert {t.note.velocity for t in thumb} == {fingerstyle.THUMB_VELOCITY}

@@ -20,6 +20,7 @@ from collections import Counter
 from collections.abc import Sequence
 from itertools import pairwise
 
+from music_decoder.compose.fingerstyle import EPS_S, hand_shape, sounding_at
 from music_decoder.compose.harmony import (
     chord_pcs,
     essential_pcs,
@@ -28,20 +29,19 @@ from music_decoder.compose.harmony import (
     tonic_pc,
 )
 from music_decoder.compose.rhythm import phrase_layout
-from music_decoder.compose.voicings import MAX_FINGERS, MAX_FRETTED_SPAN, fingers_needed
+from music_decoder.compose.voicings import moment_playable as moment_playable
+from music_decoder.compose.voicings import position_pitch, voiced_pitches
 from music_decoder.types import (
     ChordSymbol,
     Note,
     Scale,
     TabbedNote,
-    TabPosition,
     Tuning,
     VoicedChord,
 )
 
 _GRID_TOL_S = 1e-3  # onset counts as "on the grid" within 1 ms
 _STROKE_WINDOW_S = 0.06  # onsets this close to a stroke's first onset belong to it
-_OVERLAP_EPS_S = 1e-4  # notes must share more than this much time to overlap
 _FORBIDDEN_SIZES = frozenset({6, 10, 11})  # tritone, minor and major seventh
 _FIFTH = 7  # leaps larger than this are "large"
 _OCTAVE = 12  # intervals larger than this are forbidden
@@ -464,7 +464,7 @@ def _overlapping(accompaniment: Sequence[Note], n: Note) -> list[int]:
     return [
         a.pitch
         for a in accompaniment
-        if a.start_s < n.end_s - _OVERLAP_EPS_S and a.end_s > n.start_s + _OVERLAP_EPS_S
+        if a.start_s < n.end_s - EPS_S and a.end_s > n.start_s + EPS_S
     ]
 
 
@@ -507,10 +507,6 @@ def final_chord_rings(accompaniment: Sequence[Note], n_bars: int, tempo_bpm: flo
     )
 
 
-def _voicing_pitches(voicing: VoicedChord, tuning: Tuning) -> list[int]:
-    return [tuning.open_pitches[p.string] + p.fret for p in voicing.positions if p.fret >= 0]
-
-
 def essential_tone_coverage(
     melody: Sequence[Note],
     accompaniment: Sequence[Note],
@@ -530,13 +526,13 @@ def essential_tone_coverage(
     out: list[bool] = []
     for bar in range(len(voicings) * bars_per_chord):
         voicing = voicings[bar // bars_per_chord]
-        shape_pcs = {p % 12 for p in _voicing_pitches(voicing, tuning)}
+        shape_pcs = {p % 12 for p in voiced_pitches(voicing, tuning)}
         required = essential_pcs(voicing.chord) & shape_pcs
         t0, t1 = bar * bar_s, (bar + 1) * bar_s
         heard = {
             n.pitch % 12
             for n in (*accompaniment, *melody)
-            if n.start_s < t1 - _OVERLAP_EPS_S and n.end_s > t0 + _OVERLAP_EPS_S
+            if n.start_s < t1 - EPS_S and n.end_s > t0 + EPS_S
         }
         out.append(required <= heard)
     return out
@@ -574,7 +570,7 @@ def cadence_identity(
     if not melody or not voicings:
         return None
     final = melody[-1]
-    shape = {p % 12 for p in _voicing_pitches(voicings[-1], tuning)}
+    shape = {p % 12 for p in voiced_pitches(voicings[-1], tuning)}
     for pc in essential_pcs(voicings[-1].chord) & shape:
         if pc == final.pitch % 12:
             continue
@@ -592,7 +588,7 @@ def shape_tone_mismatch(
 ) -> tuple[frozenset[int], frozenset[int]]:
     """S1: (essential tones of the chord missing from its shape, shape tones
     that are not chord tones). Both empty for a faithful shape."""
-    shape = {p % 12 for p in _voicing_pitches(voicing, tuning)}
+    shape = {p % 12 for p in voiced_pitches(voicing, tuning)}
     return (
         frozenset(essential_pcs(voicing.chord) - shape),
         frozenset(shape - set(chord_pcs(voicing.chord))),
@@ -601,7 +597,7 @@ def shape_tone_mismatch(
 
 def bass_is_root(voicing: VoicedChord, tuning: Tuning) -> bool:
     """S2: the lowest sounding pitch is the chord root (False for an empty shape)."""
-    pitches = _voicing_pitches(voicing, tuning)
+    pitches = voiced_pitches(voicing, tuning)
     return bool(pitches) and min(pitches) % 12 == voicing.chord.root_pc
 
 
@@ -632,7 +628,7 @@ def nearest_pitch_proximity(voicings: Sequence[VoicedChord], tuning: Tuning) -> 
     """
     moves: list[float] = []
     for a, b in pairwise(voicings):
-        pa, pb = _voicing_pitches(a, tuning), _voicing_pitches(b, tuning)
+        pa, pb = voiced_pitches(a, tuning), voiced_pitches(b, tuning)
         if a.chord == b.chord or not pa or not pb:
             continue
         moves.append(sum(min(abs(x - y) for y in pa) for x in pb) / len(pb))
@@ -642,42 +638,13 @@ def nearest_pitch_proximity(voicings: Sequence[VoicedChord], tuning: Tuning) -> 
 # ---- fingerstyle part -----------------------------------------------------
 
 
-def moment_playable(positions: Sequence[TabPosition]) -> bool:
-    """Spec 5.1 for one moment: the hand can hold ``positions`` at once.
-
-    One note per string; a fretted span (frets > 0, open strings excluded) of
-    at most ``MAX_FRETTED_SPAN``; and ``fingers_needed`` of the per-string fret
-    list (one entry per string up to the highest used, ``-1`` = not sounding)
-    at most ``MAX_FINGERS``.
-
-    Spec 5.1 rule 4 (no open string under a barre) needs no separate check:
-    in ``fingers_needed`` an open or silent string ends a barre run, so a
-    barre split by an open string costs an extra finger and is caught by the
-    finger limit.
-    """
-    sounding = [p for p in positions if p.fret >= 0]
-    strings = [p.string for p in sounding]
-    if len(set(strings)) != len(strings):
-        return False
-    fretted = [p.fret for p in sounding if p.fret > 0]
-    if fretted and max(fretted) - min(fretted) > MAX_FRETTED_SPAN:
-        return False
-    frets = [-1] * (max(strings) + 1 if strings else 0)
-    for p in sounding:
-        frets[p.string] = p.fret
-    return fingers_needed(frets) <= MAX_FINGERS
-
-
 def playable_moment_ratio(part: Sequence[TabbedNote]) -> float | None:
     """Share of moments (each distinct onset) whose sounding notes are
     :func:`moment_playable`. ``None`` without notes."""
     onsets = sorted({round(t.note.start_s, 6) for t in part})
     hits = 0
     for onset in onsets:
-        at = onset + _OVERLAP_EPS_S
-        hits += moment_playable(
-            [t.position for t in part if t.note.start_s <= at and t.note.end_s > at]
-        )
+        hits += moment_playable([t.position for t in sounding_at(part, onset)])
     return _ratio(hits, len(onsets))
 
 
@@ -694,7 +661,7 @@ def melody_onset_on_top_ratio(
         hits += all(
             n.pitch > a.pitch
             for a in accompaniment
-            if a.start_s < t + _STROKE_WINDOW_S and a.end_s > t + _OVERLAP_EPS_S
+            if a.start_s < t + _STROKE_WINDOW_S and a.end_s > t + EPS_S
         )
     return _ratio(hits, len(melody))
 
@@ -711,11 +678,7 @@ def bar_identity(
     out: list[bool] = []
     for bar in range(len(progression) * bars_per_chord):
         t0, t1 = bar * bar_s, (bar + 1) * bar_s
-        heard = {
-            n.pitch % 12
-            for n in notes
-            if n.start_s < t1 - _OVERLAP_EPS_S and n.end_s > t0 + _OVERLAP_EPS_S
-        }
+        heard = {n.pitch % 12 for n in notes if n.start_s < t1 - EPS_S and n.end_s > t0 + EPS_S}
         out.append(essential_pcs(progression[bar // bars_per_chord]) <= heard)
     return out
 
@@ -726,17 +689,12 @@ def tab_consistent(notes: Sequence[Note], tab: Sequence[TabbedNote], tuning: Tun
     tab_notes = Counter((round(t.note.start_s, 6), t.note.pitch) for t in tab)
     if Counter((round(n.start_s, 6), n.pitch) for n in notes) != tab_notes:
         return False
-    return all(
-        t.note.pitch == tuning.open_pitches[t.position.string] + t.position.fret for t in tab
-    )
+    return all(t.note.pitch == position_pitch(tuning, t.position) for t in tab)
 
 
 def shape_moves(bar_voicings: Sequence[VoicedChord], tuning: Tuning) -> float | None:
     """F.shape_moves (v5 spec 5.2): share of consecutive bar pairs whose hand
     windows differ in their lowest fret. ``None`` with fewer than 2 bars."""
-    # Imported here: fingerstyle imports this module.
-    from music_decoder.compose.fingerstyle import hand_shape
-
     lows = [hand_shape(v, tuning).window[0] for v in bar_voicings]
     moves = [a != b for a, b in pairwise(lows)]
     return _ratio(sum(moves), len(moves))

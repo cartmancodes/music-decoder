@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal, cast
+from typing import cast
 
 import streamlit as st
 
 from music_decoder import analyze, compose
+from music_decoder.compose.model import Style
 from music_decoder.config.runtime import load_runtime_config
 from music_decoder.errors import MusicDecoderError
 from music_decoder.progress import ProgressCallback
@@ -125,7 +126,7 @@ def _render_compose(out_dir: Path) -> None:
                 progression=chords,
                 bars_per_chord=bars,
                 tempo_bpm=float(tempo),
-                style=cast(Literal["arpeggio", "strum", "fingerstyle"], style),
+                style=cast(Style, style),
                 tuning=TUNING_CHOICES[tuning_name],
                 seed=seed,
                 out_dir=out_dir,

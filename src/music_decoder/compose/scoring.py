@@ -37,25 +37,24 @@ M11b, hook, peak, arch, range) are replaced by
 ``-W_CORPUS x band_distance(tune_features(melody), bands[mode])``, the
 melody's distance from the 25-75% bands of real melodies in the scale's
 mode; the identity, melody-above, shape-move and fallback terms are kept.
-
-:data:`MelodyEngine` lives here, not in :mod:`music_decoder.compose.api`
-(which re-exports it), because ``api`` imports this module.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from music_decoder.compose import metrics
+from music_decoder.compose.model import Arrangement
+from music_decoder.compose.model import MelodyEngine as MelodyEngine
+from music_decoder.compose.model import MelodyPick as MelodyPick
 from music_decoder.compose.tune_metrics import band_distance, tune_features
 from music_decoder.compose.tune_stats import load_tune_stats
 from music_decoder.types import ChordSymbol, Note, Scale, Tuning
 
 if TYPE_CHECKING:
-    from music_decoder.compose.api import Arrangement
     from music_decoder.compose.phrase_model import PhraseModel
 
 W_IDENTITY = 3.0
@@ -73,10 +72,6 @@ W_AMBITUS = 1.0
 W_SHAPE_MOVES = -0.5
 W_FALLBACK = -3.0
 W_CORPUS = 2.0  # tune engine: the score falls by W_CORPUS per band width outside the bands
-
-# The fingerstyle melody generator: the v6 tune engine, or v5's rules engine.
-MelodyEngine = Literal["tune", "rules"]
-MelodyPick = Literal["bands", "phrase"]
 W_PHRASE = (
     2.0  # --melody-pick phrase: the score falls by W_PHRASE per IQR from real tunes' surprise
 )

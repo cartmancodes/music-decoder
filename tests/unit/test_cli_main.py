@@ -7,9 +7,10 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from music_decoder.cli.main import _COMPOSE_STYLES, _SOUNDS, main
+from music_decoder.cli.main import _COMPOSE_STYLES, main
 from music_decoder.compose.api import compose_with_options
 from music_decoder.compose.arrangement import Style
+from music_decoder.compose.model import Sound
 from music_decoder.compose.scoring import MelodyEngine, MelodyPick
 from music_decoder.productionize.config import PopRapBeat, PopRapLead, ProductionStyle
 
@@ -168,8 +169,7 @@ def test_compose_choices_come_from_the_library_types():
     assert _choices("compose", "melody_engine") == get_args(MelodyEngine)
     assert _choices("compose", "melody_pick") == get_args(MelodyPick)
     sound = get_args(get_type_hints(compose_with_options)["sound"])
-    assert _choices("compose", "sound") == _SOUNDS
-    assert set(_SOUNDS) == set(sound)
+    assert _choices("compose", "sound") == get_args(Sound) == sound == ("soundfont", "plucked")
 
 
 def test_compose_style_choices_keep_the_cli_order():

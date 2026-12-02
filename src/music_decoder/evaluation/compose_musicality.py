@@ -41,11 +41,11 @@ from functools import partial
 from typing import Literal, cast
 
 from music_decoder.compose import metrics
-from music_decoder.compose.api import Arrangement, accompany, arrange
+from music_decoder.compose.api import accompany, arrange
+from music_decoder.compose.model import Arrangement, Style
 from music_decoder.tabs.tuning import PRESETS, STANDARD_EADGBE, Tuning
 from music_decoder.types import VALID_TONICS, ChordSymbol, Note, Scale, TabbedNote
 
-Style = Literal["arpeggio", "strum", "fingerstyle"]
 STYLES: tuple[Style, ...] = ("arpeggio", "strum", "fingerstyle")
 TEMPO_BPM = 120.0
 VALIDATION_SEEDS = tuple(range(1000, 1005))

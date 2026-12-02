@@ -22,6 +22,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.signal import lfilter
 
+from music_decoder.compose.voicings import position_pitch
 from music_decoder.dsp.tempwav import write_wav_pcm16
 from music_decoder.types import Note, TabbedNote, TabPosition, Tuning
 
@@ -144,7 +145,7 @@ def render_plucked(
     mix = np.zeros(total)
     mute = 0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, round(MUTE_S * sr))))
     for i, t in enumerate(notes):
-        pitch = tuning.open_pitches[t.position.string] + t.position.fret
+        pitch = position_pitch(tuning, t.position)
         f0 = 440.0 * 2.0 ** ((pitch - 69) / 12.0)
         start = round(t.note.start_s * sr)
         stop = max(start + 1, round(t.note.end_s * sr))

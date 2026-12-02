@@ -22,17 +22,16 @@ import sys
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, is_dataclass, replace
 from pathlib import Path
-from typing import Literal, cast, get_args
+from typing import cast, get_args
 
 import click
 from click.core import ParameterSource
 
 from music_decoder.api import analyze
 from music_decoder.compose.api import compose_with_options
-from music_decoder.compose.arrangement import Style
 from music_decoder.compose.ml import MLUnavailableError
+from music_decoder.compose.model import MelodyEngine, MelodyPick, Sound, Style
 from music_decoder.compose.phrase_model import PhraseModelError
-from music_decoder.compose.scoring import MelodyEngine, MelodyPick
 from music_decoder.errors import MusicDecoderError
 from music_decoder.productionize import (
     Production,
@@ -74,8 +73,6 @@ _TUNINGS = {
 
 # The CLI lists the composer styles in this order; the library's `Style` is ordered otherwise.
 _COMPOSE_STYLES = ("arpeggio", "strum", "fingerstyle")
-# `compose_with_options` spells this literal inline; a test pins the two together.
-_SOUNDS = ("soundfont", "plucked")
 
 
 def _tuning_option(command: Callable[..., object]) -> Callable[..., object]:
@@ -195,7 +192,7 @@ def cli_analyze(
 @_tuning_option
 @click.option(
     "--sound",
-    type=click.Choice(_SOUNDS),
+    type=click.Choice(get_args(Sound)),
     default="soundfont",
     help="guitar sound of the WAV",
 )
@@ -282,7 +279,7 @@ def cli_compose(
                 tuning=_TUNINGS[tuning],
                 seed=seed,
                 out_dir=Path(out),
-                sound=cast(Literal["soundfont", "plucked"], sound),
+                sound=cast(Sound, sound),
                 candidates=candidates,
                 rank_audio=rank_audio,
                 melody_model=None if melody_model == "none" else "amt",

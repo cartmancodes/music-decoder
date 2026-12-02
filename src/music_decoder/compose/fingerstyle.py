@@ -15,8 +15,13 @@ from dataclasses import dataclass, field
 
 from music_decoder.compose.arrangement import FINAL_STAGGER_S, THIN_MARGIN_SEMITONES, _thin_below
 from music_decoder.compose.harmony import essential_pcs
-from music_decoder.compose.metrics import moment_playable
-from music_decoder.compose.voicings import MAX_FRETTED_SPAN, ranked_shapes
+from music_decoder.compose.voicings import (
+    MAX_FRETTED_SPAN,
+    hashable_tuning,
+    moment_playable,
+    position_pitch,
+    ranked_shapes,
+)
 from music_decoder.types import Note, TabbedNote, TabPosition, Tuning, VoicedChord
 
 MELODY_FLOOR = 55  # G3: the lowest melody pitch in the fingerstyle part
@@ -32,7 +37,7 @@ THUMB_VELOCITY = 72
 FILL_VELOCITY = 64
 FINAL_VELOCITY = 80  # v3's final stroke
 FINAL_MAX_FRET = 12  # highest fret for a final note outside the hand's reach
-_EPS_S = 1e-4  # notes must share more than this much time to overlap
+EPS_S = 1e-4  # notes must share more than this much time to overlap
 
 
 @dataclass(frozen=True)
@@ -70,6 +75,12 @@ class HandShape:
         return ()
 
 
+def _thumb_floor(tuning: Tuning, root: TabPosition, alternate: TabPosition) -> int:
+    """The lowest melody pitch over the thumb notes ``root`` and ``alternate``."""
+    thumb_high = max(position_pitch(tuning, p) for p in (root, alternate))
+    return max(MELODY_FLOOR, thumb_high + THUMB_MARGIN)
+
+
 def hand_shape(voicing: VoicedChord, tuning: Tuning) -> HandShape:
     """Build the :class:`HandShape` of ``voicing``. Spec 5.5.
 
@@ -102,9 +113,7 @@ def hand_shape(voicing: VoicedChord, tuning: Tuning) -> HandShape:
             window = (max(window[0], lowest), window[1])
 
     open_pitches = tuning.open_pitches
-    floor = max(
-        MELODY_FLOOR, max(open_pitches[p.string] + p.fret for p in (root, alternate)) + THUMB_MARGIN
-    )
+    floor = _thumb_floor(tuning, root, alternate)
     frets = (
         range(window[0], window[1] + 1)
         if barre_fret is not None
@@ -147,27 +156,33 @@ class BarPart:
 def _tab_note(
     hand: HandShape, position: TabPosition, start_s: float, end_s: float, velocity: int
 ) -> TabbedNote:
-    pitch = hand.tuning.open_pitches[position.string] + position.fret
+    pitch = position_pitch(hand.tuning, position)
     note = Note(start_s=start_s, end_s=end_s, pitch=pitch, velocity=velocity, confidence=1.0)
     return TabbedNote(note=note, position=position)
 
 
 def _overlaps(n: TabbedNote, t0: float, t1: float) -> bool:
     """``n`` sounds at some time in ``[t0, t1)``."""
-    return n.note.start_s < t1 - _EPS_S and n.note.end_s > t0 + _EPS_S
+    return n.note.start_s < t1 - EPS_S and n.note.end_s > t0 + EPS_S
 
 
 def _overlapping(part: Iterable[TabbedNote], t0: float, t1: float) -> list[TabbedNote]:
     return [x for x in part if _overlaps(x, t0, t1)]
 
 
-def _sounding_at(part: Iterable[TabbedNote], t: float) -> list[TabbedNote]:
+def sounding_at(part: Iterable[TabbedNote], t: float) -> list[TabbedNote]:
     """The notes of ``part`` sounding at time ``t`` (those starting then included)."""
-    return [x for x in part if x.note.start_s <= t + _EPS_S and x.note.end_s > t + _EPS_S]
+    return [x for x in part if x.note.start_s <= t + EPS_S and x.note.end_s > t + EPS_S]
+
+
+def bar_index(t: float, bar_s: float) -> int:
+    """The bar a note starting at ``t`` is in: one starting within ``EPS_S``
+    before a bar line is in the bar that line opens."""
+    return int((t + EPS_S) // bar_s)
 
 
 def _starts_at(n: TabbedNote, t: float) -> bool:
-    return abs(n.note.start_s - t) < _EPS_S
+    return abs(n.note.start_s - t) < EPS_S
 
 
 def _pitch_classes(part: Iterable[TabbedNote]) -> set[int]:
@@ -175,13 +190,13 @@ def _pitch_classes(part: Iterable[TabbedNote]) -> set[int]:
 
 
 def _playable_at(part: Iterable[TabbedNote], t: float) -> bool:
-    return moment_playable([x.position for x in _sounding_at(part, t)])
+    return moment_playable([x.position for x in sounding_at(part, t)])
 
 
 def _held_playable(n: TabbedNote, part: Sequence[TabbedNote]) -> bool:
     """Every moment while ``n`` sounds is playable; ``part`` includes ``n``."""
     onsets = {n.note.start_s} | {
-        x.note.start_s for x in part if n.note.start_s < x.note.start_s < n.note.end_s - _EPS_S
+        x.note.start_s for x in part if n.note.start_s < x.note.start_s < n.note.end_s - EPS_S
     }
     return all(_playable_at(part, t) for t in onsets)
 
@@ -217,7 +232,7 @@ def _fill_eligible(
 
 
 def _melody_pitch_at(melody: Iterable[TabbedNote], t: float) -> int | None:
-    sounding = _sounding_at(melody, t)
+    sounding = sounding_at(melody, t)
     return min(m.note.pitch for m in sounding) if sounding else None
 
 
@@ -331,7 +346,7 @@ def _substitute_alternate(
     Returns the new thumb, or ``None``.
     """
     opens = hand.tuning.open_pitches
-    root_pitch = opens[hand.root.string] + hand.root.fret
+    root_pitch = position_pitch(hand.tuning, hand.root)
     candidates = sorted(
         (
             TabPosition(string=s, fret=f)
@@ -360,6 +375,18 @@ def _substitute_alternate(
         ):
             return trial
     return None
+
+
+def thumb_notes(hand: HandShape, bar_start_s: float, beat_s: float) -> list[TabbedNote]:
+    """The Travis thumb of one bar over ``hand``: the root on beats 1 and 3,
+    the alternate bass on 2 and 4, each 0.95 of a beat long."""
+    e = beat_s / 2
+    out: list[TabbedNote] = []
+    for k in THUMB_EIGHTHS:
+        start = bar_start_s + k * e
+        position = hand.root if k % 4 == 0 else hand.alternate
+        out.append(_tab_note(hand, position, start, start + 0.95 * beat_s, THUMB_VELOCITY))
+    return out
 
 
 def body_bar(
@@ -396,16 +423,7 @@ def body_bar(
 
     # The thumb is never thinned: the reachable window keeps the melody at
     # least THUMB_MARGIN semitones above both thumb notes.
-    thumb = [
-        _tab_note(
-            hand,
-            hand.root if k % 4 == 0 else hand.alternate,
-            onset(k),
-            onset(k) + 0.95 * beat_s,
-            THUMB_VELOCITY,
-        )
-        for k in THUMB_EIGHTHS
-    ]
+    thumb = thumb_notes(hand, bar_start_s, beat_s)
     fills: list[TabbedNote] = []
 
     def missing() -> set[int]:
@@ -458,13 +476,6 @@ def body_bar(
 # ---- the final bar ---------------------------------------------------------
 
 
-def _thumb_floor(hand: HandShape) -> int:
-    """The lowest melody pitch over ``hand``'s thumb notes."""
-    opens = hand.tuning.open_pitches
-    thumb_high = max(opens[p.string] + p.fret for p in (hand.root, hand.alternate))
-    return max(MELODY_FLOOR, thumb_high + THUMB_MARGIN)
-
-
 def final_bar_pitches(hand: HandShape, cadence: int, essential: frozenset[int]) -> frozenset[int]:
     """The pitches the final melody note may take over ``hand``. Spec 5.3.
 
@@ -484,7 +495,7 @@ def final_bar_pitches(hand: HandShape, cadence: int, essential: frozenset[int]) 
     the chosen ones.
     """
     opens = hand.tuning.open_pitches
-    floor = _thumb_floor(hand)
+    floor = _thumb_floor(hand.tuning, hand.root, hand.alternate)
     reachable = {p for p in hand.allowed if p % 12 == cadence}
     on_strings = {
         opens[s] + f
@@ -539,10 +550,10 @@ def _chord_under(
     essential pitch class still missing is then put back at its lowest
     candidate pitch under ``final``, if it has one (ruling R1).
     """
-    opens = hand.tuning.open_pitches
+    tuning = hand.tuning
     under = [TabPosition(string=s, fret=f) for s, f in enumerate(frets) if f >= 0 and s < fp.string]
-    by_pitch = sorted(under, key=lambda p: (opens[p.string] + p.fret, p.string))
-    pitches = [opens[p.string] + p.fret for p in by_pitch]
+    by_pitch = sorted(under, key=lambda p: (position_pitch(tuning, p), p.string))
+    pitches = [position_pitch(tuning, p) for p in by_pitch]
     thinned = _thin_below(pitches, essential, [final], bar_start_s, bar_start_s + bar_s)
     for pc in sorted(essential - {q % 12 for q in thinned}):
         below = [q for q in pitches if q % 12 == pc and q < final.pitch]
@@ -551,7 +562,7 @@ def _chord_under(
     kept = Counter(thinned)
     chosen: list[TabPosition] = []
     for p in by_pitch:
-        pitch = opens[p.string] + p.fret
+        pitch = position_pitch(tuning, p)
         if kept[pitch] > 0:
             kept[pitch] -= 1
             chosen.append(p)
@@ -570,8 +581,7 @@ def _final_chord_ok(
     roll playable with it (:func:`_roll_playable`)."""
     if not chord:
         return False
-    opens = hand.tuning.open_pitches
-    pitches = [opens[p.string] + p.fret for p in chord]
+    pitches = [position_pitch(hand.tuning, p) for p in chord]
     if min(pitches) % 12 != hand.voicing.chord.root_pc:
         return False
     under = {q % 12 for q in pitches if q < final.pitch}
@@ -597,10 +607,9 @@ def _playable_fallback(
     first, until :func:`_roll_playable` holds; the bass (lowest pitch) is never
     dropped. The result is still unplayable when the bass and ``fp`` alone are.
     """
-    opens = hand.tuning.open_pitches
 
     def pitch(p: TabPosition) -> int:
-        return opens[p.string] + p.fret
+        return position_pitch(hand.tuning, p)
 
     bass = min(chord, key=lambda p: (pitch(p), p.string))
     kept = [p for p in chord if p == bass or pitch(p) < final.pitch]
@@ -642,7 +651,7 @@ def _voice_final(
 def _final_shapes(hand: HandShape) -> list[tuple[int, ...]]:
     """The bar's own shape, then every other :func:`ranked_shapes` shape."""
     own_frets = _own_frets(hand)
-    tuning = Tuning(hand.tuning.name, tuple(hand.tuning.open_pitches))
+    tuning = hashable_tuning(hand.tuning)
     others = [f for f in ranked_shapes(hand.voicing.chord, tuning) if f != own_frets]
     return [own_frets, *others]
 
@@ -662,7 +671,6 @@ def _fallback_final(
     :func:`_playable_fallback`, has the root in the bass and a playable roll.
     Without one, the bar's own shape under the first position, repaired.
     """
-    opens = hand.tuning.open_pitches
     root = hand.voicing.chord.root_pc
     shapes = _final_shapes(hand)
     own = _chord_under(hand, shapes[0], positions[0], final, essential, bar_start_s, bar_s)
@@ -672,7 +680,7 @@ def _fallback_final(
             if not chord:
                 continue
             chord = _playable_fallback(hand, chord, fp, final)
-            bass = min(opens[p.string] + p.fret for p in chord)
+            bass = min(position_pitch(hand.tuning, p) for p in chord)
             if bass % 12 == root and _roll_playable(chord, fp):
                 return fp, chord
     return positions[0], _playable_fallback(hand, own, positions[0], final)
@@ -759,7 +767,7 @@ def arrange_fingerstyle(
         raise ValueError("the part needs at least one bar")
     bars: list[list[Note]] = [[] for _ in range(n_bars)]
     for m in melody:
-        index = int((m.start_s + _EPS_S) // bar_s)
+        index = bar_index(m.start_s, bar_s)
         if not 0 <= index < n_bars:
             raise ValueError(f"melody note at {m.start_s:.3f}s lies outside the part")
         bars[index].append(m)

@@ -32,6 +32,29 @@ SEARCH_MIN_STRINGS = 4
 _MAX_FRET = 22
 
 
+def position_pitch(tuning: Tuning, position: TabPosition) -> int:
+    """The MIDI pitch of ``position`` in ``tuning``: its string's open pitch plus its fret."""
+    return tuning.open_pitches[position.string] + position.fret
+
+
+def voiced_pitches(voicing: VoicedChord, tuning: Tuning) -> list[int]:
+    """The pitches ``voicing`` sounds in ``tuning``, lowest first."""
+    return sorted(position_pitch(tuning, p) for p in voicing.positions if p.fret >= 0)
+
+
+def voiced(chord: ChordSymbol, frets: Sequence[int]) -> VoicedChord:
+    """``chord`` held at ``frets``, one per string (``-1`` muted)."""
+    return VoicedChord(
+        chord=chord, positions=tuple(TabPosition(string=s, fret=f) for s, f in enumerate(frets))
+    )
+
+
+def hashable_tuning(tuning: Tuning) -> Tuning:
+    """``tuning`` with its open pitches as a tuple: a Tuning built with a list
+    must still hash for the cached searches and compare equal to EADGBE."""
+    return Tuning(tuning.name, tuple(tuning.open_pitches))
+
+
 def shape_faults(frets: Sequence[int], tuning: Tuning, chord: ChordSymbol) -> tuple[str, ...]:
     """Spec 3.1 faithfulness defects of a shape, in a fixed order (empty = faithful).
 
@@ -77,16 +100,48 @@ def fingers_needed(frets: Sequence[int]) -> int:
     return total
 
 
+def _fits_the_hand(notes: Sequence[tuple[int, int]]) -> bool:
+    """The fretting hand can hold ``notes``, sounding ``(string, fret)`` pairs:
+    a fretted span of at most ``MAX_FRETTED_SPAN`` (open strings excluded) and
+    at most ``MAX_FINGERS`` fretting fingers for the per-string fret list (one
+    entry per string up to the highest used, ``-1`` = not sounding)."""
+    fretted = [f for _, f in notes if f > 0]
+    if fretted and max(fretted) - min(fretted) > MAX_FRETTED_SPAN:
+        return False
+    strings = [s for s, _ in notes]
+    frets = [-1] * (max(strings) + 1 if strings else 0)
+    for s, f in notes:
+        frets[s] = f
+    return fingers_needed(frets) <= MAX_FINGERS
+
+
 def _is_playable(frets: Sequence[int]) -> bool:
-    """Spec 5.2 playability: a fretted span of at most ``MAX_FRETTED_SPAN``
-    (open strings excluded) and at most ``MAX_FINGERS`` fretting fingers."""
+    """Spec 5.2 playability: a shape sounding at least one string, none above
+    fret ``_MAX_FRET``, that :func:`_fits_the_hand`."""
     sounding = [f for f in frets if f >= 0]
     if not sounding or max(sounding) > _MAX_FRET:
         return False
-    fretted = [f for f in sounding if f > 0]
-    if fretted and max(fretted) - min(fretted) > MAX_FRETTED_SPAN:
+    return _fits_the_hand([(s, f) for s, f in enumerate(frets) if f >= 0])
+
+
+def moment_playable(positions: Sequence[TabPosition]) -> bool:
+    """Spec 5.1 for one moment: the hand can hold ``positions`` at once.
+
+    One note per string; a fretted span (frets > 0, open strings excluded) of
+    at most ``MAX_FRETTED_SPAN``; and ``fingers_needed`` of the per-string fret
+    list (one entry per string up to the highest used, ``-1`` = not sounding)
+    at most ``MAX_FINGERS``.
+
+    Spec 5.1 rule 4 (no open string under a barre) needs no separate check:
+    in ``fingers_needed`` an open or silent string ends a barre run, so a
+    barre split by an open string costs an extra finger and is caught by the
+    finger limit.
+    """
+    sounding = [p for p in positions if p.fret >= 0]
+    strings = [p.string for p in sounding]
+    if len(set(strings)) != len(strings):
         return False
-    return fingers_needed(frets) <= MAX_FINGERS
+    return _fits_the_hand([(p.string, p.fret) for p in sounding])
 
 
 def _retune(frets: Sequence[int], tuning: Tuning, chord: ChordSymbol) -> tuple[int, ...] | None:
@@ -177,12 +232,6 @@ def _root_fallback(chord: ChordSymbol, tuning: Tuning) -> VoicedChord:
     )
 
 
-def _voiced(chord: ChordSymbol, frets: Sequence[int]) -> VoicedChord:
-    return VoicedChord(
-        chord=chord, positions=tuple(TabPosition(string=s, fret=f) for s, f in enumerate(frets))
-    )
-
-
 def voicings_for(chord: ChordSymbol, tuning: Tuning) -> list[VoicedChord]:
     """The voicing the composer plays for ``chord`` in ``tuning`` (one element).
 
@@ -193,14 +242,12 @@ def voicings_for(chord: ChordSymbol, tuning: Tuning) -> list[VoicedChord]:
     if not canonicals:
         raise InvalidProgressionError(f"No canonical voicing for {chord.to_label()}")
 
-    # A Tuning built with a list must still hash for the cached search and
-    # compare equal to EADGBE in _retune.
-    tuning = Tuning(tuning.name, tuple(tuning.open_pitches))
+    tuning = hashable_tuning(tuning)
     for c in canonicals:
         frets = _retune([p.fret for p in c.positions], tuning, chord)
         if frets is not None and _is_playable(frets) and not shape_faults(frets, tuning, chord):
-            return [_voiced(chord, frets)]
+            return [voiced(chord, frets)]
     searched = search_voicing(chord, tuning)
     if searched is not None:
-        return [_voiced(chord, searched)]
+        return [voiced(chord, searched)]
     return [_root_fallback(chord, tuning)]

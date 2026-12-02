@@ -9,7 +9,6 @@ import statistics
 import tempfile
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, get_args
 
@@ -19,28 +18,28 @@ import pretty_midi
 from music_decoder.compose.arrangement import (
     THIN_MARGIN_SEMITONES,
     _accompaniment_notes,
-    _voiced_pitches,
     build_midi,
 )
 from music_decoder.compose.fingerstyle import (
-    THUMB_EIGHTHS,
-    THUMB_VELOCITY,
     arrange_fingerstyle,
     final_bar_pitches,
     hand_shape,
+    thumb_notes,
 )
 from music_decoder.compose.harmony import essential_pcs
 from music_decoder.compose.manifest import MANIFEST_NAME, MANIFEST_VERSION
 from music_decoder.compose.melody import cadence_pc, generate_melody
 from music_decoder.compose.ml import MelodyProposer
+from music_decoder.compose.model import Arrangement as Arrangement
+from music_decoder.compose.model import MelodyEngine as MelodyEngine
+from music_decoder.compose.model import MelodyPick as MelodyPick
+from music_decoder.compose.model import Sound, Style
 from music_decoder.compose.performance import humanize, let_ring, shape_dynamics
-from music_decoder.compose.scoring import MelodyEngine as MelodyEngine
-from music_decoder.compose.scoring import MelodyPick as MelodyPick
 from music_decoder.compose.scoring import candidate_seeds, phrase_distances, score_arrangement
 from music_decoder.compose.shapes import choose_bar_shapes, repair_identity
 from music_decoder.compose.tabtext import render_composition_tab, render_fingerstyle_tab
 from music_decoder.compose.tune import generate_tune
-from music_decoder.compose.voicings import voicings_for
+from music_decoder.compose.voicings import voiced_pitches, voicings_for
 from music_decoder.errors import CompositionError, InvalidProgressionError, InvalidScaleError
 from music_decoder.synth import render_wav
 from music_decoder.synth.plucked import render_plucked, tab_for_midi_notes
@@ -59,8 +58,6 @@ from music_decoder.types import (
 
 # Bumped whenever the composer changes what a given seed produces.
 COMPOSER_VERSION = 8
-
-# MelodyEngine is re-exported from scoring, which defines it because api imports scoring.
 
 # A* fingering parameters for the melody tab. Pinned here (values as tuned on
 # GuitarSet dev for analyze(), 2026-10) rather than read from
@@ -85,37 +82,6 @@ PHRASE_PICK_CANDIDATES = (
 )
 
 MAX_FOLDER_CLAIMS = 1000  # takes one name may have: <name>, <name>-2, ...
-
-
-@dataclass(frozen=True)
-class Arrangement:
-    """Everything compose() writes, computed without touching the filesystem.
-
-    ``accompaniment_tab``, ``identity_misses`` and ``final_fallback`` are
-    filled only for fingerstyle, where melody and accompaniment are one tabbed
-    guitar part (``accompaniment`` is then ``accompaniment_tab``'s notes).
-    ``identity_misses`` lists the bars whose accompaniment alone lacks an
-    essential tone (spec 5.4 counts them); ``final_fallback`` says the final
-    chord could not be re-voiced under the final note (spec 5.3).
-    ``bar_voicings`` holds the shape of each bar, fingerstyle only (v5 spec
-    5.2); ``voicings`` is one per chord, its first bar's shape.
-    ``candidates`` is how many fingerstyle candidates were arranged,
-    ``chosen_candidate`` the index of the one kept and ``score`` its
-    symbolic score (v5 spec 5.4); ``score`` is ``None`` for strum and
-    arpeggio, which arrange a single candidate.
-    """
-
-    melody: tuple[Note, ...]
-    voicings: tuple[VoicedChord, ...]
-    accompaniment: tuple[Note, ...]
-    melody_tab: tuple[TabbedNote, ...]
-    accompaniment_tab: tuple[TabbedNote, ...] = ()
-    identity_misses: tuple[int, ...] = ()
-    final_fallback: bool = False
-    bar_voicings: tuple[VoicedChord, ...] = ()
-    candidates: int = 1
-    chosen_candidate: int = 0
-    score: float | None = None
 
 
 def _validate(scale: Scale, progression: Sequence[ChordSymbol], bars_per_chord: int) -> None:
@@ -176,7 +142,7 @@ def _melody_tab(melody: Sequence[Note], tuning: Tuning) -> tuple[TabbedNote, ...
 def _melody_floor(voicing: VoicedChord, tuning: Tuning) -> int | None:
     """Lowest melody pitch that keeps the shape's defining tones (third,
     seventh…) at least a minor third below the tune."""
-    pitches = _voiced_pitches(voicing, tuning)
+    pitches = voiced_pitches(voicing, tuning)
     lows = [
         min(p for p in pitches if p % 12 == pc)
         for pc in essential_pcs(voicing.chord)
@@ -191,7 +157,7 @@ def accompany(
     *,
     bars_per_chord: int,
     tempo_bpm: float,
-    style: Literal["arpeggio", "strum", "fingerstyle"],
+    style: Style,
     tuning: Tuning,
 ) -> tuple[Note, ...]:
     """The accompaniment track as ``Note``s, thinned around ``melody``.
@@ -221,22 +187,11 @@ def _thumb_context(
     alternate bass on 2 and 4, as the fingerstyle part plays it before any
     melody exists. A melody model's conditioning (v5 spec 5.5)."""
     beat_s = 60.0 / tempo_bpm
-    out: list[Note] = []
-    for b, voicing in enumerate(bar_voicings):
-        hand = hand_shape(voicing, tuning)
-        for k in THUMB_EIGHTHS:
-            position = hand.root if k % 4 == 0 else hand.alternate
-            start = b * 4 * beat_s + k * beat_s / 2
-            out.append(
-                Note(
-                    start_s=start,
-                    end_s=start + 0.95 * beat_s,
-                    pitch=tuning.open_pitches[position.string] + position.fret,
-                    velocity=THUMB_VELOCITY,
-                    confidence=1.0,
-                )
-            )
-    return tuple(out)
+    return tuple(
+        t.note
+        for b, voicing in enumerate(bar_voicings)
+        for t in thumb_notes(hand_shape(voicing, tuning), b * 4 * beat_s, beat_s)
+    )
 
 
 def _propose_melody(
@@ -345,7 +300,7 @@ def arrange_candidates(
     *,
     bars_per_chord: int = 1,
     tempo_bpm: float = 100.0,
-    style: Literal["arpeggio", "strum", "fingerstyle"] = "fingerstyle",
+    style: Style = "fingerstyle",
     tuning: Tuning = STANDARD_EADGBE,
     seed: int | None = None,
     candidates: int = 1,
@@ -431,7 +386,7 @@ def arrange(
     *,
     bars_per_chord: int = 1,
     tempo_bpm: float = 100.0,
-    style: Literal["arpeggio", "strum", "fingerstyle"] = "fingerstyle",
+    style: Style = "fingerstyle",
     tuning: Tuning = STANDARD_EADGBE,
     seed: int | None = None,
     candidates: int = 1,
@@ -478,7 +433,7 @@ def _arrange_single(
     progression: Sequence[ChordSymbol],
     bars_per_chord: int,
     tempo_bpm: float,
-    style: Literal["arpeggio", "strum", "fingerstyle"],
+    style: Style,
     tuning: Tuning,
     seed: int | None,
 ) -> Arrangement:
@@ -540,7 +495,7 @@ def compose(
     *,
     bars_per_chord: int = 1,
     tempo_bpm: float = 100.0,
-    style: Literal["arpeggio", "strum", "fingerstyle"] = "fingerstyle",
+    style: Style = "fingerstyle",
     tuning: Tuning = STANDARD_EADGBE,
     seed: int | None = None,
     out_dir: Path,
@@ -576,7 +531,7 @@ def _render_fingerstyle_wav(
     arrangement: Arrangement,
     wav_path: Path,
     *,
-    sound: Literal["soundfont", "plucked"],
+    sound: Sound,
     bars_per_chord: int,
     tempo_bpm: float,
     tuning: Tuning,
@@ -619,7 +574,7 @@ def _rank_by_audio(
     tuning: Tuning,
     seed: int | None,
     candidates: int,
-    sound: Literal["soundfont", "plucked"],
+    sound: Sound,
     humanize_seed: int,
     melody_proposer: MelodyProposer | None = None,
     melody_engine: MelodyEngine = "rules",
@@ -670,11 +625,11 @@ def compose_with_options(
     *,
     bars_per_chord: int = 1,
     tempo_bpm: float = 100.0,
-    style: Literal["arpeggio", "strum", "fingerstyle"] = "fingerstyle",
+    style: Style = "fingerstyle",
     tuning: Tuning = STANDARD_EADGBE,
     seed: int | None = None,
     out_dir: Path,
-    sound: Literal["soundfont", "plucked"] = "soundfont",
+    sound: Sound = "soundfont",
     rank_audio: bool = False,
     melody_model: Literal["amt"] | None = None,
     candidates: int | None = None,
