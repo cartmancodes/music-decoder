@@ -45,7 +45,7 @@ with `.venv/bin/<tool>`.
   3. `.venv/bin/pytest -q -n 6 -p no:cacheprovider <the task's test files>`
   4. `.venv/bin/python scripts/refactor_digests.py check` prints `OK` (zero differences). A difference means the
      change is wrong: revert it and find out why. Never re-record the baseline.
-- Tasks 5, 8, 11 and 12 also run the whole unit suite: `.venv/bin/pytest -q -n 6 -p no:cacheprovider tests/unit`
+- Tasks 5, 8, 11, 12 and 13 also run the whole unit suite: `.venv/bin/pytest -q -n 6 -p no:cacheprovider tests/unit`
   (baseline: 1777 passed, 1 skipped).
 
 ## Review Focus
@@ -519,3 +519,50 @@ with `.venv/bin/<tool>`.
   `pytest -q -n 6 -p no:cacheprovider tests/unit tests/integration` (integration tests that need downloads may
   skip; report the counts).
 - [ ] **Step 5: Commit** `docs: architecture after the refactor; digest baseline removed`.
+
+### Task 13: Thorough end-to-end verification against master (added 2026-12-03 at the user's request)
+
+The user asked that everything be tested thoroughly once all changes are in. This task adds no code to `src/`; it
+proves, with real assets and against the unchanged master code, that the branch behaves exactly as master does.
+
+**Files:**
+- Create: `scripts/refactor_compare_master.py` (kept, like the digest script; documented as a refactoring tool)
+- Report only: results go in the task report and the final summary
+
+**Interfaces:**
+- Consumes: master at `7d55f2a`, run from a temporary `git worktree` with `PYTHONPATH=<worktree>/src` so the
+  editable install's `src/` is not used; the branch run as installed.
+
+- [ ] **Step 1: Every automated suite.** On the branch head, one at a time (never two heavy jobs together):
+  `ruff check src tests scripts`; `mypy --strict src`; `pytest -q -n 6 -p no:cacheprovider tests/unit`;
+  `pytest -q -p no:cacheprovider tests/integration` (analyze and compose e2e, regression);
+  `MUSIC_DECODER_PRODUCTION_E2E=1 pytest -q -p no:cacheprovider tests/integration/test_productionize_e2e.py`
+  (real samples, every lead and beat; about 3 GB per render, run serially);
+  `MUSIC_DECODER_ML_E2E=1 pytest -q -p no:cacheprovider tests/integration/test_compose_ml_e2e.py` (real
+  Audiobox and AMT models). Record each summary line; a skip must name its reason.
+- [ ] **Step 2: Composer, 100 real takes.** For every row of
+  `compose-samples/2026-12-02-100-rap-hooks/plan.csv` (composed on master `7d55f2a` on 2026-12-02), re-run the same
+  `music-decoder compose` command on the branch into a temporary directory and compare with the stored take:
+  `composition.mid` bytes, `composition.json` (all keys except none — it must be byte-identical; if a field holds a
+  timestamp or path, name it and compare the rest), and the WAV samples. Expected: 100 of 100 identical.
+- [ ] **Step 3: Composer option matrix, master vs branch.** In `refactor_compare_master.py`, run
+  `compose_with_options` on master (worktree) and on the branch for: every style × both sounds × both engines ×
+  both picks where valid × `--rank-audio` × `--melody-model amt` × three tunings × 3 seeds (skip invalid
+  combinations as the library rejects them; record the error text on both sides and compare it too). Compare
+  MIDI bytes, manifest text, tab text and WAV samples. Expected: all identical.
+- [ ] **Step 4: Renderer with real samples, master vs branch.** Take three stored takes from Step 2 (one major, one
+  minor, one 8-chord loop) and run `music-decoder productionize` on master and on the branch for: boom-bap with
+  each `--verse`; boom-bap with `--percussion shaker --percussion congas@1,6`; pop-rap with each `--lead` × each
+  `--beat`; pop-rap `--tempo 96`; a `--key`/`--progression` override; and `--hisaab`. Compare the master WAV
+  samples, MP3 bytes, every stem, the raw mix and the JSON report (QC rows included). Expected: all identical.
+- [ ] **Step 5: Analysis on real audio, master vs branch.** Run `music-decoder analyze --format json` on every WAV
+  in `~/.music-decoder/yt_cache/` and on the synthetic fixtures, with `--full-mix` and with
+  `--solo-guitar --no-separation`, on master and on the branch. Compare the JSON with the key's correlation and
+  margin excluded (known run-to-run noise in madmom's CNN); every other field must be identical. Also confirm the
+  missing-file case now prints `Error: ...` with exit 1 on the branch (and record master's traceback).
+- [ ] **Step 6: CLI smoke.** `music-decoder doctor`, every subcommand's `--help`, `fetch-samples --help`,
+  `fetch-models --help`, and the Streamlit UI module import (`python -c "import music_decoder.ui.streamlit_app"`).
+- [ ] **Step 7: Report.** A table of every check with its result and counts; any difference is investigated to its
+  cause and either fixed (new commit, then re-run the affected steps) or, if it is master's own nondeterminism,
+  demonstrated by running master twice. Remove the worktree (`git worktree remove`) when done. Commit the script:
+  `test(refactor): master-vs-branch comparison over real takes, samples and audio`.
