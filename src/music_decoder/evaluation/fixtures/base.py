@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Literal
 
 import numpy as np
 
@@ -28,7 +27,3 @@ class Fixture:
     source: Literal["guitarset", "synthetic", "manual"]
     audio_path: Path
     ground_truth: GroundTruth
-
-
-class FixtureLoader(Protocol):
-    def load(self) -> Iterable[Fixture]: ...

@@ -529,15 +529,13 @@ def _doctor_checks() -> int:
         "Install ffmpeg: brew install ffmpeg / apt install ffmpeg",
     )
 
-    try:
-        import fluidsynth  # noqa: F401
-
-        check("fluidsynth", True)
-    except Exception:
-        check("fluidsynth", False, "pip install pyfluidsynth + brew install fluidsynth")
-
     from music_decoder import assets
-    from music_decoder.synth import _resolve_soundfont_path
+    from music_decoder.synth import _resolve_soundfont_path, fluidsynth_importable
+
+    if fluidsynth_importable():
+        check("fluidsynth", True)
+    else:
+        check("fluidsynth", False, "pip install pyfluidsynth + brew install fluidsynth")
 
     sf = _resolve_soundfont_path()
     check(

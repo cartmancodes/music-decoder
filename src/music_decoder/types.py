@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -315,17 +314,3 @@ class Composition:
     melody_notes: tuple[TranscribedNote, ...]
     chord_voicings: tuple[VoicedChord, ...]
     metadata: dict[str, Any] = field(default_factory=dict)
-
-
-# ---- Legacy orchestration values (kept for surviving call sites) ----------
-
-
-@dataclass(frozen=True)
-class StageEvent:
-    job_id: int
-    stage: str
-    started_at: datetime
-    ended_at: datetime
-    success: bool
-    error: str | None
-    summary: dict[str, Any]

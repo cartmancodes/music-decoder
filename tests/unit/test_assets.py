@@ -105,3 +105,32 @@ def test_synth_prefers_installed_soundfont_over_bundled(
     monkeypatch.setenv("MUSIC_DECODER_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("MUSIC_DECODER_FLUIDSYNTH_SOUNDFONT", "GeneralUser-GS.sf2")
     assert _resolve_soundfont_path() == tmp_path / "GeneralUser-GS.sf2"
+
+
+def test_resolve_soundfont_path_is_the_public_name_of_the_patched_alias() -> None:
+    from music_decoder import synth
+
+    assert synth.resolve_soundfont_path is synth._resolve_soundfont_path
+
+
+def test_synth_takes_an_absolute_configured_soundfont(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from music_decoder import synth
+
+    sf = tmp_path / "elsewhere" / "mine.sf2"
+    sf.parent.mkdir()
+    sf.write_bytes(_SF2_BYTES)
+    monkeypatch.setenv("MUSIC_DECODER_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("MUSIC_DECODER_FLUIDSYNTH_SOUNDFONT", str(sf))
+    assert synth.resolve_soundfont_path() == sf
+
+
+def test_synth_treats_an_empty_soundfont_setting_as_none_configured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from music_decoder import synth
+
+    monkeypatch.setenv("MUSIC_DECODER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("MUSIC_DECODER_FLUIDSYNTH_SOUNDFONT", "")
+    assert synth.resolve_soundfont_path() == assets.bundled_soundfont()

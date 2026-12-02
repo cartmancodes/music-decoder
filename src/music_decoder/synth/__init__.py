@@ -26,26 +26,28 @@ def _configured_soundfont_path() -> Path | None:
     Relative paths resolve against the runtime ``data_dir`` first, then the
     project's synthetic-fixture soundfont dir.
     """
-    try:
-        from music_decoder.config.runtime import load_runtime_config
+    from music_decoder.assets import soundfont_target
+    from music_decoder.config.runtime import load_runtime_config
 
-        cfg = load_runtime_config()
+    try:
+        sf_field = load_runtime_config().fluidsynth_soundfont
+        target = soundfont_target()
     except Exception:
         return None
-    sf_field = getattr(cfg, "fluidsynth_soundfont", None)
+    # An empty setting means "none configured"; soundfont_target() would turn
+    # it into data_dir itself.
     if not sf_field:
         return None
-    sf_path = Path(str(sf_field)).expanduser()
+    if target.exists():
+        return target
+    sf_path = Path(sf_field).expanduser()
     if sf_path.is_absolute():
-        return sf_path if sf_path.exists() else None
-    candidates = [
-        Path(cfg.data_dir).expanduser() / sf_path,
-        project_root() / "tests" / "fixtures" / "synthetic" / "soundfont" / sf_path,
-    ]
-    return next((c for c in candidates if c.exists()), None)
+        return None
+    fixture = project_root() / "tests" / "fixtures" / "synthetic" / "soundfont" / sf_path
+    return fixture if fixture.exists() else None
 
 
-def _resolve_soundfont_path() -> Path | None:
+def resolve_soundfont_path() -> Path | None:
     """Absolute path of the soundfont to synthesize with, or None.
 
     Prefers the configured soundfont (e.g. GeneralUser GS installed by
@@ -57,7 +59,12 @@ def _resolve_soundfont_path() -> Path | None:
     return _configured_soundfont_path() or bundled_soundfont()
 
 
-def _fluidsynth_importable() -> bool:
+# Tests and the lazy callers in ``cli`` and ``productionize`` look the function
+# up through this name, so patching it on the module still takes effect.
+_resolve_soundfont_path = resolve_soundfont_path
+
+
+def fluidsynth_importable() -> bool:
     try:
         import fluidsynth  # noqa: F401
     except Exception:
@@ -88,7 +95,7 @@ def render_wav(
             backend=chosen,
             soundfont_path=soundfont,
         )
-    if soundfont is not None and _fluidsynth_importable():
+    if soundfont is not None and fluidsynth_importable():
         chosen = SynthBackend.FLUIDSYNTH
     else:
         if soundfont is None:

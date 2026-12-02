@@ -373,11 +373,9 @@ back to the `krumhansl_kessler` top-1 estimate. If no estimates were produced at
 
 The windowed estimator [key/windowed.py](../src/music_decoder/key/windowed.py)
 slides a `segment_length_s` window with `hop_s` step across the chroma
-matrix and returns per-segment top-1 KK estimates. It is exposed through
-[key/api.py](../src/music_decoder/key/api.py) `detect_key()` for callers
-that want a richer `KeyDetectionResult` with `windowed_segments`. The
-public `analyze()` only uses the global consensus; windowed results are
-available to anyone using `key.api.detect_key` directly.
+matrix and returns per-segment top-1 KK estimates. The public `analyze()`
+only uses the global consensus; nothing in the pipeline calls the windowed
+estimator.
 
 ### 4.6 Chord recognition
 

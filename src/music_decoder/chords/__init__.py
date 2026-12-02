@@ -59,11 +59,13 @@ def recognize_chords(
     sr: int,
     *,
     beat_grid: BeatGrid,
+    chroma: np.ndarray[Any, np.dtype[np.float32]] | None = None,
 ) -> Sequence[ChordSegment]:
     """Run beat-synchronous chord recognition on raw samples.
 
     Adapter that:
-      1. Computes HPSS chroma at the default hop length (512).
+      1. Computes HPSS chroma at the default hop length (512), unless the
+         caller already has it and passes it as *chroma*.
       2. Reads the requested backend from ``config/hyperparameters.yaml``.
       3. Calls the chord-detection API; the dispatcher falls back to
          ``template_hmm`` when ``madmom_deep_chroma`` is requested but
@@ -83,7 +85,8 @@ def recognize_chords(
     from music_decoder.dsp.chroma import compute_chroma_with_hpss
 
     backend = _resolve_backend()
-    chroma = compute_chroma_with_hpss(samples, sr=sr, hpss_margin=8.0)
+    if chroma is None:
+        chroma = compute_chroma_with_hpss(samples, sr=sr, hpss_margin=8.0)
     params = ChordDetectionParams(
         qualities=list(QUALITIES),
         hmm_self_transition_prob=0.9,

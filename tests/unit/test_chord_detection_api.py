@@ -78,3 +78,22 @@ def test_detect_chords_emits_n_for_silent_audio():
     )
     assert result.skipped_reason is None
     assert all(s.root == "N" for s in result.segments)
+
+
+def test_recognize_chords_uses_the_chroma_it_is_given():
+    from unittest import mock
+
+    from music_decoder.chords import recognize_chords
+
+    sr = 22050
+    samples = np.zeros(sr * 4, dtype=np.float32)
+    grid = _beat_grid([0.0, 1.0, 2.0, 3.0, 4.0])
+    chroma = np.zeros((12, 200), dtype=np.float32)
+    chroma[[0, 4, 7]] = 1.0
+    with (
+        mock.patch("music_decoder.chords._resolve_backend", return_value="template_hmm"),
+        mock.patch("music_decoder.dsp.chroma.compute_chroma_with_hpss") as hpss,
+    ):
+        segs = recognize_chords(samples, sr, beat_grid=grid, chroma=chroma)
+    hpss.assert_not_called()
+    assert segs

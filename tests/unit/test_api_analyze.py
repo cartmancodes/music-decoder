@@ -188,3 +188,31 @@ def test_analyze_passes_chords_and_audio_to_key_estimation(tmp_path: Path) -> No
     assert key.call_args.kwargs["chords"] == segs
     assert key.call_args.kwargs["sr"] == 22050
     assert result.key.profile == "fusion"
+
+
+def test_analyze_hands_the_chroma_it_computed_to_chord_recognition(tmp_path: Path) -> None:
+    audio = tmp_path / "x.wav"
+    audio.write_bytes(b"WAV")
+    chroma = np.zeros((12, 10))
+    grid = BeatGrid(
+        tempo_bpm=120.0,
+        beat_times_s=np.array([0.0, 0.5]),
+        downbeat_times_s=np.array([0.0]),
+        ts_numerator=4,
+        ts_denominator=4,
+        ts_confidence=0.5,
+        ts_assumed=True,
+    )
+    key_est = KeyEstimate(tonic="C", mode="major", profile="fusion", correlation=1.0, margin=0.5)
+    with (
+        mock.patch("music_decoder.api.ingest_load", return_value=_mock_loaded_audio(tmp_path)),
+        mock.patch("music_decoder.api.track_beats", return_value=grid),
+        mock.patch("music_decoder.api.compute_chroma", return_value=chroma) as compute,
+        mock.patch("music_decoder.api.estimate_key", return_value=key_est),
+        mock.patch("music_decoder.api.recognize_chords", return_value=()) as chords,
+        mock.patch("music_decoder.api.transcribe", return_value=()),
+        mock.patch("music_decoder.api.assign_tabs", return_value=()),
+    ):
+        analyze(str(audio), declared_kind="solo_guitar")
+    compute.assert_called_once()
+    assert chords.call_args.kwargs["chroma"] is chroma

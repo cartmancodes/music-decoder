@@ -62,7 +62,7 @@ def analyze(
     cb("chroma", 1.0)
 
     cb("chords", 0.0)
-    chord_segments = recognize_chords(samples, sr, beat_grid=beat_grid)
+    chord_segments = recognize_chords(samples, sr, beat_grid=beat_grid, chroma=chroma)
     cb("chords", 1.0)
 
     # Key runs after chords: the fusion backend uses the progression as a cue.
