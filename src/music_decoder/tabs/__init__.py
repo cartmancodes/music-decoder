@@ -25,10 +25,13 @@ _DEFAULT_MAX_FRET = 22
 def _yaml_tab_params() -> tuple[dict[str, float], int]:
     """``tab_assignment`` weights / max_fret from YAML; code defaults if unreadable."""
     hp = try_load_hyperparameters()
-    if hp is None:
-        return dict(_DEFAULT_WEIGHTS), _DEFAULT_MAX_FRET
-    tab = hp.tab_assignment
-    return {**_DEFAULT_WEIGHTS, **tab.weights}, int(tab.max_fret)
+    if hp is not None:
+        try:
+            tab = hp.tab_assignment
+            return {**_DEFAULT_WEIGHTS, **tab.weights}, int(tab.max_fret)
+        except Exception:  # a loadable file with a malformed section
+            pass
+    return dict(_DEFAULT_WEIGHTS), _DEFAULT_MAX_FRET
 
 
 def assign_tabs(
