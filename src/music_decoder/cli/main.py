@@ -19,20 +19,28 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, is_dataclass, replace
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal, cast, get_args
 
 import click
 from click.core import ParameterSource
 
 from music_decoder.api import analyze
 from music_decoder.compose.api import compose_with_options
+from music_decoder.compose.arrangement import Style
 from music_decoder.compose.ml import MLUnavailableError
 from music_decoder.compose.phrase_model import PhraseModelError
+from music_decoder.compose.scoring import MelodyEngine, MelodyPick
 from music_decoder.errors import MusicDecoderError
-from music_decoder.productionize import ProductionConfig, Song, hisaab_song, productionize
+from music_decoder.productionize import (
+    Production,
+    ProductionConfig,
+    Song,
+    hisaab_song,
+    productionize,
+)
 from music_decoder.productionize.config import (
     DEFAULT_VERSE_STYLE,
     PERCUSSION_OPTIONS,
@@ -40,6 +48,7 @@ from music_decoder.productionize.config import (
     PercussionLayer,
     PopRapBeat,
     PopRapLead,
+    ProductionStyle,
     with_percussion,
 )
 from music_decoder.productionize.samples import (
@@ -50,7 +59,7 @@ from music_decoder.productionize.samples import (
 )
 from music_decoder.tabs.render import render_ascii_tab
 from music_decoder.tabs.tuning import TUNING_CHOICES
-from music_decoder.types import ChordSymbol, Scale
+from music_decoder.types import AnalysisResult, ChordSymbol, Composition, Scale
 
 # `Drop-D` is an alias that sits right after `Drop D`, which is the order `--help` lists.
 _TUNINGS = {
@@ -62,6 +71,21 @@ _TUNINGS = {
     "Drop C": TUNING_CHOICES["Drop C"],
     "DADGAD": TUNING_CHOICES["DADGAD"],
 }
+
+# The CLI lists the composer styles in this order; the library's `Style` is ordered otherwise.
+_COMPOSE_STYLES = ("arpeggio", "strum", "fingerstyle")
+# `compose_with_options` spells this literal inline; a test pins the two together.
+_SOUNDS = ("soundfont", "plucked")
+
+
+def _tuning_option(command: Callable[..., object]) -> Callable[..., object]:
+    return click.option("--tuning", type=click.Choice(list(_TUNINGS)), default="EADGBE")(command)
+
+
+def _format_option(command: Callable[..., object]) -> Callable[..., object]:
+    return click.option("--format", "fmt", type=click.Choice(["pretty", "json"]), default="pretty")(
+        command
+    )
 
 
 @contextlib.contextmanager
@@ -101,6 +125,30 @@ def _serialize(obj: object) -> object:
     return obj
 
 
+def _echo_analysis(result: AnalysisResult, fmt: str) -> None:
+    if fmt == "json":
+        click.echo(json.dumps(_serialize(result), indent=2, default=str))
+        return
+    click.echo(f"Source:     {result.source}")
+    click.echo(f"Duration:   {result.duration_s:.2f}s @ {result.sample_rate_hz} Hz")
+    click.echo(
+        f"Key:        {result.key.tonic} {result.key.mode} (corr={result.key.correlation:.2f})"
+    )
+    click.echo(f"Tempo:      {result.tempo_bpm:.1f} BPM")
+    click.echo(f"Chords ({len(result.chord_progression)}):")
+    for seg in result.chord_progression:
+        click.echo(f"  {seg.start_s:6.2f}-{seg.end_s:6.2f}s  {seg.chord.to_label()}")
+    # Tablature. The full song would overplot a fixed-width tab, so show
+    # a bounded excerpt (first 16s). Empty tab is a documented outcome
+    # for dense mixes — say so explicitly rather than print blank staves.
+    if result.tab:
+        window = [t for t in result.tab if t.note.start_s <= 16.0]
+        click.echo(f"Tab ({len(result.tab)} notes; first 16s):")
+        click.echo(render_ascii_tab(window or list(result.tab)[:48]))
+    else:
+        click.echo("Tab: (no notes transcribed — common on dense full mixes)")
+
+
 @click.group()
 @click.version_option()
 def main() -> None:
@@ -109,10 +157,10 @@ def main() -> None:
 
 @main.command("analyze")
 @click.argument("source")
-@click.option("--tuning", type=click.Choice(list(_TUNINGS)), default="EADGBE")
+@_tuning_option
 @click.option("--solo-guitar/--full-mix", default=False)
 @click.option("--no-separation", is_flag=True, default=False)
-@click.option("--format", "fmt", type=click.Choice(["pretty", "json"]), default="pretty")
+@_format_option
 def cli_analyze(
     source: str,
     tuning: str,
@@ -132,27 +180,7 @@ def cli_analyze(
     except MusicDecoderError as e:
         raise click.ClickException(str(e)) from e
 
-    if fmt == "json":
-        click.echo(json.dumps(_serialize(result), indent=2, default=str))
-    else:
-        click.echo(f"Source:     {result.source}")
-        click.echo(f"Duration:   {result.duration_s:.2f}s @ {result.sample_rate_hz} Hz")
-        click.echo(
-            f"Key:        {result.key.tonic} {result.key.mode} (corr={result.key.correlation:.2f})"
-        )
-        click.echo(f"Tempo:      {result.tempo_bpm:.1f} BPM")
-        click.echo(f"Chords ({len(result.chord_progression)}):")
-        for seg in result.chord_progression:
-            click.echo(f"  {seg.start_s:6.2f}-{seg.end_s:6.2f}s  {seg.chord.to_label()}")
-        # Tablature. The full song would overplot a fixed-width tab, so show
-        # a bounded excerpt (first 16s). Empty tab is a documented outcome
-        # for dense mixes — say so explicitly rather than print blank staves.
-        if result.tab:
-            window = [t for t in result.tab if t.note.start_s <= 16.0]
-            click.echo(f"Tab ({len(result.tab)} notes; first 16s):")
-            click.echo(render_ascii_tab(window or list(result.tab)[:48]))
-        else:
-            click.echo("Tab: (no notes transcribed — common on dense full mixes)")
+    _echo_analysis(result, fmt)
 
 
 @main.command("compose")
@@ -160,16 +188,14 @@ def cli_analyze(
 @click.option(
     "--progression", required=True, help="space-separated chord symbols, e.g. 'Cmaj7 Am7 Dm7 G7'"
 )
-@click.option(
-    "--style", type=click.Choice(["arpeggio", "strum", "fingerstyle"]), default="fingerstyle"
-)
+@click.option("--style", type=click.Choice(_COMPOSE_STYLES), default="fingerstyle")
 @click.option("--tempo", type=float, default=100.0)
 @click.option("--bars", type=int, default=1)
 @click.option("--seed", type=int, default=None)
-@click.option("--tuning", type=click.Choice(list(_TUNINGS)), default="EADGBE")
+@_tuning_option
 @click.option(
     "--sound",
-    type=click.Choice(["soundfont", "plucked"]),
+    type=click.Choice(_SOUNDS),
     default="soundfont",
     help="guitar sound of the WAV",
 )
@@ -204,7 +230,7 @@ def cli_analyze(
 )
 @click.option(
     "--melody-engine",
-    type=click.Choice(["tune", "rules"]),
+    type=click.Choice(get_args(MelodyEngine)),
     default="tune",
     show_default=True,
     help=(
@@ -214,7 +240,7 @@ def cli_analyze(
 )
 @click.option(
     "--melody-pick",
-    type=click.Choice(["bands", "phrase"]),
+    type=click.Choice(get_args(MelodyPick)),
     default=None,
     help=(
         "fingerstyle, tune engine: how the best candidate is chosen; phrase by a phrase "
@@ -223,7 +249,7 @@ def cli_analyze(
     ),
 )
 @click.option("--out", type=click.Path(file_okay=False), required=True)
-@click.option("--format", "fmt", type=click.Choice(["pretty", "json"]), default="pretty")
+@_format_option
 def cli_compose(
     scale: str,
     progression: str,
@@ -242,25 +268,17 @@ def cli_compose(
     fmt: str,
 ) -> None:
     """Generate a simple arrangement from a scale + chord progression."""
-    if style != "fingerstyle":
-        flags = (
-            ("--rank-audio", rank_audio),
-            ("--melody-model", melody_model != "none"),
-            ("--melody-pick", melody_pick == "phrase"),
-        )
-        for flag, on in flags:
-            if on:
-                click.echo(f"note: {flag} is fingerstyle-only; ignored for {style}", err=True)
+    _note_fingerstyle_only(style, rank_audio, melody_model, melody_pick)
     try:
         s = Scale.parse(scale)
-        chords = [ChordSymbol.parse(c) for c in progression.split()]
+        chords = _parse_progression(progression)
         with _quiet_stdout():
             result = compose_with_options(
                 scale=s,
                 progression=chords,
                 bars_per_chord=bars,
                 tempo_bpm=tempo,
-                style=cast(Literal["arpeggio", "strum", "fingerstyle"], style),
+                style=cast(Style, style),
                 tuning=_TUNINGS[tuning],
                 seed=seed,
                 out_dir=Path(out),
@@ -268,8 +286,8 @@ def cli_compose(
                 candidates=candidates,
                 rank_audio=rank_audio,
                 melody_model=None if melody_model == "none" else "amt",
-                melody_engine=cast(Literal["tune", "rules"], melody_engine),
-                melody_pick=cast(Literal["bands", "phrase"] | None, melody_pick),
+                melody_engine=cast(MelodyEngine, melody_engine),
+                melody_pick=cast(MelodyPick | None, melody_pick),
             )
     except (MusicDecoderError, ValueError, MLUnavailableError, PhraseModelError) as e:
         raise click.ClickException(str(e)) from e
@@ -277,13 +295,37 @@ def cli_compose(
     covered = result.metadata.get("melody_model_seconds")
     if covered is not None and covered < len(chords) * bars * 240.0 / tempo - 1e-9:
         click.echo(f"note: the melody model guides the first {covered:g} s", err=True)
+    _echo_composition(result, fmt)
+
+
+def _parse_progression(text: str) -> list[ChordSymbol]:
+    return [ChordSymbol.parse(c) for c in text.split()]
+
+
+def _note_fingerstyle_only(
+    style: str, rank_audio: bool, melody_model: str, melody_pick: str | None
+) -> None:
+    """Tell the user which options a non-fingerstyle ``--style`` ignores."""
+    if style == "fingerstyle":
+        return
+    flags = (
+        ("--rank-audio", rank_audio),
+        ("--melody-model", melody_model != "none"),
+        ("--melody-pick", melody_pick == "phrase"),
+    )
+    for flag, on in flags:
+        if on:
+            click.echo(f"note: {flag} is fingerstyle-only; ignored for {style}", err=True)
+
+
+def _echo_composition(result: Composition, fmt: str) -> None:
     if fmt == "json":
         click.echo(json.dumps(_serialize(result), indent=2, default=str))
-    else:
-        click.echo(f"MIDI:    {result.midi_path}")
-        click.echo(f"WAV:     {result.wav_path}")
-        click.echo("ASCII tab:")
-        click.echo(result.ascii_tab)
+        return
+    click.echo(f"MIDI:    {result.midi_path}")
+    click.echo(f"WAV:     {result.wav_path}")
+    click.echo("ASCII tab:")
+    click.echo(result.ascii_tab)
 
 
 def _parse_percussion(specs: tuple[str, ...]) -> tuple[PercussionLayer, ...]:
@@ -305,6 +347,66 @@ def _parse_percussion(specs: tuple[str, ...]) -> tuple[PercussionLayer, ...]:
                 f"sections of {spec!r} must be numbers, e.g. {name}@1,6"
             ) from e
     return tuple(layers)
+
+
+def _check_style_flags(
+    ctx: click.Context,
+    source: str | None,
+    hisaab: bool,
+    style: str,
+    percussion: tuple[str, ...],
+    tempo: float | None,
+) -> None:
+    """Reject the option combinations the chosen production style does not take."""
+    if source is None and not hisaab:
+        suffix = "" if style == "pop-rap" else " (or --hisaab)"
+        raise click.UsageError(f"give a composition folder or MIDI file{suffix}")
+    if style == "pop-rap":
+        verse_given = ctx.get_parameter_source("verse") is ParameterSource.COMMANDLINE
+        for given, option in (
+            (hisaab, "--hisaab"),
+            (percussion, "--percussion"),
+            (verse_given, "--verse"),
+        ):
+            if given:
+                raise click.UsageError(f"{option} is for the boom-bap style, not pop-rap")
+    elif tempo is not None:
+        raise click.UsageError("--tempo is for the pop-rap style, not boom-bap")
+
+
+def _production_config(
+    style: str, verse: str, lead: str, beat: str, percussion: tuple[str, ...]
+) -> ProductionConfig:
+    config = with_percussion(ProductionConfig(), _parse_percussion(percussion))
+    return replace(
+        config,
+        style=cast(ProductionStyle, style),
+        arrange=replace(config.arrange, verse_style=verse),
+        poprap=replace(config.poprap, lead=cast(PopRapLead, lead), beat=cast(PopRapBeat, beat)),
+    )
+
+
+def _echo_production(result: Production, fmt: str) -> None:
+    qc = result.qc
+    if fmt == "json":
+        payload = cast(dict[str, object], _serialize(result))
+        if qc is not None:
+            payload["qc"] = qc.to_dict()
+        click.echo(json.dumps(payload, indent=2, default=str))
+        return
+    click.echo(f"WAV:     {result.wav_path}")
+    click.echo(f"MP3:     {result.mp3_path}")
+    click.echo(f"Raw mix: {result.raw_mix_path} (+ {len(result.stem_paths)} stems)")
+    click.echo(
+        f"Master:  {result.master.integrated_lufs:.1f} LUFS, "
+        f"{result.master.true_peak_dbtp:.2f} dBTP, "
+        f"limiter up to {result.master.limiter_max_reduction_db:.1f} dB"
+    )
+    for credit in result.metadata.get("credits", []):
+        click.echo(f"Credit:  {credit}")
+    if qc is not None:
+        click.echo("Checks:")
+        click.echo(qc.format())
 
 
 @main.command("productionize")
@@ -336,21 +438,21 @@ def _parse_percussion(specs: tuple[str, ...]) -> tuple[PercussionLayer, ...]:
 )
 @click.option(
     "--style",
-    type=click.Choice(["boom-bap", "pop-rap"]),
+    type=click.Choice(get_args(ProductionStyle)),
     default="boom-bap",
     show_default=True,
     help="production style",
 )
 @click.option(
     "--lead",
-    type=click.Choice(["guitar", "synth", "piano"]),
+    type=click.Choice(get_args(PopRapLead)),
     default="guitar",
     show_default=True,
     help="pop-rap lead sound",
 )
 @click.option(
     "--beat",
-    type=click.Choice(["trap", "boom-bap"]),
+    type=click.Choice(get_args(PopRapBeat)),
     default="trap",
     show_default=True,
     help="pop-rap beat",
@@ -368,7 +470,7 @@ def _parse_percussion(specs: tuple[str, ...]) -> tuple[PercussionLayer, ...]:
     help="sample folder (boom-bap, and the pop-rap piano lead)",
 )
 @click.option("--no-qc", is_flag=True, default=False, help="skip the acceptance checks")
-@click.option("--format", "fmt", type=click.Choice(["pretty", "json"]), default="pretty")
+@_format_option
 @click.pass_context
 def cli_productionize(
     ctx: click.Context,
@@ -393,27 +495,8 @@ def cli_productionize(
 
     SOURCE is a folder written by `compose` or its composition.mid.
     """
-    if source is None and not hisaab:
-        suffix = "" if style == "pop-rap" else " (or --hisaab)"
-        raise click.UsageError(f"give a composition folder or MIDI file{suffix}")
-    if style == "pop-rap":
-        verse_given = ctx.get_parameter_source("verse") is ParameterSource.COMMANDLINE
-        for given, option in (
-            (hisaab, "--hisaab"),
-            (percussion, "--percussion"),
-            (verse_given, "--verse"),
-        ):
-            if given:
-                raise click.UsageError(f"{option} is for the boom-bap style, not pop-rap")
-    elif tempo is not None:
-        raise click.UsageError("--tempo is for the pop-rap style, not boom-bap")
-    config = with_percussion(ProductionConfig(), _parse_percussion(percussion))
-    config = replace(
-        config,
-        style=cast(Literal["boom-bap", "pop-rap"], style),
-        arrange=replace(config.arrange, verse_style=verse),
-        poprap=replace(config.poprap, lead=cast(PopRapLead, lead), beat=cast(PopRapBeat, beat)),
-    )
+    _check_style_flags(ctx, source, hisaab, style, percussion, tempo)
+    config = _production_config(style, verse, lead, beat, percussion)
 
     def progress(stage: str, fraction: float) -> None:
         click.echo(f"  {stage} ...", err=True)
@@ -424,7 +507,7 @@ def cli_productionize(
             song = hisaab_song(Path(source) if source else None)
         else:
             song = cast(str, source)
-        chords = [ChordSymbol.parse(c) for c in progression.split()] if progression else None
+        chords = _parse_progression(progression) if progression else None
         with _quiet_stdout():
             result = productionize(
                 song,
@@ -444,26 +527,8 @@ def cli_productionize(
     except ValueError as e:
         raise click.ClickException(str(e)) from e
 
+    _echo_production(result, fmt)
     qc = result.qc
-    if fmt == "json":
-        payload = cast(dict[str, object], _serialize(result))
-        if qc is not None:
-            payload["qc"] = qc.to_dict()
-        click.echo(json.dumps(payload, indent=2, default=str))
-    else:
-        click.echo(f"WAV:     {result.wav_path}")
-        click.echo(f"MP3:     {result.mp3_path}")
-        click.echo(f"Raw mix: {result.raw_mix_path} (+ {len(result.stem_paths)} stems)")
-        click.echo(
-            f"Master:  {result.master.integrated_lufs:.1f} LUFS, "
-            f"{result.master.true_peak_dbtp:.2f} dBTP, "
-            f"limiter up to {result.master.limiter_max_reduction_db:.1f} dB"
-        )
-        for credit in result.metadata.get("credits", []):
-            click.echo(f"Credit:  {credit}")
-        if qc is not None:
-            click.echo("Checks:")
-            click.echo(qc.format())
     if qc is not None and not qc.passed:
         raise click.ClickException(
             f"{len(qc.failures)} acceptance check(s) failed: "
