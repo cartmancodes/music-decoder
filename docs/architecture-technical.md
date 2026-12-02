@@ -76,7 +76,7 @@ Source layout under [src/music_decoder/](../src/music_decoder/):
 - [compose/](../src/music_decoder/compose/) — voicings, melody generator, arrangement, public `compose()`. [model.py](../src/music_decoder/compose/model.py) holds the composer's shared types (`Style`, `Sound`, `MelodyEngine`, `MelodyPick`, `Arrangement`, and the frozen `Piece` value object: scale, progression, bars per chord, tempo, with `n_bars`, `beat_s`, `bar_s` and `chord_of_bar`); it imports no other composer module, and `api` and `scoring` re-export the names. [rules.py](../src/music_decoder/compose/rules.py) holds the melody rules both engines share (cadence pitch, final target, smooth moves, feasibility sets, the pitch prior, the forbidden intervals). Composer v5 adds, for fingerstyle: [shapes.py](../src/music_decoder/compose/shapes.py) (per-bar shapes and the identity repair), [performance.py](../src/music_decoder/compose/performance.py) (dynamics, let-ring, micro-timing), [scoring.py](../src/music_decoder/compose/scoring.py) (the symbolic score for best-of-N) and [ml/](../src/music_decoder/compose/ml/) (the opt-in models: [aesthetics.py](../src/music_decoder/compose/ml/aesthetics.py), [amt.py](../src/music_decoder/compose/ml/amt.py)). Composer v6 adds the tune engine, the default fingerstyle melody generator (§5.3.3): [tune.py](../src/music_decoder/compose/tune.py) (the engine), [tune_stats.py](../src/music_decoder/compose/tune_stats.py) (the typed loader of the shipped statistics), [tune_metrics.py](../src/music_decoder/compose/tune_metrics.py) (features and band distance), [tune_corpus.py](../src/music_decoder/compose/tune_corpus.py) (reads POP909 and builds the statistics) and [data/tune_stats.json](../src/music_decoder/compose/data/tune_stats.json) (the statistics, shipped as package data).
 - [synth/](../src/music_decoder/synth/) — MIDI to WAV via fluidsynth or sine fallback (`resolve_soundfont_path` finds the soundfont for `render_wav`, `doctor` and `productionize`); [plucked.py](../src/music_decoder/synth/plucked.py), the numpy plucked-string renderer (v5).
 - [assets.py](../src/music_decoder/assets.py) — model/asset provisioning: bundled soundfont, soundfont download + validation, Demucs weight cache check/fetch (used by `fetch-models`, `doctor`, `setup.sh`).
-- [config/](../src/music_decoder/config/) — runtime + hyperparameter loaders. `try_load_hyperparameters()` is the loader for adapters that have their own fallback: it logs `hyperparameters_load_failed` once and returns `None`.
+- [config/](../src/music_decoder/config/) — runtime + hyperparameter loaders. `try_load_hyperparameters()` is the loader for adapters that have their own fallback: on any error it logs a `hyperparameters_load_failed` warning and returns `None`; it does not cache.
 - [evaluation/](../src/music_decoder/evaluation/) — mir_eval wrappers + synthetic fixture loader; the composer's evaluation matrices ([compose_musicality.py](../src/music_decoder/evaluation/compose_musicality.py), and for the v6 tune engine [compose_tune.py](../src/music_decoder/evaluation/compose_tune.py), §5.3.3).
 - [cli/](../src/music_decoder/cli/) — Click entry point.
 - [ui/](../src/music_decoder/ui/) — Streamlit single-page app + display components.
@@ -319,8 +319,7 @@ beat-strength autocorrelation peak picker over the candidate set
 
 Returns shape `(12, T)`. The public adapter in
 [dsp/__init__.py](../src/music_decoder/dsp/__init__.py) hard-codes
-`hpss_margin=8.0` (more aggressive harmonic isolation than the YAML
-default of 1.0).
+`hpss_margin=8.0`.
 
 ### 4.5 Key detection
 
@@ -693,7 +692,7 @@ Arrangement(melody, voicings, accompaniment, melody_tab,
 work = out_dir / f"{ts}-{payload_hash}"        # per-call directory
   │   payload_hash = sha1(scale|progression|tempo|style|seed)[:8]
   ▼
-compose.arrangement.build_midi(..., accompaniment=)  → composition.mid
+compose.arrangement.build_midi(..., accompaniment=)  → composition.mid  (manifest.MIDI_NAME; the manifest is manifest.MANIFEST_NAME, composition.json)
   │
   ▼
 synth.render_wav(...)                          → composition.wav
@@ -735,7 +734,10 @@ records the engine that made the melody. Strum and arpeggio always use
 `_resolve_options()` (validates the arguments and applies the defaults and the
 fingerstyle-only normalisation once, into a frozen `_Options`), `arrange()` or
 `arrange_candidates()`, `_take_folder()`, `_render_wav()`, `_ascii_tab()` and
-`_metadata()`. The melody-pick check exists once, in `scoring.validate_pick`.
+`_metadata()`. The melody-engine and melody-pick checks run once per call, in
+`_resolve_options()`. `compose/api.py` (`_validate_pick`) and `compose/scoring.py`
+(`validate_pick`, the scoring side's own check) each keep their own error
+wording, because the CLI prints the `api.py` message and tests pin it.
 
 `compose()` is fully synchronous. Determinism: the randomness is
 `numpy.random.default_rng(seed)` inside the melody generator (either
@@ -2051,8 +2053,8 @@ and composition output folders).
 
 ## 16. References
 
-- v2 design doc:
-  [`docs/superpowers/specs/2026-05-08-refactor-design.md`](superpowers/specs/2026-05-08-refactor-design.md)
+- DRY/SOLID refactor design (module moves, removed settings):
+  [`docs/superpowers/specs/2026-12-02-refactor-dry-solid-design.md`](superpowers/specs/2026-12-02-refactor-dry-solid-design.md)
 - mir_eval: <https://github.com/mir-evaluation/mir_eval>
 - Spotify basic-pitch: <https://github.com/spotify/basic-pitch>
 - Facebook Demucs: <https://github.com/facebookresearch/demucs>
@@ -2162,9 +2164,9 @@ back to its full-drum sections, then to all sections.
 - **A take's values are read once.** `take.read_take(manifest)` returns a
   frozen `TakeInfo`; the caller's `--progression` and `--key` replace its
   values through `with_overrides`, and the song builders get it as keyword
-  arguments. A value the take does not record stays `None`, so the song
-  builders read the tempo from the file and the chords from the
-  accompaniment.
+  arguments. A take that does not record its tempo, progression or scale leaves
+  them `None`, so the song builders read the tempo from the file and the chords
+  from the accompaniment; `read_take` always sets `title` and `key` (`""` when there is no scale).
 - **Sample URLs are pinned to a commit** of each sample repository, and
   a download is accepted only if it starts with a FLAC or WAV header.
 

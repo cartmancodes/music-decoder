@@ -1426,8 +1426,9 @@ source .venv/bin/activate
 `music-decoder analyze` on a missing, corrupt, silent or too-short file
 prints one line, `Error: <reason>`, and exits with status 1. It no
 longer prints a Python traceback. The reason names the cause: the
-`CorruptAudioError`, `SilentAudioError` and `ClipTooShortError` below,
-or `file does not exist: <path>`. Library callers get the same classes
+`CorruptAudioError`, `SilentAudioError` or `ClipTooShortError` below (a
+missing file is reported as `CorruptAudioError`: `file does not exist:
+<path>`). Library callers get the same classes
 from `music_decoder.errors`.
 
 ### `CorruptAudioError` on a file you know plays
