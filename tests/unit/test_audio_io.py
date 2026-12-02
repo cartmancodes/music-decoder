@@ -66,3 +66,12 @@ def test_load_corrupt_raises(tmp_path: Path):
     p.write_bytes(b"definitely not audio")
     with pytest.raises(CorruptAudioError):
         load_audio(_source(p))
+
+
+def test_ingest_raises_the_errors_module_classes():
+    from music_decoder import errors
+    from music_decoder.ingest import audio_file
+
+    assert audio_file.CorruptAudioError is errors.CorruptAudioError
+    assert audio_file.SilentAudioError is errors.SilentAudioError
+    assert audio_file.ClipTooShortError is errors.ClipTooShortError

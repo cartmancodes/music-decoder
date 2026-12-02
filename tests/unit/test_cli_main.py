@@ -142,3 +142,10 @@ def test_doctor_runs():
     with mock.patch("music_decoder.cli.main._doctor_checks", return_value=0):
         r = CliRunner().invoke(main, ["doctor"])
     assert r.exit_code == 0
+
+
+def test_analyze_missing_file_prints_error_and_exits_1(tmp_path):
+    result = CliRunner().invoke(main, ["analyze", str(tmp_path / "missing.wav")])
+    assert result.exit_code == 1
+    assert "Error:" in result.output
+    assert isinstance(result.exception, SystemExit)
