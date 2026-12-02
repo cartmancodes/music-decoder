@@ -8,7 +8,7 @@ into what the renderers play (trap drums, 808, pad, pluck, lead).
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -111,28 +111,27 @@ def hook_bars(pass_bars: int, target: int) -> int:
 def poprap_form(pass_bars: int, cfg: PopRapFormConfig) -> tuple[PopRapSection, ...]:
     """Intro, hook, verse, hook, outro: the spec's table."""
     body = hook_bars(pass_bars, cfg.section_target_bars)
-    layout: tuple[tuple[str, SectionRole, int, dict[str, object]], ...] = (
-        (
+    layout = (
+        PopRapSection(
             "Intro",
             "intro",
+            0,
             cfg.intro_bars,
-            {
-                "drums": "none",
-                "lead": "none",
-                "hats_from_bar": cfg.intro_hats_from_bar,
-                "riser": True,
-            },
+            drums="none",
+            lead="none",
+            hats_from_bar=cfg.intro_hats_from_bar,
+            riser=True,
         ),
-        ("Hook 1", "hook", body, {"drums": "full", "lead": "melody", "crash": True}),
-        ("Verse", "verse", body, {"drums": "drop", "lead": "none", "rolls": True, "crash": True}),
-        ("Hook 2", "hook", body, {"drums": "full", "lead": "melody_double", "crash": True}),
-        ("Outro", "outro", cfg.outro_bars, {"drums": "none", "lead": "tail"}),
+        PopRapSection("Hook 1", "hook", 0, body, drums="full", lead="melody", crash=True),
+        PopRapSection("Verse", "verse", 0, body, drums="drop", lead="none", rolls=True, crash=True),
+        PopRapSection("Hook 2", "hook", 0, body, drums="full", lead="melody_double", crash=True),
+        PopRapSection("Outro", "outro", 0, cfg.outro_bars, drums="none", lead="tail"),
     )
     sections: list[PopRapSection] = []
     start = 0
-    for name, role, bars, flags in layout:
-        sections.append(PopRapSection(name, role, start, bars, **flags))  # type: ignore[arg-type]
-        start += bars
+    for section in layout:
+        sections.append(replace(section, start_bar=start))
+        start += section.bars
     return tuple(sections)
 
 

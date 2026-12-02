@@ -13,7 +13,6 @@ Two sources:
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -35,6 +34,9 @@ from music_decoder.productionize.config import (
     SectionSpec,
     composer_sections,
 )
+from music_decoder.productionize.take import parse_key_tag as parse_key_tag
+from music_decoder.productionize.take import read_take
+from music_decoder.productionize.take import scale_title as scale_title
 from music_decoder.productionize.verse import (
     BarHarmony,
     bar_harmonies,
@@ -46,7 +48,7 @@ from music_decoder.productionize.verse import (
     tonic_harmony,
     voice_led_voicings,
 )
-from music_decoder.types import FLAT_TO_SHARP, VALID_TONICS, ChordSymbol, Composition, Scale
+from music_decoder.types import VALID_TONICS, ChordSymbol, Composition, Scale
 
 
 class ProductionError(MusicDecoderError):
@@ -154,28 +156,6 @@ def read_note_file(path: Path) -> tuple[tuple[NoteEvent, ...], tuple[NoteEvent, 
 
 
 # ---- Composer output -------------------------------------------------------
-
-
-def _key_label(scale: str) -> str:
-    """``"A:minor"`` -> ``"Am"``; ``"C:major"`` -> ``"C"``."""
-    tonic, _, mode = scale.partition(":")
-    return tonic + ("m" if mode == "minor" else "")
-
-
-def parse_key_tag(key: str) -> Scale | None:
-    """The scale a key tag such as ``"F#m"`` or ``"Bb"`` names (flats map to
-    sharps; an ``m``, ``min`` or ``minor`` suffix makes it minor), or ``None``
-    when the tag does not parse (``"C major"``, ``"Cmaj"``, ``""``)."""
-    match = re.fullmatch(r"([A-G][#b]?)(m|min|minor)?", key.strip()) if key else None
-    if not match:
-        return None
-    tonic = FLAT_TO_SHARP.get(match.group(1), match.group(1))
-    return Scale(tonic, "minor" if match.group(2) is not None else "major")
-
-
-def scale_title(scale: Scale) -> str:
-    """The title a take in ``scale`` gets: ``"Composition in A minor"``."""
-    return f"Composition in {scale.tonic} {scale.mode}"
 
 
 def _tonic(scale: Scale | None, key: str, first_root_pc: int) -> tuple[int, bool]:
@@ -544,16 +524,7 @@ def read_manifest(midi_path: Path) -> dict[str, Any] | None:
 
 def manifest_kwargs(metadata: Mapping[str, Any]) -> dict[str, Any]:
     """The tempo, progression, scale, title and key a take's metadata records."""
-    labels = metadata.get("progression") or []
-    scale = str(metadata.get("scale", ""))
-    tempo = metadata.get("tempo_bpm")
-    return {
-        "tempo_bpm": float(tempo) if tempo is not None else None,
-        "progression": [ChordSymbol.parse(str(label)) for label in labels] or None,
-        "scale": Scale.parse(scale) if scale else None,
-        "title": f"Composition in {scale.replace(':', ' ')}" if scale else "Composition",
-        "key": _key_label(scale) if scale else "",
-    }
+    return read_take(metadata).as_kwargs()
 
 
 def composition_kwargs(composition: Composition) -> dict[str, Any]:

@@ -1,4 +1,5 @@
 from collections import Counter
+from dataclasses import replace
 
 import pretty_midi
 import pytest
@@ -19,11 +20,13 @@ from music_decoder.productionize.song import (
     Song,
     composition_kwargs,
     hisaab_song,
+    manifest_kwargs,
     read_composer_parts,
     read_note_file,
     song_from_composition,
     song_from_midi,
 )
+from music_decoder.productionize.take import TakeInfo, read_take
 from music_decoder.types import VALID_TONICS, ChordSymbol, Composition, Scale
 
 PROGRESSION = [ChordSymbol.parse(c) for c in ("Am", "F", "C", "G")]
@@ -266,6 +269,62 @@ def test_composition_kwargs_parse_the_metadata(composer_midi):
     assert kwargs["tempo_bpm"] == 92.0
     assert kwargs["scale"] == Scale("A", "minor")
     assert [c.to_label() for c in kwargs["progression"]] == ["Am", "F", "C", "G"]
+
+
+AM_METADATA = {"scale": "A:minor", "progression": ["Am", "F", "C", "G"], "tempo_bpm": 92}
+AM_TAKE = TakeInfo(
+    tempo_bpm=92.0,
+    progression=PROGRESSION,
+    scale=Scale("A", "minor"),
+    title="Composition in A minor",
+    key="Am",
+)
+
+
+def test_read_take_is_what_the_manifest_records():
+    take = read_take(AM_METADATA)
+    assert take == AM_TAKE
+    assert take.as_kwargs() == manifest_kwargs(AM_METADATA)
+    assert list(take.as_kwargs()) == ["tempo_bpm", "progression", "scale", "title", "key"]
+
+
+def test_a_take_title_keeps_its_flats_while_a_key_tag_maps_them_to_sharps():
+    take = read_take({"scale": "Bb:minor"})
+    assert (take.title, take.key) == ("Composition in Bb minor", "Bbm")
+    assert (take.tempo_bpm, take.progression) == (None, None)
+    assert take.with_overrides(progression=None, key="Bbm").title == "Composition in A# minor"
+
+
+def test_a_key_that_parses_replaces_the_scale_and_title():
+    d_minor = [ChordSymbol.parse(c) for c in ("Dm", "G")]
+    assert AM_TAKE.with_overrides(progression=d_minor, key="Dm") == TakeInfo(
+        tempo_bpm=92.0,
+        progression=d_minor,
+        scale=Scale("D", "minor"),
+        title="Composition in D minor",
+        key="Dm",
+    )
+
+
+def test_a_key_that_does_not_parse_is_a_tag_only():
+    assert AM_TAKE.with_overrides(progression=None, key="C major") == replace(
+        AM_TAKE, key="C major"
+    )
+
+
+def test_no_overrides_keep_the_take():
+    assert AM_TAKE.with_overrides(progression=None, key=None) == AM_TAKE
+
+
+def test_a_take_without_a_manifest_leaves_the_default_title():
+    kw = TakeInfo().with_overrides(progression=None, key=None).as_kwargs()
+    assert "title" not in kw and kw["key"] == ""
+    flat = TakeInfo().with_overrides(progression=None, key="Bb").as_kwargs()
+    assert (flat["scale"], flat["title"], flat["key"]) == (
+        Scale("A#", "major"),
+        "Composition in A# major",
+        "Bb",
+    )
 
 
 def test_a_file_without_two_parts_is_rejected(tmp_path):

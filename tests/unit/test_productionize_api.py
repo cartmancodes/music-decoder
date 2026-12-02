@@ -622,6 +622,28 @@ def test_api_trap_keeps_master_and_joins(composition_dir, tmp_path, monkeypatch)
     assert result.metadata["tempo_bpm"] == pytest.approx(92.0, abs=0.01)  # the file stores 92.0001
 
 
+METADATA_KEYS = [
+    "title", "verse_style", "key", "tempo_bpm", "duration_s", "sections",
+    "notes", "percussion", "credits", "style", "lead", "beat",
+]  # fmt: skip
+
+
+@needs_ffmpeg
+def test_report_metadata_keys_of_each_style(composition_dir, tmp_path):
+    song = tiny_song()
+    fake_store(tmp_path / "boombap_samples", song)
+    productionize(
+        song, out_dir=tmp_path / "boombap", samples_dir=tmp_path / "boombap_samples", check=False
+    )
+    report = json.loads((tmp_path / "boombap" / "production.json").read_text())
+    assert list(report) == ["metadata", "master", "qc"]
+    assert list(report["metadata"]) == METADATA_KEYS
+    _render_piano(composition_dir, tmp_path, POPRAP_PIANO)
+    report = json.loads((tmp_path / "out" / "production.json").read_text())
+    assert list(report) == ["metadata", "master", "qc"]
+    assert list(report["metadata"]) == [*METADATA_KEYS, "mp3_guard_passes"]
+
+
 def test_api_tempo_with_boombap_style_raises(tmp_path):
     with pytest.raises(ProductionError, match="tempo_bpm is for the pop-rap style"):
         productionize(tiny_song(), out_dir=tmp_path / "out", tempo_bpm=88.0)

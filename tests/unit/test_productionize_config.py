@@ -174,3 +174,18 @@ def test_beat_config_is_idempotent():
 
     once = beat_config(PopRapConfig(beat="boom-bap"))
     assert beat_config(once) == once
+
+
+def test_beat_master_and_section_joins():
+    from music_decoder.productionize.config import (
+        MasterConfig,
+        PopRapConfig,
+        beat_master,
+        beat_section_joins,
+    )
+
+    master = MasterConfig()
+    trap, boombap = PopRapConfig(), PopRapConfig(beat="boom-bap")
+    assert beat_master(trap, master) is master
+    assert beat_master(boombap, master) == dataclasses.replace(master, target_lufs=-12.0)
+    assert (beat_section_joins(trap), beat_section_joins(boombap)) == ("bar", "first_beat")

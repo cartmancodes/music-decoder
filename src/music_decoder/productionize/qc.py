@@ -29,6 +29,9 @@ from music_decoder.productionize.dsp import Audio
 from music_decoder.productionize.master import ceiling_gain, loudness
 from music_decoder.productionize.song import ProductionError
 
+DrumGrid = Literal["8th", "16th"]  # the note the drum onsets are held to
+SectionJoins = Literal["bar", "first_beat"]  # see ``run_qc``
+
 _TP_SLACK_DB = 0.01  # measurement noise on a peak that sits on the ceiling
 _FULL_SCALE = 1.0 - 2.0**-15
 
@@ -228,9 +231,9 @@ def run_qc(
     master_cfg: MasterConfig,
     *,
     tail_s: float,
-    drum_grid: Literal["8th", "16th"] = "8th",
+    drum_grid: DrumGrid = "8th",
     check_beat_jitter: bool = True,
-    section_joins: Literal["bar", "first_beat"] = "bar",
+    section_joins: SectionJoins = "bar",
 ) -> QcReport:
     """Every acceptance check for a finished master. With ``check_beat_jitter``
     off the beat jitter is reported but not checked (the pop-rap style: a beat

@@ -9,7 +9,8 @@ stream and the event's position in it, so a render is reproducible.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +23,8 @@ from music_decoder.productionize.config import (
     MixConfig,
     PopRapConfig,
     PopRapFormConfig,
+    PopRapLead,
+    PopRapMixConfig,
     beat_config,
 )
 from music_decoder.productionize.dsp import Audio
@@ -193,18 +196,25 @@ def _fit(x: Audio, n: int) -> Audio:
 
 
 def _lead(
-    kind: str,
+    kind: PopRapLead,
     notes: list[NoteEvent],
     n: int,
     song: PopRapSong,
     cfg: PopRapConfig,
     work_dir: Path,
+    store: SampleStore | None,
+    *,
+    pedal: bool,
 ) -> Audio:
     """One lead as a mono clip of exactly ``n`` samples; silence when it has no notes.
+    ``store`` and ``pedal`` are the piano's (:func:`_piano`).
 
     The renderers size their clip as ``int(total_s * sr)``, which can fall one sample
     short of ``n`` (float rounding), so the clip is fitted to ``n``.
     """
+    if kind == "piano":
+        assert store is not None  # _render_lead refuses the piano lead without one
+        return _piano(notes, n, song, cfg, store, pedal=pedal)
     sr = song.grid.sample_rate
     if not notes:
         return np.zeros(n)
@@ -215,9 +225,34 @@ def _lead(
     return _fit(clip, n)
 
 
-# The hook-2 double of each lead: the other one of guitar and synth, and for the
-# piano a second piano (the user wanted the double kept, but on piano).
-_DOUBLE = {"guitar": "synth", "synth": "guitar", "piano": "piano"}
+@dataclass(frozen=True)
+class _LeadSpec:
+    """What differs between the leads."""
+
+    double: PopRapLead  # the instrument that doubles hook 2
+    level: Callable[[PopRapMixConfig], float]  # the lead bus's RMS target, dBFS
+    peak_ratio: Callable[[PopRapMixConfig], float] | None  # its soft limit, x its RMS
+    needs_samples: bool  # the sampled piano: a sample store
+    needs_guitar: bool  # the soundfont guitar (FluidSynth), as the lead or its double
+
+
+# The hook-2 double of the guitar and the synth is the other one; the piano's is a
+# second piano (the user wanted the double kept, but on piano).
+_LEADS: dict[PopRapLead, _LeadSpec] = {
+    "guitar": _LeadSpec(
+        "synth", lambda m: m.lead_guitar_dbfs, None, needs_samples=False, needs_guitar=True
+    ),
+    "synth": _LeadSpec(
+        "guitar", lambda m: m.lead_synth_dbfs, None, needs_samples=False, needs_guitar=True
+    ),
+    "piano": _LeadSpec(
+        "piano",
+        lambda m: m.lead_piano_dbfs,
+        lambda m: m.lead_piano_peak_ratio,
+        needs_samples=True,
+        needs_guitar=False,
+    ),
+}
 
 
 def _piano(
@@ -269,19 +304,14 @@ def _render_lead(
     """The main lead, the hook-2 double, then the ping-pong delay and the plate."""
     sr, bus = song.grid.sample_rate, cfg.lead_bus
     main, double = lead_notes(song)
-    other = _DOUBLE[cfg.lead]
-    if cfg.lead == "piano":
-        if store is None:
-            raise ProductionError("the piano lead needs a sample store")
-        lead = dsp.constant_power_pan(_piano(main, n, song, cfg, store, pedal=True), 0.0)
-    else:
-        lead = dsp.constant_power_pan(_lead(cfg.lead, main, n, song, cfg, work_dir), 0.0)
+    spec = _LEADS[cfg.lead]
+    if spec.needs_samples and store is None:
+        raise ProductionError("the piano lead needs a sample store")
+    lead = dsp.constant_power_pan(
+        _lead(cfg.lead, main, n, song, cfg, work_dir, store, pedal=True), 0.0
+    )
     if double:
-        if other == "piano":
-            assert store is not None  # checked above for the piano lead
-            doubled = _piano(double, n, song, cfg, store, pedal=False)
-        else:
-            doubled = _lead(other, double, n, song, cfg, work_dir)
+        doubled = _lead(spec.double, double, n, song, cfg, work_dir, store, pedal=False)
         lead += bus.double_gain * dsp.constant_power_pan(doubled, bus.double_pan)
     d = int(bus.delay_beats * song.grid.beat_s * sr)
     echo = np.zeros_like(lead)
@@ -335,7 +365,7 @@ def render_poprap_mix(
     lead = _render_lead(song, cfg, n, work_dir, store)
 
     cb("mix", 0.0)
-    m, a = cfg.mix, buses.audio
+    m, a, spec = cfg.mix, buses.audio, _LEADS[cfg.lead]
     dry = {
         "drums": a["drums"] + m.drums_plate_send * dsp.reverb(a["drums"], PLATE, sr),
         "808": dsp.butter(a["808"], "highpass", m.sub_highpass_hz, sr, stable=True),
@@ -350,17 +380,13 @@ def render_poprap_mix(
         "pad": m.pad_dbfs,
         "pluck": m.pluck_dbfs,
         "fx": m.fx_dbfs,
-        "lead": {
-            "guitar": m.lead_guitar_dbfs,
-            "synth": m.lead_synth_dbfs,
-            "piano": m.lead_piano_dbfs,
-        }[cfg.lead],
+        "lead": spec.level(m),
     }
     for name in ("drums", "fx"):
         dry[name] = dsp.butter(dry[name], "lowpass", m.bright_lowpass_hz, sr, order=4, stable=True)
     peak_ratios = {"drums": m.peak_ratio, "808": m.peak_ratio}
-    if cfg.lead == "piano":
-        peak_ratios["lead"] = m.lead_piano_peak_ratio
+    if spec.peak_ratio is not None:
+        peak_ratios["lead"] = spec.peak_ratio(m)
     stems = {
         name: _level(dry[name], targets[name], m.silence, peak_ratios.get(name))
         for name in POPRAP_STEMS

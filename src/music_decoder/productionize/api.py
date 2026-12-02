@@ -4,18 +4,22 @@ from __future__ import annotations
 
 import json
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from music_decoder.compose.manifest import MIDI_NAME
 from music_decoder.productionize import dsp
 from music_decoder.productionize.config import (
     ComposerArrangeConfig,
     MasterConfig,
+    PopRapBeat,
     PopRapConfig,
+    PopRapLead,
     ProductionConfig,
+    beat_master,
+    beat_section_joins,
 )
 from music_decoder.productionize.instruments import synths
 from music_decoder.productionize.master import (
@@ -27,18 +31,16 @@ from music_decoder.productionize.master import (
 )
 from music_decoder.productionize.mix import MixResult, render_mix
 from music_decoder.productionize.poprap import PopRapSong, poprap_song
-from music_decoder.productionize.poprap_mix import piano_lead_refs, render_poprap_mix
-from music_decoder.productionize.qc import QcReport, decode_mp3, run_qc
+from music_decoder.productionize.poprap_mix import _LEADS, piano_lead_refs, render_poprap_mix
+from music_decoder.productionize.qc import DrumGrid, QcReport, SectionJoins, decode_mp3, run_qc
 from music_decoder.productionize.samples import PIANO_CREDIT, SampleStore
 from music_decoder.productionize.song import (
     ProductionError,
     Song,
-    manifest_kwargs,
-    parse_key_tag,
     read_manifest,
-    scale_title,
     song_from_midi,
 )
+from music_decoder.productionize.take import TakeInfo, read_take
 from music_decoder.progress import NullProgress, ProgressCallback
 from music_decoder.types import ChordSymbol, Composition
 
@@ -68,44 +70,27 @@ def _check_name(name: str) -> None:
         )
 
 
-def _override_kwargs(
-    metadata: Mapping[str, Any] | None, progression: Sequence[ChordSymbol] | None, key: str | None
-) -> dict[str, Any]:
-    """What a take's metadata says, if it has any, with an explicit
-    ``progression`` replacing the take's. An explicit ``key`` that parses
-    (``"Am"``, ``"Bb"``) replaces the take's scale and its title; one that does
-    not (``"C major"``) is a tag only and leaves the take's scale and title
-    alone. With no metadata this is just those arguments."""
-    kw = manifest_kwargs(metadata) if metadata is not None else {}
-    if progression is not None:
-        kw["progression"] = progression
-    if key is not None:
-        kw["key"] = key
-        named = parse_key_tag(key)
-        if named is not None:
-            kw["scale"] = named
-            kw["title"] = scale_title(named)
-    kw.setdefault("key", "")
-    return kw
-
-
 def _composer_source(
     source: Composition | Path | str,
     progression: Sequence[ChordSymbol] | None,
     key: str | None,
-) -> tuple[Path, dict[str, Any]]:
+) -> tuple[Path, TakeInfo]:
     """The MIDI file of a composition, a composition folder or a composer MIDI
-    file, and its tempo, progression, scale, title and key with the overrides
-    applied. Both styles read every composer source through here, so one take
-    gives one song however it is passed."""
+    file, and what the take records (nothing, for a file without a manifest)
+    with the overrides applied. Both styles read every composer source through
+    here, so one take gives one song however it is passed."""
+    metadata: Mapping[str, Any] | None
     if isinstance(source, Composition):
-        return source.midi_path, _override_kwargs(source.metadata, progression, key)
-    path = Path(source).expanduser()
-    if path.is_dir():
-        path = path / MIDI_NAME
-    if not path.is_file():
-        raise ProductionError(f"no composer MIDI file at {path}")
-    return path, _override_kwargs(read_manifest(path), progression, key)
+        path, metadata = source.midi_path, source.metadata
+    else:
+        path = Path(source).expanduser()
+        if path.is_dir():
+            path = path / MIDI_NAME
+        if not path.is_file():
+            raise ProductionError(f"no composer MIDI file at {path}")
+        metadata = read_manifest(path)
+    take = read_take(metadata) if metadata is not None else TakeInfo()
+    return path, take.with_overrides(progression=progression, key=key)
 
 
 def resolve_song(
@@ -124,8 +109,8 @@ def resolve_song(
     if isinstance(source, Song):
         song = source
     else:
-        path, kw = _composer_source(source, progression, key)
-        song = song_from_midi(path, **kw, arrange=arrange)
+        path, take = _composer_source(source, progression, key)
+        song = song_from_midi(path, **take.as_kwargs(), arrange=arrange)
     if title is not None:
         song = replace(song, title=title)
     if key is not None:
@@ -148,8 +133,8 @@ def resolve_poprap_song(
     and is refused."""
     if isinstance(source, Song):
         raise ProductionError("pop-rap needs a composer file or composition, not a ready Song")
-    path, kw = _composer_source(source, progression, key)
-    song = poprap_song(path, cfg=cfg, retime_bpm=tempo_bpm, **kw)
+    path, take = _composer_source(source, progression, key)
+    song = poprap_song(path, cfg=cfg, retime_bpm=tempo_bpm, **take.as_kwargs())
     if title is not None:
         song = replace(song, title=title)
     return song
@@ -219,38 +204,119 @@ def productionize(
         )
     if tempo_bpm is not None:
         raise ProductionError("tempo_bpm is for the pop-rap style")
+    return _productionize_boombap(
+        source,
+        out_dir=out_dir,
+        name=name,
+        cfg=cfg,
+        progression=progression,
+        title=title,
+        key=key,
+        check=check,
+        cb=cb,
+        samples_dir=samples_dir,
+    )
 
+
+@dataclass(frozen=True)
+class _Delivery:
+    """How a style's master is checked: the tail it ends in, the note its drum
+    onsets are held to, whether the beat jitter is checked or only reported (a
+    beat tracker is unreliable on half-time trap), how section joins are held,
+    and the MP3 guard's settings (pop-rap only)."""
+
+    tail_s: float
+    drum_grid: DrumGrid
+    check_beat_jitter: bool
+    section_joins: SectionJoins
+    mp3_guard: PopRapConfig | None
+
+
+def _delivery(cfg: ProductionConfig) -> _Delivery:
+    """The delivery of ``cfg``'s style."""
+    if cfg.style == "pop-rap":
+        return _Delivery(
+            tail_s=cfg.poprap.form.tail_s,
+            drum_grid="16th",
+            check_beat_jitter=False,
+            section_joins=beat_section_joins(cfg.poprap),
+            mp3_guard=cfg.poprap,
+        )
+    return _Delivery(
+        tail_s=cfg.mix.tail_s,
+        drum_grid="8th",
+        check_beat_jitter=True,
+        section_joins="bar",
+        mp3_guard=None,
+    )
+
+
+def _metadata(
+    song: Song | PopRapSong,
+    cfg: ProductionConfig,
+    delivery: _Delivery,
+    *,
+    style: str,
+    verse_style: str | None,
+    percussion: list[str],
+    credits: list[str],
+    lead: PopRapLead | None,
+    beat: PopRapBeat | None,
+) -> dict[str, Any]:
+    """What the report says about a production, in the report's key order. A
+    style with the MP3 guard also counts its passes (none yet)."""
+    metadata: dict[str, Any] = {
+        "title": song.title,
+        "verse_style": verse_style,
+        "key": song.key,
+        "tempo_bpm": song.grid.tempo_bpm,
+        "duration_s": song.body_s + delivery.tail_s + cfg.master.lead_in_s,
+        "sections": [s.name for s in song.sections],
+        "notes": song.source,
+        "percussion": percussion,
+        "credits": credits,
+        "style": style,
+        "lead": lead,
+        "beat": beat,
+    }
+    if delivery.mp3_guard is not None:
+        metadata["mp3_guard_passes"] = 0
+    return metadata
+
+
+def _productionize_boombap(
+    source: Song | Composition | Path | str,
+    *,
+    out_dir: Path,
+    name: str,
+    cfg: ProductionConfig,
+    progression: Sequence[ChordSymbol] | None,
+    title: str | None,
+    key: str | None,
+    check: bool,
+    cb: ProgressCallback,
+    samples_dir: Path | None = None,
+) -> Production:
     song = resolve_song(source, progression=progression, title=title, key=key, arrange=cfg.arrange)
     out_dir.mkdir(parents=True, exist_ok=True)
     store = SampleStore(samples_dir)
 
     with tempfile.TemporaryDirectory(prefix="productionize-") as tmp:
         mix = render_mix(song, cfg, store, Path(tmp), cb)
-    metadata: dict[str, Any] = {
-        "title": song.title,
-        "verse_style": cfg.arrange.verse_style,
-        "key": song.key,
-        "tempo_bpm": song.grid.tempo_bpm,
-        "duration_s": song.body_s + cfg.mix.tail_s + cfg.master.lead_in_s,
-        "sections": [s.name for s in song.sections],
-        "notes": song.source,
-        "percussion": [layer.option for layer in cfg.percussion.layers],
-        "credits": [PIANO_CREDIT],
-        "style": "boom-bap",
-        "lead": None,
-        "beat": None,
-    }
-    return _master_and_report(
+    delivery = _delivery(cfg)
+    metadata = _metadata(
         song,
-        mix,
         cfg,
-        out_dir=out_dir,
-        name=name,
-        tail_s=cfg.mix.tail_s,
-        drum_grid="8th",
-        metadata=metadata,
-        check=check,
-        cb=cb,
+        delivery,
+        style="boom-bap",
+        verse_style=cfg.arrange.verse_style,
+        percussion=[layer.option for layer in cfg.percussion.layers],
+        credits=[PIANO_CREDIT],
+        lead=None,
+        beat=None,
+    )
+    return _master_and_report(
+        song, mix, cfg, delivery, out_dir=out_dir, name=name, metadata=metadata, check=check, cb=cb
     )
 
 
@@ -271,51 +337,34 @@ def _productionize_poprap(
     song = resolve_poprap_song(
         source, cfg=cfg.poprap, progression=progression, title=title, key=key, tempo_bpm=tempo_bpm
     )
-    boombap = cfg.poprap.beat == "boom-bap"
-    if boombap:
-        cfg = replace(cfg, master=replace(cfg.master, target_lufs=cfg.poprap.boombap.target_lufs))
-    # The guitar and synth leads need the guitar (the lead, or the synth's hook-2
-    # double), so look before writing. The piano lead plays alone.
-    if cfg.poprap.lead != "piano":
+    cfg = replace(cfg, master=beat_master(cfg.poprap, cfg.master))
+    lead = _LEADS[cfg.poprap.lead]
+    # Look for what the lead plays before writing anything: the guitar (the lead,
+    # or the synth's hook-2 double) or the piano samples (fetched, or offline
+    # failed on).
+    if lead.needs_guitar:
         synths.require_guitar(cfg.poprap.guitar_lead)
     store = None
-    if cfg.poprap.lead == "piano":
-        # Fetch (or, offline, fail on) the piano samples before writing anything.
+    if lead.needs_samples:
         store = SampleStore(samples_dir)
         store.ensure(piano_lead_refs(song, cfg.poprap))
     out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="productionize-") as tmp:
         mix = render_poprap_mix(song, cfg.poprap, Path(tmp), cb, store=store)
-    tail_s = cfg.poprap.form.tail_s
-    metadata: dict[str, Any] = {
-        "title": song.title,
-        "verse_style": None,
-        "key": song.key,
-        "tempo_bpm": song.grid.tempo_bpm,
-        "duration_s": song.body_s + tail_s + cfg.master.lead_in_s,
-        "sections": [s.name for s in song.sections],
-        "notes": song.source,
-        "percussion": [],
-        "credits": [PIANO_CREDIT] if cfg.poprap.lead == "piano" else [],
-        "style": "pop-rap",
-        "lead": cfg.poprap.lead,
-        "beat": cfg.poprap.beat,
-        "mp3_guard_passes": 0,
-    }
-    return _master_and_report(
+    delivery = _delivery(cfg)
+    metadata = _metadata(
         song,
-        mix,
         cfg,
-        out_dir=out_dir,
-        name=name,
-        tail_s=tail_s,
-        drum_grid="16th",
-        metadata=metadata,
-        check=check,
-        cb=cb,
-        mp3_guard=cfg.poprap,
-        check_beat_jitter=False,
-        section_joins="first_beat" if boombap else "bar",
+        delivery,
+        style="pop-rap",
+        verse_style=None,
+        percussion=[],
+        credits=[PIANO_CREDIT] if lead.needs_samples else [],
+        lead=cfg.poprap.lead,
+        beat=cfg.poprap.beat,
+    )
+    return _master_and_report(
+        song, mix, cfg, delivery, out_dir=out_dir, name=name, metadata=metadata, check=check, cb=cb
     )
 
 
@@ -325,26 +374,48 @@ def mp3_true_peak_dbtp(mp3: Path, master_cfg: MasterConfig) -> float:
     return dsp.gain_to_db(dsp.true_peak(audio, master_cfg.oversample))
 
 
+_Export = tuple[MasterReport, Path, Path]  # the master's report, its WAV and its MP3
+
+
+def _guard_mp3_peak(
+    export: _Export,
+    master_and_export: Callable[[MasterConfig], _Export],
+    cfg: ProductionConfig,
+    guard: PopRapConfig,
+) -> tuple[_Export, int]:
+    """Re-master with a lower ceiling while the MP3's true peak is within
+    ``guard``'s margin of the delivery ceiling (or above it), at most
+    ``guard.mp3_guard_attempts`` times. The last export and the passes made."""
+    master_cfg = cfg.master
+    threshold = cfg.qc.mp3_true_peak_max_dbtp - guard.mp3_guard_margin_db
+    passes = 0
+    while passes < guard.mp3_guard_attempts:
+        excess = mp3_true_peak_dbtp(export[2], master_cfg) - threshold
+        if excess <= 0.0:
+            break
+        master_cfg = replace(
+            master_cfg,
+            ceiling_dbtp=master_cfg.ceiling_dbtp - (excess + guard.mp3_guard_margin_db),
+        )
+        export = master_and_export(master_cfg)
+        passes += 1
+    return export, passes
+
+
 def _master_and_report(
     song: Song | PopRapSong,
     mix: MixResult,
     cfg: ProductionConfig,
+    delivery: _Delivery,
     *,
     out_dir: Path,
     name: str,
-    tail_s: float,
-    drum_grid: Literal["8th", "16th"],
     metadata: dict[str, Any],
     check: bool,
     cb: ProgressCallback,
-    mp3_guard: PopRapConfig | None = None,
-    check_beat_jitter: bool = True,
-    section_joins: Literal["bar", "first_beat"] = "bar",
 ) -> Production:
     """Write the raw mix and stems, master, export, check and report. The part
-    of :func:`productionize` the two styles share. ``mp3_guard`` (pop-rap only)
-    re-masters while the MP3's true peak is too close to the delivery ceiling;
-    ``check_beat_jitter`` off (pop-rap) reports the jitter without checking it."""
+    of :func:`productionize` the two styles share."""
     sr = song.grid.sample_rate
     raw_mix_path = write_wav(out_dir / f"{name}_raw.wav", mix.mix, sr, subtype="FLOAT")
     stem_paths = {
@@ -356,7 +427,7 @@ def _master_and_report(
     if song.key:
         tags["TKEY"] = song.key
 
-    def master_and_export(master_cfg: MasterConfig) -> tuple[MasterReport, Path, Path]:
+    def master_and_export(master_cfg: MasterConfig) -> _Export:
         cb("master", 0.0)
         mastered, rep = master(mix.mix, master_cfg, sr)
         cb("export", 0.0)
@@ -365,22 +436,12 @@ def _master_and_report(
         )
         return rep, wav, encode_mp3(wav, out_dir / f"{name}.mp3", tags, master_cfg)
 
-    report, wav_path, mp3_path = master_and_export(cfg.master)
-    if mp3_guard is not None:
-        master_cfg = cfg.master
-        threshold = cfg.qc.mp3_true_peak_max_dbtp - mp3_guard.mp3_guard_margin_db
-        passes = 0
-        while passes < mp3_guard.mp3_guard_attempts:
-            excess = mp3_true_peak_dbtp(mp3_path, master_cfg) - threshold
-            if excess <= 0.0:
-                break
-            master_cfg = replace(
-                master_cfg,
-                ceiling_dbtp=master_cfg.ceiling_dbtp - (excess + mp3_guard.mp3_guard_margin_db),
-            )
-            report, wav_path, mp3_path = master_and_export(master_cfg)
-            passes += 1
-        metadata["mp3_guard_passes"] = passes
+    export = master_and_export(cfg.master)
+    if delivery.mp3_guard is not None:
+        export, metadata["mp3_guard_passes"] = _guard_mp3_peak(
+            export, master_and_export, cfg, delivery.mp3_guard
+        )
+    report, wav_path, mp3_path = export
 
     qc = None
     if check:
@@ -392,10 +453,10 @@ def _master_and_report(
             mix.drum_onsets_s,
             cfg.qc,
             cfg.master,
-            tail_s=tail_s,
-            drum_grid=drum_grid,
-            check_beat_jitter=check_beat_jitter,
-            section_joins=section_joins,
+            tail_s=delivery.tail_s,
+            drum_grid=delivery.drum_grid,
+            check_beat_jitter=delivery.check_beat_jitter,
+            section_joins=delivery.section_joins,
         )
     (out_dir / f"{name}.json").write_text(
         json.dumps(

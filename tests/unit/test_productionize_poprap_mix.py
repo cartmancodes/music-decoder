@@ -1,13 +1,20 @@
 from dataclasses import replace
+from typing import get_args
 
 import numpy as np
 import pytest
 
 from music_decoder.compose.api import arrange
 from music_decoder.compose.arrangement import build_midi
-from music_decoder.productionize.config import PopRapConfig, PopRapFormConfig
+from music_decoder.productionize.config import (
+    PopRapConfig,
+    PopRapFormConfig,
+    PopRapLead,
+    PopRapMixConfig,
+)
 from music_decoder.productionize.poprap import drum_hits, poprap_song
 from music_decoder.productionize.poprap_mix import (
+    _LEADS,
     POPRAP_STEMS,
     _piano,
     piano_lead_refs,
@@ -338,3 +345,24 @@ def test_trap_render_is_unchanged(rendered):
     _, result = rendered
     digests = {"mix": _digest(result.mix)} | {k: _digest(v) for k, v in result.stems.items()}
     assert digests == TRAP_DIGESTS
+
+
+def test_every_lead_has_a_spec():
+    assert set(_LEADS) == set(get_args(PopRapLead))
+
+
+def test_each_lead_is_levelled_by_its_own_mix_number():
+    m = PopRapMixConfig()
+    levels = {lead: spec.level(m) for lead, spec in _LEADS.items()}
+    assert levels == {
+        "guitar": m.lead_guitar_dbfs,
+        "synth": m.lead_synth_dbfs,
+        "piano": m.lead_piano_dbfs,
+    }
+    ratios = {lead: spec.peak_ratio and spec.peak_ratio(m) for lead, spec in _LEADS.items()}
+    assert ratios == {"guitar": None, "synth": None, "piano": m.lead_piano_peak_ratio}
+    assert {lead: spec.double for lead, spec in _LEADS.items()} == {
+        "guitar": "synth",
+        "synth": "guitar",
+        "piano": "piano",
+    }
