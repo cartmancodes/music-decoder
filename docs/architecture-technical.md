@@ -55,27 +55,28 @@ seed.
 Source layout under [src/music_decoder/](../src/music_decoder/):
 
 - [api.py](../src/music_decoder/api.py) — public synchronous entry points: `analyze()`, `compose()`.
-- [types.py](../src/music_decoder/types.py) — frozen dataclasses shared across modules.
+- [types.py](../src/music_decoder/types.py) — frozen dataclasses shared across modules, and the one home for note names and chord arithmetic: `VALID_TONICS`, `FLAT_TO_SHARP`, `CHORD_INTERVALS` (quality → semitones above the root) and `ChordSymbol.root_pc`.
 - [errors.py](../src/music_decoder/errors.py) — typed exception hierarchy.
 - [progress.py](../src/music_decoder/progress.py) — `ProgressCallback` protocol + null implementation.
 - [logging_setup.py](../src/music_decoder/logging_setup.py) — structured JSON logger.
 - [ingest/](../src/music_decoder/ingest/) — local-file and YouTube ingestion.
-  - [audio_file.py](../src/music_decoder/ingest/audio_file.py) — ffmpeg-backed loader; SHA-256 hash; mono float32 at configured SR.
+  - [audio_file.py](../src/music_decoder/ingest/audio_file.py) — ffmpeg-backed loader; SHA-256 hash; mono float32 at configured SR. Raises the `errors.py` classes (`CorruptAudioError`, `SilentAudioError`, `ClipTooShortError`), so the CLI reports them as `Error: ...`.
   - [ffmpeg.py](../src/music_decoder/ingest/ffmpeg.py) — `find_ffmpeg`, `decode_to_wav`.
   - [youtube.py](../src/music_decoder/ingest/youtube.py) — yt-dlp wrapper; URL detection; per-video-id WAV cache.
 - [separation/](../src/music_decoder/separation/) — Demucs `htdemucs_6s` wrapper. The single guitar stem is what later stages consume.
 - [dsp/](../src/music_decoder/dsp/) — primitives.
+  - [tempwav.py](../src/music_decoder/dsp/tempwav.py) — `write_wav_pcm16` (the one 16-bit WAV writer, optionally peak-normalising) and `temp_wav` (the temp file madmom reads).
   - [chroma.py](../src/music_decoder/dsp/chroma.py) — CQT chroma after harmonic-percussive separation.
   - [beats.py](../src/music_decoder/dsp/beats.py) — librosa beat tracking.
   - [time_signature.py](../src/music_decoder/dsp/time_signature.py) — meter inference (kept; not wired into the public pipeline yet).
 - [key/](../src/music_decoder/key/) — Krumhansl-Kessler / Temperley key estimation.
 - [chords/](../src/music_decoder/chords/) — chord recognition (templates + 97-state Viterbi, optional madmom backend).
 - [transcription/](../src/music_decoder/transcription/) — basic-pitch wrapper + post-processing.
-- [tabs/](../src/music_decoder/tabs/) — A* fret search + ASCII/SVG renderers.
-- [compose/](../src/music_decoder/compose/) — voicings, melody generator, arrangement, public `compose()`. Composer v5 adds, for fingerstyle: [shapes.py](../src/music_decoder/compose/shapes.py) (per-bar shapes and the identity repair), [performance.py](../src/music_decoder/compose/performance.py) (dynamics, let-ring, micro-timing), [scoring.py](../src/music_decoder/compose/scoring.py) (the symbolic score for best-of-N) and [ml/](../src/music_decoder/compose/ml/) (the opt-in models: [aesthetics.py](../src/music_decoder/compose/ml/aesthetics.py), [amt.py](../src/music_decoder/compose/ml/amt.py)). Composer v6 adds the tune engine, the default fingerstyle melody generator (§5.3.3): [tune.py](../src/music_decoder/compose/tune.py) (the engine), [tune_stats.py](../src/music_decoder/compose/tune_stats.py) (the typed loader of the shipped statistics), [tune_metrics.py](../src/music_decoder/compose/tune_metrics.py) (features and band distance), [tune_corpus.py](../src/music_decoder/compose/tune_corpus.py) (reads POP909 and builds the statistics) and [data/tune_stats.json](../src/music_decoder/compose/data/tune_stats.json) (the statistics, shipped as package data).
-- [synth/](../src/music_decoder/synth/) — MIDI to WAV via fluidsynth or sine fallback; [plucked.py](../src/music_decoder/synth/plucked.py), the numpy plucked-string renderer (v5).
+- [tabs/](../src/music_decoder/tabs/) — A* fret search + ASCII/SVG renderers. [tuning.py](../src/music_decoder/tabs/tuning.py) holds the presets, `TUNING_CHOICES` (the six display names the CLI and the UI list, in order), `position_pitch` (a tab position's MIDI pitch) and `hashable_tuning`.
+- [compose/](../src/music_decoder/compose/) — voicings, melody generator, arrangement, public `compose()`. [model.py](../src/music_decoder/compose/model.py) holds the composer's shared types (`Style`, `Sound`, `MelodyEngine`, `MelodyPick`, `Arrangement`, and the frozen `Piece` value object: scale, progression, bars per chord, tempo, with `n_bars`, `beat_s`, `bar_s` and `chord_of_bar`); it imports no other composer module, and `api` and `scoring` re-export the names. [rules.py](../src/music_decoder/compose/rules.py) holds the melody rules both engines share (cadence pitch, final target, smooth moves, feasibility sets, the pitch prior, the forbidden intervals). Composer v5 adds, for fingerstyle: [shapes.py](../src/music_decoder/compose/shapes.py) (per-bar shapes and the identity repair), [performance.py](../src/music_decoder/compose/performance.py) (dynamics, let-ring, micro-timing), [scoring.py](../src/music_decoder/compose/scoring.py) (the symbolic score for best-of-N) and [ml/](../src/music_decoder/compose/ml/) (the opt-in models: [aesthetics.py](../src/music_decoder/compose/ml/aesthetics.py), [amt.py](../src/music_decoder/compose/ml/amt.py)). Composer v6 adds the tune engine, the default fingerstyle melody generator (§5.3.3): [tune.py](../src/music_decoder/compose/tune.py) (the engine), [tune_stats.py](../src/music_decoder/compose/tune_stats.py) (the typed loader of the shipped statistics), [tune_metrics.py](../src/music_decoder/compose/tune_metrics.py) (features and band distance), [tune_corpus.py](../src/music_decoder/compose/tune_corpus.py) (reads POP909 and builds the statistics) and [data/tune_stats.json](../src/music_decoder/compose/data/tune_stats.json) (the statistics, shipped as package data).
+- [synth/](../src/music_decoder/synth/) — MIDI to WAV via fluidsynth or sine fallback (`resolve_soundfont_path` finds the soundfont for `render_wav`, `doctor` and `productionize`); [plucked.py](../src/music_decoder/synth/plucked.py), the numpy plucked-string renderer (v5).
 - [assets.py](../src/music_decoder/assets.py) — model/asset provisioning: bundled soundfont, soundfont download + validation, Demucs weight cache check/fetch (used by `fetch-models`, `doctor`, `setup.sh`).
-- [config/](../src/music_decoder/config/) — runtime + hyperparameter loaders.
+- [config/](../src/music_decoder/config/) — runtime + hyperparameter loaders. `try_load_hyperparameters()` is the loader for adapters that have their own fallback: it logs `hyperparameters_load_failed` once and returns `None`.
 - [evaluation/](../src/music_decoder/evaluation/) — mir_eval wrappers + synthetic fixture loader; the composer's evaluation matrices ([compose_musicality.py](../src/music_decoder/evaluation/compose_musicality.py), and for the v6 tune engine [compose_tune.py](../src/music_decoder/evaluation/compose_tune.py), §5.3.3).
 - [cli/](../src/music_decoder/cli/) — Click entry point.
 - [ui/](../src/music_decoder/ui/) — Streamlit single-page app + display components.
@@ -381,11 +382,13 @@ estimator.
 
 [chords/](../src/music_decoder/chords/) is the most complex DSP module.
 
-`recognize_chords(samples, sr, beat_grid)` (in
+`recognize_chords(samples, sr, beat_grid, chroma=None)` (in
 [chords/__init__.py](../src/music_decoder/chords/__init__.py)) is the
 `analyze()` adapter. It:
 
-1. Computes chroma at the default hop length (`hop_length=512`) using
+1. Uses the `chroma` the caller passes (`analyze()` hands over the matrix
+   it already computed); with `chroma=None` it computes chroma at the
+   default hop length (`hop_length=512`) using
    `compute_chroma_with_hpss(hpss_margin=8.0)`.
 2. Builds a [`ChordDetectionParams`](../src/music_decoder/config/hyperparameters.py)
    with `qualities=QUALITIES` (8 qualities), `hmm_self_transition_prob=0.9`,
@@ -409,11 +412,12 @@ estimator.
 
 [chords/templates.py](../src/music_decoder/chords/templates.py) defines:
 
-- 12 roots × 8 qualities = 96 binary chord templates (length-12 vectors
+- 12 roots (`ROOTS`, an alias of `types.VALID_TONICS`) × 8 qualities = 96 binary chord templates (length-12 vectors
   with 1.0 at active pitch classes).
 - 1 no-chord template (`[1/12] * 12`, uniform).
 - `QUALITIES = ("maj", "min", "7", "maj7", "min7", "dim", "sus4", "aug")`.
-- `_QUALITY_INTERVALS`: `maj=(0,4,7)`, `min=(0,3,7)`, `7=(0,4,7,10)`,
+- `types.CHORD_INTERVALS` (the one table; `templates.py` imports it, and the
+  composer's `harmony.CHORD_INTERVALS` is an alias): `maj=(0,4,7)`, `min=(0,3,7)`, `7=(0,4,7,10)`,
   `maj7=(0,4,7,11)`, `min7=(0,3,7,10)`, `dim=(0,3,6)`, `sus4=(0,5,7)`,
   `aug=(0,4,8)`.
 - Total state space: **97 states** (96 chord + 1 no-chord) after the
@@ -656,9 +660,10 @@ configuration. `compose()` adds only file I/O:
   │
   ▼
 arrange(...)                                   # pure: no files, no YAML
-  │ _validate(scale, progression, bars_per_chord)
+  │ _validated_piece(scale, progression, bars_per_chord, tempo_bpm) → Piece
   │   mode ∈ {major, minor}; progression non-empty; bars_per_chord ≥ 1.
   │   Otherwise raises InvalidScaleError / InvalidProgressionError.
+  │   A Piece (compose/model.py) exists only after these checks pass.
   │ compose.voicings.voicings_for(chord, tuning)[0] for each chord
   │
   │ strum / arpeggio:
@@ -725,6 +730,12 @@ and the tests written for v5 are unchanged), and `metadata["melody_engine"]`
 records the engine that made the melody. Strum and arpeggio always use
 `generate_melody` (the `compose_with_options` call resets the engine to
 `"rules"` for them). Any other value raises `ValueError`.
+
+`compose_with_options()` is orchestration over small steps in `compose/api.py`:
+`_resolve_options()` (validates the arguments and applies the defaults and the
+fingerstyle-only normalisation once, into a frozen `_Options`), `arrange()` or
+`arrange_candidates()`, `_take_folder()`, `_render_wav()`, `_ascii_tab()` and
+`_metadata()`. The melody-pick check exists once, in `scoring.validate_pick`.
 
 `compose()` is fully synchronous. Determinism: the randomness is
 `numpy.random.default_rng(seed)` inside the melody generator (either
@@ -881,7 +892,9 @@ chord scale) live in [compose/harmony.py](../src/music_decoder/compose/harmony.p
 
    **Feasibility sets.** The last bar and, when the last bar has only one
    note, the bar before it (the *approach bar*) are **constrained**.
-   `feasible_sets(candidates, n_free, goal)` works backward over the bar's
+   `feasible_sets(candidates, n_free, goal)` (in
+   [compose/rules.py](../src/music_decoder/compose/rules.py), shared with the
+   tune engine) works backward over the bar's
    free slots and gives, per slot, the pitches from which the goal can
    still be reached by smooth moves. In the last bar the goal is the
    target. In the approach bar it is the final chord's cadence pitches,
@@ -977,16 +990,21 @@ always uses the phrase planner.
   composer plays is now faithful in every tuning, and the musicality tests
   assert S1 and S2 are 0.)
 
-Accompaniment pitches come from `_voiced_pitches(voicing, tuning) =
-sorted(open_pitches[s] + fret for fretted strings)`.
+Accompaniment pitches come from `voiced_pitches(voicing, tuning) =
+sorted(open_pitches[s] + fret for fretted strings)`, which sits in
+[compose/voicings.py](../src/music_decoder/compose/voicings.py) with `voiced`
+and `moment_playable`; the pitch of one tab position is
+`tabs.tuning.position_pitch`.
 
 ### 5.3.1 Fingerstyle: one playable guitar part
 
 For `style="fingerstyle"` the composer builds the whole part as tab, so every
 note has one string and fret and the part passes the playability check
-(`metrics.moment_playable`: one note per string, a fretted span of at most 3
+(`voicings.moment_playable`, re-exported by `metrics`: one note per string, a fretted span of at most 3
 frets, and at most 4 fingers, a barre counting as one) at every moment. The pieces
-live in [compose/fingerstyle.py](../src/music_decoder/compose/fingerstyle.py):
+live in [compose/fingerstyle.py](../src/music_decoder/compose/fingerstyle.py),
+whose timing helpers (`EPS_S`, `sounding_at`, `bar_index`, `thumb_notes`) the
+other composer modules import rather than copy:
 
 - **`hand_shape(voicing, tuning)` → `HandShape`.** The shape is the first
   `voicings_for` shape, held for the whole chord. Its lowest sounding string
@@ -1536,7 +1554,8 @@ and for version 3 in
 **`SynthBackend.FLUIDSYNTH`** when the `fluidsynth` Python module is
 importable and a soundfont resolves — first
 `RuntimeConfig.fluidsynth_soundfont` (relative paths against `data_dir`,
-then `tests/fixtures/synthetic/soundfont/`), else pretty_midi's bundled
+then `tests/fixtures/synthetic/soundfont/`; `synth.resolve_soundfont_path()`
+does this lookup, and `doctor` and `productionize` call it too), else pretty_midi's bundled
 `TimGM6mb.sf2` ([assets.bundled_soundfont](../src/music_decoder/assets.py)),
 so a fresh install needs no soundfont download. Otherwise it logs a single
 warning line and falls back to `SynthBackend.SINE`
@@ -1561,18 +1580,17 @@ Loaded by
 `load_runtime_config()`. Fields:
 
 - `data_dir` (default `~/.music-decoder`).
-- `log_level` (default `INFO`).
-- `ffmpeg_path` (default `ffmpeg` on `$PATH`).
 - `fluidsynth_soundfont` (default `GeneralUser-GS.sf2`).
-- `sample_rate_hz` (default `22050`).
 - `youtube_cache_dir` (default `${data_dir}/yt_cache`; `${...}`
   references resolve from sibling keys via a 4-pass interpolation).
 - `composition_out_dir` (default `${data_dir}/compositions`).
 
 Every field can be overridden via `MUSIC_DECODER_<UPPERCASE>` env vars
 (e.g. `MUSIC_DECODER_DATA_DIR=/tmp/md-test`). Required keys:
-`youtube_cache_dir`, `composition_out_dir`, `log_level`. Missing
-required keys raise at load time.
+`youtube_cache_dir`, `composition_out_dir`. Missing
+required keys raise at load time. The sample rate (22050 Hz) is
+pinned in the ingest code and ffmpeg is found on `$PATH`; neither is a
+setting.
 
 ### 6.2 `config/hyperparameters.yaml`
 
@@ -1584,16 +1602,20 @@ The `id` field (currently `2026-05-08-v2-baseline`) is stamped into
 every `AnalysisResult.metadata["hyperparameter_set"]`. Sections:
 
 - `basic_pitch` — onset/frame thresholds, min note length, freq bounds.
-- `post_processing` — note-merging gap, snap threshold, median filter
-  window.
-- `key_detection` — HPSS margin, windowed segment length / hop.
-- `beat_tracking` — `start_bpm`, `tightness`.
+- `post_processing` — `enabled`, minimum note length, note-merging gap,
+  snap threshold.
+- `key_detection` — `backend`.
+- `beat_tracking` — `backend`.
 - `chord_detection` — `backend` (`madmom_deep_chroma` or
   `template_hmm`), `qualities` list (must equal templates `QUALITIES`
   or `detect_chords` raises), `min_segment_duration_s`.
 - `tab_assignment` — six A* weights and `max_fret`.
 
-The adapters read this YAML at call time, so editing it changes the next
+Only keys some code reads exist: the old `crepe`, `ui` and `evaluation`
+sections, the key and beat tuning fields and `median_filter_window` were
+removed, and `HyperparameterSet` has no fields for them. The adapters
+read this YAML at call time (each through `try_load_hyperparameters()`,
+with its own fallback value when the file cannot be loaded), so editing it changes the next
 `analyze()` without a code change. Set `MUSIC_DECODER_HYPERPARAMETERS` to
 point at a different file (the benchmark uses this to compare
 configurations). `compose()` reads none of this: the composer's
@@ -1946,20 +1968,22 @@ and composition output folders).
 
 - **Add a new tuning preset**: edit
   [tabs/tuning.py](../src/music_decoder/tabs/tuning.py) `PRESETS` and
-  add to the `_TUNINGS` map in [cli/main.py](../src/music_decoder/cli/main.py)
-  and [ui/streamlit_app.py](../src/music_decoder/ui/streamlit_app.py).
-- **Add a new chord quality**: extend `QUALITIES` and
-  `_QUALITY_INTERVALS` in
-  [chords/templates.py](../src/music_decoder/chords/templates.py),
+  add the display name to `TUNING_CHOICES` in the same file; the CLI
+  (which adds its `Drop-D` alias in its own `_TUNINGS` map) and
+  [ui/streamlit_app.py](../src/music_decoder/ui/streamlit_app.py) list it.
+- **Add a new chord quality**: extend `QUALITIES` in
+  [chords/templates.py](../src/music_decoder/chords/templates.py) and
+  `CHORD_INTERVALS` in
+  [types.py](../src/music_decoder/types.py) (the templates and the composer
+  both read that one table),
   add a row to every root in
   [chords/voicings.py](../src/music_decoder/chords/voicings.py), update
   `_QUALITY_PATTERNS` and `_QUALITY_TO_LABEL` in
   [types.py](../src/music_decoder/types.py), update
   `_QUALITY_MAP` in
   [chords/labels.py](../src/music_decoder/chords/labels.py), and add
-  the quality to all three tables in
+  the quality to both tables in
   [compose/harmony.py](../src/music_decoder/compose/harmony.py):
-  `CHORD_INTERVALS` (intervals above the root, used for pitch choice),
   `ESSENTIAL_INTERVALS` (the identity tones that thinning keeps and H1/H2
   check) and `_DEGREE_STEPS` (scale-degree steps used to spell the chord for
   the chord-scale rule). `test_every_chord_quality_has_a_row_in_each_compose_table`
@@ -2083,17 +2107,19 @@ unreliable on half-time trap.
 | Module | Holds |
 |---|---|
 | `config.py` | Every level, EQ band and time constant, as frozen dataclasses; the Hisaab grid, form and reference values |
-| `dsp.py` | RBJ biquads, Butterworth filters, block compressor, synthetic reverb, oversampling |
+| `dsp.py` | RBJ biquads, Butterworth filters, block compressor, synthetic reverb, oversampling; `onset_start` (first sample above a threshold, minus a pre-roll) and `as_stereo` |
 | `samples.py` | Sample sources pinned to a commit, download, loading, resampling, round robin |
-| `song.py` | `Song`, the composer-to-form layout, the reference song |
+| `song.py` | `Song`, the composer-to-form layout (`song_from_midi`, `song_from_composition`), the manifest reader; re-exports what moved to `take.py` and `hisaab.py` |
+| `take.py` | `TakeInfo` (frozen: tempo, progression, scale, title, key; `with_overrides`), `read_take` (a take's manifest values), key tags (`parse_key_tag`) and the take title |
+| `hisaab.py` | The Hisaab reference song: its notes (from the final note file when given, else rebuilt from the written description) and `hisaab_song()`; its grid, form and reference values stay in `config.py` |
 | `verse.py` | Verse writing: per-bar harmony, voice-led piano voicings, the guide-line search, the hook skeleton |
-| `instruments/` | One module per element; each returns an unlevelled stereo bus |
+| `instruments/` | One module per element; each returns an unlevelled stereo bus. `fluid.py` is the one FluidSynth renderer (`write_midi`, `render_notes`); the strings go through it |
 | `mix.py` | Bus levels (verse RMS), mono low end, air shelf, fade-out |
 | `master.py` | The master chain and export |
-| `qc.py` | Measurements and the pass/fail report |
+| `qc.py` | Measurements and the pass/fail report; `run_qc` concatenates private check-group functions, each returning a list of `Check` |
 | `poprap.py` | The pop-rap song as data: form, drum hits, pad events, note lists |
 | `poprap_mix.py` | The pop-rap stems, their levels and the mix |
-| `api.py` | `productionize()` and `Production` |
+| `api.py` | `productionize()` and `Production`; one frozen `_Delivery` per style (tail, drum grid, jitter check, section joins, MP3 guard) and one `_metadata` for both styles |
 
 Levels are RMS over the verse sections. A `Song` without verses falls
 back to its full-drum sections, then to all sections.
@@ -2133,6 +2159,12 @@ back to its full-drum sections, then to all sections.
   default 120 BPM prior, a slow backbeat with 8th-note hats reads as
   double time. For songs without a reference master, half and double
   time also pass.
+- **A take's values are read once.** `take.read_take(manifest)` returns a
+  frozen `TakeInfo`; the caller's `--progression` and `--key` replace its
+  values through `with_overrides`, and the song builders get it as keyword
+  arguments. A value the take does not record stays `None`, so the song
+  builders read the tempo from the file and the chords from the
+  accompaniment.
 - **Sample URLs are pinned to a commit** of each sample repository, and
   a download is accepted only if it starts with a FLAC or WAV header.
 
