@@ -189,3 +189,10 @@ def test_beat_master_and_section_joins():
     assert beat_master(trap, master) is master
     assert beat_master(boombap, master) == dataclasses.replace(master, target_lufs=-12.0)
     assert (beat_section_joins(trap), beat_section_joins(boombap)) == ("bar", "first_beat")
+
+
+def test_the_reference_song_constants_are_the_ones_it_plays():
+    from music_decoder.productionize import config, hisaab
+
+    for name in ("HISAAB_GRID", "HISAAB_SECTIONS", "HISAAB_BAR_ROOTS", "HISAAB_V3_REFERENCE"):
+        assert getattr(config, name) is getattr(hisaab, name), name

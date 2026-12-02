@@ -23,8 +23,10 @@ from music_decoder.productionize.config import (
     beat_config,
 )
 from music_decoder.productionize.song import (
+    DEFAULT_TITLE,
     ComposerParts,
     NoteEvent,
+    composer_source,
     read_composer_parts,
     retime_parts,
 )
@@ -142,7 +144,7 @@ def poprap_song(
     tempo_bpm: float | None = None,
     progression: Sequence[ChordSymbol] | None = None,
     scale: Scale | None = None,
-    title: str = "Composition (Instrumental)",
+    title: str = DEFAULT_TITLE,
     key: str = "",
     retime_bpm: float | None = None,
 ) -> PopRapSong:
@@ -164,10 +166,10 @@ def poprap_song(
     return PopRapSong(
         title=title,
         key=key,
-        grid=Grid(beat_s=parts.beat_s, bars_per_section=parts.n_bars),
+        grid=parts.grid,
         sections=poprap_form(parts.n_bars, beat_config(cfg).form),
         parts=parts,
-        source=f"composer file {midi_path.name}",
+        source=composer_source(midi_path),
     )
 
 

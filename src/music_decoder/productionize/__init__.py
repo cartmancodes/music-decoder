@@ -20,11 +20,11 @@ from music_decoder.productionize.config import (
     PopRapConfig,
     ProductionConfig,
 )
+from music_decoder.productionize.hisaab import hisaab_song
 from music_decoder.productionize.qc import QcReport
 from music_decoder.productionize.song import (
     ProductionError,
     Song,
-    hisaab_song,
     song_from_composition,
     song_from_midi,
 )

@@ -55,6 +55,14 @@ def _section(song: Song, index: int, notes) -> list[NoteEvent]:
 # ---- The reference song ----------------------------------------------------
 
 
+def test_the_reference_song_has_its_own_module():
+    from music_decoder import productionize
+    from music_decoder.productionize import hisaab, song
+
+    assert song.hisaab_song is hisaab.hisaab_song
+    assert productionize.hisaab_song is hisaab.hisaab_song
+
+
 def test_hisaab_has_the_documented_note_counts():
     song = hisaab_song()
     assert len(song.piano) == 263
