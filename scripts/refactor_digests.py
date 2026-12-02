@@ -18,6 +18,7 @@ import dataclasses
 import hashlib
 import io
 import json
+import os
 import shlex
 import shutil
 import sys
@@ -35,6 +36,7 @@ from click.testing import CliRunner
 from music_decoder import analyze
 from music_decoder.cli.main import main as cli_main
 from music_decoder.compose import api as compose_api
+from music_decoder.productionize import Production
 from music_decoder.productionize import api as production_api
 from music_decoder.productionize.config import (
     PercussionLayer,
@@ -45,11 +47,24 @@ from music_decoder.productionize.config import (
     ProductionStyle,
     with_percussion,
 )
+from music_decoder.productionize.master import MasterReport
 from music_decoder.productionize.mix import render_mix
+from music_decoder.productionize.qc import Check, QcReport
 from music_decoder.productionize.samples import percussion_refs
 from music_decoder.productionize.song import hisaab_song
 from music_decoder.tabs.tuning import PRESETS
-from music_decoder.types import ChordSymbol, Composition, Scale, Tuning
+from music_decoder.types import (
+    AnalysisResult,
+    ChordSegment,
+    ChordSymbol,
+    Composition,
+    KeyEstimate,
+    Scale,
+    TabbedNote,
+    TabPosition,
+    TranscribedNote,
+    Tuning,
+)
 
 REPO = Path(__file__).resolve().parents[1]
 BASELINE = Path(__file__).with_name("refactor_digests.baseline.json")
@@ -151,8 +166,12 @@ def _compose_cases() -> Iterator[tuple[str, _Input, dict[str, Any], bool]]:
         yield f"{first.label()}/wav {sound}", first, {"sound": sound}, True
 
 
-def _stub_render_wav(midi_path: Path, out_path: Path) -> None:
-    out_path.write_bytes(b"RIFFWAV")
+def _stub_render_wav(midi_path: Path, out_path: Path, *args: Any, **kwargs: Any) -> Path:
+    # What the soundfont would have played (for fingerstyle, the humanised
+    # performance MIDI, deleted afterwards), so the WAV digest pins it.
+    call = repr((midi_path.name, args, sorted(kwargs.items())))
+    out_path.write_bytes(call.encode() + midi_path.read_bytes())
+    return out_path
 
 
 def _strftime_format(fmt: str, *args: Any) -> str:
@@ -161,15 +180,22 @@ def _strftime_format(fmt: str, *args: Any) -> str:
     return fmt.replace("%", "")
 
 
-def _compose_take(
-    inp: _Input, out_dir: Path, extra: dict[str, Any] | None = None, *, real_wav: bool = False
-) -> Composition:
-    """``compose_with_options`` on ``inp``, the clock fixed and, unless
-    ``real_wav``, the soundfont render replaced by a stub file."""
+@contextlib.contextmanager
+def _composer_patched(*, real_wav: bool = False) -> Iterator[None]:
+    """The clock fixed and, unless ``real_wav``, the soundfont render replaced
+    by :func:`_stub_render_wav`."""
     with contextlib.ExitStack() as stack:
         stack.enter_context(mock.patch.object(compose_api.time, "strftime", _strftime_format))
         if not real_wav:
             stack.enter_context(mock.patch.object(compose_api, "render_wav", _stub_render_wav))
+        yield
+
+
+def _compose_take(
+    inp: _Input, out_dir: Path, extra: dict[str, Any] | None = None, *, real_wav: bool = False
+) -> Composition:
+    """``compose_with_options`` on ``inp``, under :func:`_composer_patched`."""
+    with _composer_patched(real_wav=real_wav):
         return compose_api.compose_with_options(
             Scale.parse(inp.scale),
             _chords(inp.chords),
@@ -182,11 +208,14 @@ def _compose_take(
 
 def compose_digests() -> dict[str, str]:
     """Melody, accompaniment, voicings, tab, ASCII tab, score, chosen candidate,
-    take folder name and MIDI bytes of each case, plus the WAV of the WAV cases."""
+    take folder name, the files written, ``composition.mid``, ``composition.json``
+    and the WAV of each case (the stub's record of what it was given, except in
+    the two real WAV cases)."""
     out: dict[str, str] = {}
     with tempfile.TemporaryDirectory(prefix="refactor-digests-compose-") as tmp:
         for i, (key, inp, extra, real_wav) in enumerate(_compose_cases()):
-            comp = _compose_take(inp, Path(tmp) / f"case-{i}", extra, real_wav=real_wav)
+            case_dir = Path(tmp) / f"case-{i}"
+            comp = _compose_take(inp, case_dir, extra, real_wav=real_wav)
             md = comp.metadata
             # A Composition keeps no accompaniment or tab: arrange again with the
             # options the take recorded.
@@ -203,6 +232,8 @@ def compose_digests() -> dict[str, str]:
                 melody_engine=md["melody_engine"],
                 melody_pick=md["melody_pick"],
             )
+            if arr.melody != comp.melody_notes or arr.voicings != comp.chord_voicings:
+                raise RuntimeError(f"{key}: arranging again does not give the take's melody")
             case = {
                 "melody": _digest(comp.melody_notes),
                 "accompaniment": _digest(arr.accompaniment),
@@ -213,9 +244,13 @@ def compose_digests() -> dict[str, str]:
                 "chosen_candidate": _digest(md["chosen_candidate"]),
                 "folder": _digest(comp.midi_path.parent.name),
                 "midi": _digest(comp.midi_path.read_bytes()),
+                "manifest": _digest(comp.midi_path.with_name("composition.json").read_text()),
+                "wav": (
+                    _wav_digest(comp.wav_path) if real_wav else _digest(comp.wav_path.read_bytes())
+                ),
+                # Relative to the case folder; the take folder's name has no clock in it.
+                "files": _digest(sorted(str(f.relative_to(case_dir)) for f in case_dir.rglob("*"))),
             }
-            if real_wav:
-                case["wav"] = _wav_digest(comp.wav_path)
             out.update(_prefixed(key, case))
     return out
 
@@ -300,9 +335,10 @@ def _render_one(case: _RenderCase, take: Composition, samples: Path, out: Path) 
     def offline_store(root: Path | None = None) -> Any:
         return real_store(root, download=False)
 
-    def spy_master(mix: np.ndarray, master_cfg: Any, sr: int) -> Any:
-        mixes.append(mix)  # the float64 pre-master mix, finer than the float32 file
-        return real_master(mix, master_cfg, sr)
+    def spy_master(*args: Any, **kwargs: Any) -> Any:
+        # The float64 pre-master mix, finer than the float32 file.
+        mixes.append(kwargs["mix"] if "mix" in kwargs else args[0])
+        return real_master(*args, **kwargs)
 
     with (
         mock.patch.object(production_api, "SampleStore", offline_store),
@@ -318,6 +354,7 @@ def _render_one(case: _RenderCase, take: Composition, samples: Path, out: Path) 
         "master_wav": _wav_digest(result.wav_path),
         "mp3": _digest(result.mp3_path.read_bytes()),
         "report": _digest((out / "production.json").read_text()),
+        "files": _digest(sorted(f.name for f in out.iterdir())),
     }
     if result.qc is None:
         raise RuntimeError(f"{case.key}: productionize ran no checks")
@@ -370,7 +407,8 @@ def render_digests() -> dict[str, str]:
 
 
 def analyze_digests() -> dict[str, str]:
-    """Key, tempo, each chord segment and each tabbed note of two fixtures."""
+    """Key, tempo, beats, duration, sample rate, metadata, each chord segment and
+    each tabbed note of two fixtures."""
     out: dict[str, str] = {}
     for name in ("g_major_chord.wav", "c_major_scale.wav"):
         with contextlib.redirect_stdout(io.StringIO()):  # the transcriber prints shapes
@@ -380,6 +418,10 @@ def analyze_digests() -> dict[str, str]:
         key = result.key
         out[f"{name}/key"] = _digest((key.tonic, key.mode, key.profile))
         out[f"{name}/tempo"] = _digest(result.tempo_bpm)
+        out[f"{name}/beats"] = _digest(result.beat_times_s)
+        out[f"{name}/duration"] = _digest(result.duration_s)
+        out[f"{name}/sample_rate"] = _digest(result.sample_rate_hz)
+        out[f"{name}/metadata"] = _digest(result.metadata)
         for i, segment in enumerate(result.chord_progression):
             out[f"{name}/chord/{i:03d}"] = _digest(segment)
         for i, note in enumerate(result.tab):
@@ -404,18 +446,127 @@ CLI_ERRORS: tuple[tuple[str, str], ...] = (
 )
 
 
+# Successful runs, each with --format pretty and json. compose runs for real (the
+# clock and soundfont patched as above); productionize and analyze are replaced
+# by recorders, so these pin the options the CLI hands the library and how it
+# prints a result.
+CLI_COMPOSE: tuple[tuple[str, str], ...] = (
+    ("compose", "compose --scale C:major --progression 'C G Am F' --seed 1"),
+    (
+        "compose strum with fingerstyle-only options",
+        "compose --scale A:minor --progression 'Am F C G' --style strum --seed 7"
+        " --rank-audio --melody-pick phrase",
+    ),
+)
+# (key, command, whether the canned checks pass)
+CLI_PRODUCTIONIZE: tuple[tuple[str, str, bool], ...] = (
+    ("productionize", "productionize take", True),
+    (
+        "productionize pop-rap piano boom-bap tempo",
+        "productionize take --style pop-rap --lead piano --beat boom-bap --tempo 96",
+        True,
+    ),
+    (
+        "productionize verse and percussion",
+        "productionize take --verse held --percussion shaker --percussion congas@1,6",
+        True,
+    ),
+    (
+        "productionize key progression title name samples",
+        "productionize take --key Dm --progression 'Dm G' --title 'Night Drive' --name night"
+        " --samples-dir samples",
+        True,
+    ),
+    ("productionize --hisaab", "productionize --hisaab", True),
+    ("productionize --no-qc", "productionize take --no-qc", True),
+    ("productionize failing checks", "productionize take", False),
+)
+CLI_ANALYZE: tuple[tuple[str, str], ...] = (
+    ("analyze", "analyze song.wav"),
+    (
+        "analyze drop D solo guitar no separation",
+        "analyze song.wav --tuning 'Drop D' --solo-guitar --no-separation",
+    ),
+)
+
+
+def _canned_production(passed: bool) -> Callable[..., Production]:
+    def production(*args: Any, **kwargs: Any) -> Production:
+        out, name = kwargs["out_dir"], kwargs["name"]
+        return Production(
+            wav_path=out / f"{name}.wav",
+            mp3_path=out / f"{name}.mp3",
+            raw_mix_path=out / f"{name}_raw.wav",
+            stem_paths={"drums": out / f"{name}_stem_drums.wav"},
+            master=MasterReport(-10.5, -1.93, 4.8, 2.0, 0.9, 2),
+            qc=QcReport(
+                (
+                    Check("loudness (WAV)", True, "-10.5 LUFS", "-10.5 +-0.3 LU"),
+                    Check("section RMS (dBFS)", None, "-14.2 -13.9", ""),
+                    Check("true peak (WAV)", passed, "-1.93 dBTP", "<= -1.0 dBTP"),
+                )
+            ),
+            metadata={
+                "credits": ["Piano: Salamander Grand Piano V3 by Alexander Holm (CC BY 3.0)"]
+            },
+        )
+
+    return production
+
+
+def _canned_analysis(*args: Any, **kwargs: Any) -> AnalysisResult:
+    return AnalysisResult(
+        source=str(args[0] if args else kwargs["source"]),
+        audio_path=Path("song.wav"),
+        duration_s=12.5,
+        sample_rate_hz=44_100,
+        key=KeyEstimate("A", "minor", "fusion", 0.8123, 0.21),
+        chord_progression=(
+            ChordSegment(0.0, 2.0, "A", "min", 0.9),
+            ChordSegment(2.0, 4.0, "F", "maj", 0.8),
+        ),
+        tab=(
+            TabbedNote(TranscribedNote(0.0, 0.5, 57, 90, 0.9), TabPosition(3, 2)),
+            TabbedNote(TranscribedNote(0.5, 1.0, 60, 80, 0.8), TabPosition(4, 1)),
+        ),
+        tempo_bpm=92.0,
+        beat_times_s=(0.0, 0.652, 1.304),
+        metadata={"hyperparameter_set": "canned"},
+    )
+
+
+def _recorder(result: Callable[..., Any], calls: list[Any]) -> Callable[..., Any]:
+    """Stands in for a library call: keeps its arguments (keywords sorted, a
+    callable as its name only) and returns ``result``. A ``progress`` callback
+    is called once, so its line is in the output."""
+
+    def record(*args: Any, **kwargs: Any) -> Any:
+        kw = sorted((k, "<callable>" if callable(v) else v) for k, v in kwargs.items())
+        calls.append((args, kw))
+        if callable(kwargs.get("progress")):
+            kwargs["progress"]("drums", 0.0)
+        return result(*args, **kwargs)
+
+    return record
+
+
 def cli_digests() -> dict[str, str]:
-    """``--help`` of the group and of each command, and (exit code, output) of
-    the main error cases, at a fixed terminal width."""
+    """``--help`` of the group and of each command, (exit code, output) of the
+    main error cases and of successful runs, and what the successful runs hand
+    the library, at a fixed terminal width."""
     runner = CliRunner()
     out: dict[str, str] = {}
     with tempfile.TemporaryDirectory(prefix="refactor-digests-cli-") as tmp:
+        real_tmp = os.path.realpath(tmp)
+
+        def untmp(text: str) -> str:
+            return text.replace(real_tmp, "<tmp>").replace(tmp, "<tmp>")
 
         def run(args: Sequence[str]) -> tuple[int, str]:
             result = runner.invoke(
                 cli_main, list(args), prog_name="music-decoder", terminal_width=80
             )
-            return result.exit_code, result.output.replace(tmp, "<tmp>")
+            return result.exit_code, untmp(result.output)
 
         out["help/music-decoder"] = _digest(run(["--help"]))
         for name in cli_main.commands:
@@ -423,6 +574,33 @@ def cli_digests() -> dict[str, str]:
         for key, command in CLI_ERRORS:
             args = [*shlex.split(command), "--out", str(Path(tmp) / "out")]
             out[f"error/{key}"] = _digest(run(args))
+
+        runs = 0
+        for fmt in ("pretty", "json"):
+            for key, command in CLI_COMPOSE:
+                runs += 1
+                args = [*shlex.split(command), "--format", fmt, "--out", f"{tmp}/run-{runs}"]
+                with _composer_patched():
+                    out[f"success/{key} --format {fmt}/output"] = _digest(run(args))
+            for key, command, passed in CLI_PRODUCTIONIZE:
+                runs += 1
+                args = [*shlex.split(command), "--format", fmt, "--out", f"{tmp}/run-{runs}"]
+                calls: list[Any] = []
+                fake = _recorder(_canned_production(passed), calls)
+                with mock.patch("music_decoder.cli.main.productionize", fake):
+                    out[f"success/{key} --format {fmt}/output"] = _digest(run(args))
+                out[f"success/{key} --format {fmt}/call"] = _sha(
+                    untmp(repr(_plain(calls))).encode()
+                )
+            for key, command in CLI_ANALYZE:
+                calls = []
+                with mock.patch(
+                    "music_decoder.cli.main.analyze", _recorder(_canned_analysis, calls)
+                ):
+                    out[f"success/{key} --format {fmt}/output"] = _digest(
+                        run([*shlex.split(command), "--format", fmt])
+                    )
+                out[f"success/{key} --format {fmt}/call"] = _digest(calls)
     return out
 
 
