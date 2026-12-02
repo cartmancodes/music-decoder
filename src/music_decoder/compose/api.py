@@ -10,7 +10,7 @@ import tempfile
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 import numpy as np
 import pretty_midi
@@ -27,13 +27,13 @@ from music_decoder.compose.fingerstyle import (
     thumb_notes,
 )
 from music_decoder.compose.harmony import essential_pcs
-from music_decoder.compose.manifest import MANIFEST_NAME, MANIFEST_VERSION
+from music_decoder.compose.manifest import MANIFEST_NAME, MANIFEST_VERSION, MIDI_NAME
 from music_decoder.compose.melody import generate_melody
 from music_decoder.compose.ml import MelodyProposer
 from music_decoder.compose.model import Arrangement as Arrangement
 from music_decoder.compose.model import MelodyEngine as MelodyEngine
 from music_decoder.compose.model import MelodyPick as MelodyPick
-from music_decoder.compose.model import Sound, Style
+from music_decoder.compose.model import Piece, Sound, Style
 from music_decoder.compose.performance import humanize, let_ring, shape_dynamics
 from music_decoder.compose.rules import cadence_pc
 from music_decoder.compose.scoring import candidate_seeds, phrase_distances, score_arrangement
@@ -85,13 +85,13 @@ PHRASE_PICK_CANDIDATES = (
 MAX_FOLDER_CLAIMS = 1000  # takes one name may have: <name>, <name>-2, ...
 
 
-def _validate(scale: Scale, progression: Sequence[ChordSymbol], bars_per_chord: int) -> None:
-    if scale.mode not in ("major", "minor"):
-        raise InvalidScaleError(f"Mode must be major or minor, got {scale.mode!r}")
-    if not progression:
+def _validate(piece: Piece) -> None:
+    if piece.scale.mode not in ("major", "minor"):
+        raise InvalidScaleError(f"Mode must be major or minor, got {piece.scale.mode!r}")
+    if not piece.progression:
         raise InvalidProgressionError("Progression must contain at least one chord.")
-    if bars_per_chord < 1:
-        raise InvalidProgressionError(f"bars_per_chord must be >= 1, got {bars_per_chord}")
+    if piece.bars_per_chord < 1:
+        raise InvalidProgressionError(f"bars_per_chord must be >= 1, got {piece.bars_per_chord}")
 
 
 def _validate_candidates(candidates: int) -> None:
@@ -196,31 +196,23 @@ def _thumb_context(
 
 
 def _propose_melody(
-    proposer: MelodyProposer,
-    progression: Sequence[ChordSymbol],
-    bars_per_chord: int,
-    tempo_bpm: float,
-    tuning: Tuning,
-    seed: int,
+    proposer: MelodyProposer, piece: Piece, tuning: Tuning, seed: int
 ) -> tuple[Note, ...]:
     """``proposer``'s melody over the thumb pattern of the piece's per-bar
     shapes, made once per piece (v5 rulings F5a, F5b)."""
-    bars = choose_bar_shapes(progression, bars_per_chord=bars_per_chord, tuning=tuning)
+    bars = choose_bar_shapes(piece.progression, bars_per_chord=piece.bars_per_chord, tuning=tuning)
     return tuple(
         proposer.propose(
-            _thumb_context(bars, tuning, tempo_bpm=tempo_bpm),
-            end_s=len(bars) * 4 * 60.0 / tempo_bpm,
-            tempo_bpm=tempo_bpm,
+            _thumb_context(bars, tuning, tempo_bpm=piece.tempo_bpm),
+            end_s=len(bars) * 4 * 60.0 / piece.tempo_bpm,
+            tempo_bpm=piece.tempo_bpm,
             seed=seed,
         )
     )
 
 
 def _arrange_fingerstyle(
-    scale: Scale,
-    progression: Sequence[ChordSymbol],
-    bars_per_chord: int,
-    tempo_bpm: float,
+    piece: Piece,
     tuning: Tuning,
     seed: int | None,
     pitch_prior: Sequence[Note] | None = None,
@@ -233,6 +225,8 @@ def _arrange_fingerstyle(
     dynamics and let-ring (v5 spec 5.1). The melody comes from
     ``melody_engine``: the tune engine's statistics of real tunes (v6), or
     the rules engine's hooked, arched phrases (v5 spec 5.3)."""
+    scale, progression = piece.scale, piece.progression
+    bars_per_chord, tempo_bpm = piece.bars_per_chord, piece.tempo_bpm
     bars = choose_bar_shapes(progression, bars_per_chord=bars_per_chord, tuning=tuning)
     hands = [hand_shape(v, tuning) for v in bars]
     n_bars = len(bars)
@@ -327,24 +321,48 @@ def arrange_candidates(
     ``melody_pick`` and give their single arrangement, its melody from the
     rules engine.
     """
-    _validate(scale, progression, bars_per_chord)
+    piece = Piece(scale, tuple(progression), bars_per_chord, tempo_bpm)
+    _validate(piece)
     _validate_candidates(candidates)
     _validate_engine(melody_engine)
     _validate_pick(melody_pick, melody_engine, style)
+    return _ranked_candidates(
+        piece,
+        style=style,
+        tuning=tuning,
+        seed=seed,
+        candidates=candidates,
+        melody_proposer=melody_proposer,
+        melody_engine=melody_engine,
+        melody_pick=melody_pick,
+    )
+
+
+def _seed_used(seed: int | None) -> int:
+    """``seed``, or one drawn when it is ``None``."""
+    return seed if seed is not None else int(np.random.default_rng().integers(2**31))
+
+
+def _ranked_candidates(
+    piece: Piece,
+    *,
+    style: Style,
+    tuning: Tuning,
+    seed: int | None,
+    candidates: int,
+    melody_proposer: MelodyProposer | None,
+    melody_engine: MelodyEngine,
+    melody_pick: MelodyPick,
+) -> tuple[Arrangement, ...]:
+    """:func:`arrange_candidates` on arguments already validated."""
     if style != "fingerstyle":
-        return (
-            _arrange_single(scale, progression, bars_per_chord, tempo_bpm, style, tuning, seed),
-        )
-    base = seed if seed is not None else int(np.random.default_rng().integers(2**31))
+        return (_arrange_single(piece, style, tuning, seed),)
+    base = _seed_used(seed)
     prior = (
-        None
-        if melody_proposer is None
-        else _propose_melody(melody_proposer, progression, bars_per_chord, tempo_bpm, tuning, base)
+        None if melody_proposer is None else _propose_melody(melody_proposer, piece, tuning, base)
     )
     arrangements = [
-        _arrange_fingerstyle(
-            scale, progression, bars_per_chord, tempo_bpm, tuning, s, prior, melody_engine
-        )
+        _arrange_fingerstyle(piece, tuning, s, prior, melody_engine)
         for s in candidate_seeds(base, candidates)
     ]
     dists: list[float | None] = [None] * len(arrangements)
@@ -352,20 +370,20 @@ def arrange_candidates(
         dists = list(
             phrase_distances(
                 [a.melody for a in arrangements],
-                scale=scale,
-                progression=progression,
-                bars_per_chord=bars_per_chord,
-                tempo_bpm=tempo_bpm,
+                scale=piece.scale,
+                progression=piece.progression,
+                bars_per_chord=piece.bars_per_chord,
+                tempo_bpm=piece.tempo_bpm,
             )
         )
     scores = [
         score_arrangement(
             a,
-            progression,
-            bars_per_chord=bars_per_chord,
-            tempo_bpm=tempo_bpm,
+            piece.progression,
+            bars_per_chord=piece.bars_per_chord,
+            tempo_bpm=piece.tempo_bpm,
             tuning=tuning,
-            scale=scale,
+            scale=piece.scale,
             melody_engine=melody_engine,
             melody_pick=melody_pick,
             phrase_dist=d,
@@ -429,24 +447,16 @@ def arrange(
     )[0]
 
 
-def _arrange_single(
-    scale: Scale,
-    progression: Sequence[ChordSymbol],
-    bars_per_chord: int,
-    tempo_bpm: float,
-    style: Style,
-    tuning: Tuning,
-    seed: int | None,
-) -> Arrangement:
+def _arrange_single(piece: Piece, style: Style, tuning: Tuning, seed: int | None) -> Arrangement:
     """The strum or arpeggio arrangement: one shape per chord, a melody above
     the shapes' defining tones, the accompaniment thinned around it."""
-    voicings = tuple(voicings_for(c, tuning)[0] for c in progression)
+    voicings = tuple(voicings_for(c, tuning)[0] for c in piece.progression)
     melody = tuple(
         generate_melody(
-            scale=scale,
-            progression=progression,
-            bars_per_chord=bars_per_chord,
-            tempo_bpm=tempo_bpm,
+            scale=piece.scale,
+            progression=piece.progression,
+            bars_per_chord=piece.bars_per_chord,
+            tempo_bpm=piece.tempo_bpm,
             seed=seed,
             chord_floors=[_melody_floor(v, tuning) for v in voicings],
         )
@@ -457,8 +467,8 @@ def _arrange_single(
         accompaniment=accompany(
             voicings,
             melody,
-            bars_per_chord=bars_per_chord,
-            tempo_bpm=tempo_bpm,
+            bars_per_chord=piece.bars_per_chord,
+            tempo_bpm=piece.tempo_bpm,
             style=style,
             tuning=tuning,
         ),
@@ -531,10 +541,9 @@ def _claim_folder(out_dir: Path, name: str) -> Path:
 def _render_fingerstyle_wav(
     arrangement: Arrangement,
     wav_path: Path,
+    piece: Piece,
     *,
     sound: Sound,
-    bars_per_chord: int,
-    tempo_bpm: float,
     tuning: Tuning,
     humanize_seed: int,
 ) -> None:
@@ -553,8 +562,8 @@ def _render_fingerstyle_wav(
     build_midi(
         melody=humanize(arrangement.melody, seed=humanize_seed),
         voicings=arrangement.voicings,
-        bars_per_chord=bars_per_chord,
-        tempo_bpm=tempo_bpm,
+        bars_per_chord=piece.bars_per_chord,
+        tempo_bpm=piece.tempo_bpm,
         style="fingerstyle",
         out_path=performance_path,
         tuning=tuning,
@@ -567,11 +576,8 @@ def _render_fingerstyle_wav(
 
 
 def _rank_by_audio(
-    scale: Scale,
-    progression: Sequence[ChordSymbol],
+    piece: Piece,
     *,
-    bars_per_chord: int,
-    tempo_bpm: float,
     tuning: Tuning,
     seed: int,
     candidates: int,
@@ -586,11 +592,8 @@ def _rank_by_audio(
     from music_decoder.compose.ml import aesthetics
 
     scorer = aesthetics.load_scorer()  # fails before any work without the extra
-    top = arrange_candidates(
-        scale,
-        progression,
-        bars_per_chord=bars_per_chord,
-        tempo_bpm=tempo_bpm,
+    top = _ranked_candidates(
+        piece,
         style="fingerstyle",
         tuning=tuning,
         seed=seed,
@@ -603,13 +606,7 @@ def _rank_by_audio(
         wavs = [Path(tmp) / f"candidate-{i}.wav" for i in range(len(top))]
         for candidate, wav in zip(top, wavs, strict=True):
             _render_fingerstyle_wav(
-                candidate,
-                wav,
-                sound=sound,
-                bars_per_chord=bars_per_chord,
-                tempo_bpm=tempo_bpm,
-                tuning=tuning,
-                humanize_seed=seed,
+                candidate, wav, piece, sound=sound, tuning=tuning, humanize_seed=seed
             )
         rows = scorer.score(wavs)
     scale_s = (
@@ -617,6 +614,171 @@ def _rank_by_audio(
     )
     best = aesthetics.choose_by_audio(top, rows, symbolic_scale=scale_s)
     return top[best], {"CE": rows[best]["CE"], "PQ": rows[best]["PQ"]}
+
+
+@dataclasses.dataclass(frozen=True)
+class _Options:
+    """The options of :func:`compose_with_options` once resolved: the defaults
+    filled in, and the fingerstyle-only ones off for strum and arpeggio.
+    ``seed`` is as given, ``None`` when one is to be drawn."""
+
+    style: Style
+    sound: Sound
+    candidates: int
+    rank_audio: bool
+    melody_model: Literal["amt"] | None
+    melody_engine: MelodyEngine
+    melody_pick: MelodyPick
+    tuning: Tuning
+    out_dir: Path
+    seed: int | None
+
+
+def _resolve_options(
+    piece: Piece,
+    *,
+    style: Style,
+    tuning: Tuning,
+    seed: int | None,
+    out_dir: Path,
+    sound: Sound,
+    rank_audio: bool,
+    melody_model: Literal["amt"] | None,
+    candidates: int | None,
+    melody_engine: MelodyEngine,
+    melody_pick: MelodyPick | None,
+) -> _Options:
+    """The arguments of :func:`compose_with_options` checked and resolved. The
+    pick is checked against the engine asked for, before strum and arpeggio
+    drop both, and the candidate default follows the pick they keep."""
+    _validate(piece)
+    _validate_engine(melody_engine)
+    if melody_pick is None:
+        melody_pick = "phrase" if melody_engine == "tune" else "bands"
+    _validate_pick(melody_pick, melody_engine, style)
+    fingerstyle = style == "fingerstyle"
+    pick: MelodyPick = melody_pick if fingerstyle else "bands"
+    if candidates is None:
+        candidates = PHRASE_PICK_CANDIDATES if pick == "phrase" else DEFAULT_CANDIDATES
+    _validate_candidates(candidates)
+    return _Options(
+        style=style,
+        sound=sound,
+        candidates=candidates,
+        rank_audio=rank_audio and fingerstyle,
+        melody_model=melody_model if fingerstyle else None,
+        melody_engine=melody_engine if fingerstyle else "rules",
+        melody_pick=pick,
+        tuning=tuning,
+        out_dir=out_dir,
+        seed=seed,
+    )
+
+
+def _take_folder(piece: Piece, opts: _Options, phrase_hash: str | None) -> Path:
+    """The take's new folder in ``opts.out_dir``, named by the time and a hash
+    of everything that decides the take."""
+    # The phrase pick enters the hash only when used, so default folders keep their names.
+    phrase_tag = f"|{opts.melody_pick}|{phrase_hash}" if opts.melody_pick == "phrase" else ""
+    payload_hash = hashlib.sha1(
+        (
+            f"{piece.scale}|{[c.to_label() for c in piece.progression]}|{piece.tempo_bpm}"
+            f"|{opts.style}|{opts.seed}|{opts.melody_engine}|{opts.tuning.name}"
+            f"|{opts.candidates}|{opts.sound}|{piece.bars_per_chord}"
+            f"|{opts.rank_audio}|{opts.melody_model}{phrase_tag}"
+        ).encode()
+    ).hexdigest()[:8]
+    ts = time.strftime("%Y%m%dT%H%M%S")
+    return _claim_folder(opts.out_dir, f"{ts}-{payload_hash}")
+
+
+def _render_wav(
+    arrangement: Arrangement,
+    piece: Piece,
+    opts: _Options,
+    midi_path: Path,
+    wav_path: Path,
+    *,
+    humanize_seed: int,
+) -> None:
+    """The take's WAV: fingerstyle from its humanized performance; strum and
+    arpeggio plucked from the notes of ``midi_path``, or ``midi_path`` itself
+    through the soundfont."""
+    if opts.style == "fingerstyle":
+        _render_fingerstyle_wav(
+            arrangement,
+            wav_path,
+            piece,
+            sound=opts.sound,
+            tuning=opts.tuning,
+            humanize_seed=humanize_seed,
+        )
+    elif opts.sound == "plucked":
+        tabbed = list(tab_for_midi_notes(_midi_notes(midi_path), opts.tuning))
+        render_plucked(tabbed, opts.tuning, wav_path, seed=humanize_seed)
+    else:
+        render_wav(midi_path, wav_path)
+
+
+def _ascii_tab(arrangement: Arrangement, piece: Piece, opts: _Options) -> str:
+    """The take's tab: the one-guitar part for fingerstyle, else the melody
+    over the chord shapes."""
+    if opts.style == "fingerstyle":
+        # One shape per bar, so each bar is named by its own chord.
+        return render_fingerstyle_tab(
+            [*arrangement.melody_tab, *arrangement.accompaniment_tab],
+            arrangement.bar_voicings,
+            bars_per_chord=1,
+            tempo_bpm=piece.tempo_bpm,
+            tuning=opts.tuning,
+        )
+    return render_composition_tab(
+        arrangement.melody_tab,
+        arrangement.voicings,
+        bars_per_chord=piece.bars_per_chord,
+        tempo_bpm=piece.tempo_bpm,
+        tuning=opts.tuning,
+    )
+
+
+def _metadata(
+    piece: Piece,
+    opts: _Options,
+    arrangement: Arrangement,
+    *,
+    seed_used: int,
+    audio_scores: dict[str, float] | None,
+    melody_model_seconds: float | None,
+    phrase_hash: str | None,
+) -> dict[str, Any]:
+    """``Composition.metadata``, which the take manifest also records: its key
+    order is the manifest's."""
+    return {
+        "scale": f"{piece.scale.tonic}:{piece.scale.mode}",
+        "progression": [c.to_label() for c in piece.progression],
+        "bars_per_chord": piece.bars_per_chord,
+        "tempo_bpm": piece.tempo_bpm,
+        "style": opts.style,
+        "seed": opts.seed,
+        "seed_used": seed_used,
+        "tuning": opts.tuning.name,
+        "composer_version": COMPOSER_VERSION,
+        "sound": opts.sound,
+        "candidates": arrangement.candidates,
+        "chosen_candidate": arrangement.chosen_candidate,
+        "score": arrangement.score,
+        "final_fallback": arrangement.final_fallback,
+        "identity_misses": (
+            list(arrangement.identity_misses) if opts.style == "fingerstyle" else None
+        ),
+        "rank_audio": opts.rank_audio,
+        "audio_scores": audio_scores,
+        "melody_model": opts.melody_model,
+        "melody_model_seconds": melody_model_seconds,
+        "melody_engine": opts.melody_engine,
+        "melody_pick": opts.melody_pick,
+        "phrase_model": phrase_hash,
+    }
 
 
 def compose_with_options(
@@ -684,145 +846,81 @@ def compose_with_options(
     ``metadata["melody_model_seconds"]`` says how many seconds it covered
     (``None`` without the model).
     """
-    _validate(scale, progression, bars_per_chord)  # before any model loads
-    _validate_engine(melody_engine)
-    if melody_pick is None:
-        melody_pick = "phrase" if melody_engine == "tune" else "bands"
-    _validate_pick(melody_pick, melody_engine, style)
-    melody_pick = melody_pick if style == "fingerstyle" else "bands"
-    if candidates is None:
-        candidates = PHRASE_PICK_CANDIDATES if melody_pick == "phrase" else DEFAULT_CANDIDATES
-    _validate_candidates(candidates)
-    rank_audio = rank_audio and style == "fingerstyle"
-    melody_model = melody_model if style == "fingerstyle" else None
-    melody_engine = melody_engine if style == "fingerstyle" else "rules"
+    piece = Piece(scale, tuple(progression), bars_per_chord, tempo_bpm)
+    opts = _resolve_options(  # every check runs before any model loads
+        piece,
+        style=style,
+        tuning=tuning,
+        seed=seed,
+        out_dir=out_dir,
+        sound=sound,
+        rank_audio=rank_audio,
+        melody_model=melody_model,
+        candidates=candidates,
+        melody_engine=melody_engine,
+        melody_pick=melody_pick,
+    )
     phrase_hash: str | None = None
-    if melody_pick == "phrase":
+    if opts.melody_pick == "phrase":
         from music_decoder.compose import phrase_model
 
         phrase_hash = phrase_model.load_phrase_model().weights_hash  # fails before any work
-    seed_used = seed if seed is not None else int(np.random.default_rng().integers(2**31))
+    seed_used = _seed_used(opts.seed)
     proposer: MelodyProposer | None = None
     melody_model_seconds: float | None = None
-    if melody_model == "amt":
+    if opts.melody_model == "amt":
         from music_decoder.compose.ml import amt
 
         proposer = amt.load_proposer()  # fails before any work without the extra
-        piece_s = len(progression) * bars_per_chord * 4 * 60.0 / tempo_bpm
-        melody_model_seconds = amt.proposal_seconds(piece_s)
-    humanize_seed = seed_used
+        melody_model_seconds = amt.proposal_seconds(piece.n_bars * 4 * 60.0 / piece.tempo_bpm)
     audio_scores: dict[str, float] | None = None
-    if rank_audio:
+    if opts.rank_audio:
         arrangement, audio_scores = _rank_by_audio(
-            scale,
-            progression,
-            bars_per_chord=bars_per_chord,
-            tempo_bpm=tempo_bpm,
-            tuning=tuning,
+            piece,
+            tuning=opts.tuning,
             seed=seed_used,
-            candidates=candidates,
-            sound=sound,
+            candidates=opts.candidates,
+            sound=opts.sound,
             melody_proposer=proposer,
-            melody_engine=melody_engine,
-            melody_pick=melody_pick,
+            melody_engine=opts.melody_engine,
+            melody_pick=opts.melody_pick,
         )
     else:
-        arrangement = arrange(
-            scale,
-            progression,
-            bars_per_chord=bars_per_chord,
-            tempo_bpm=tempo_bpm,
-            style=style,
-            tuning=tuning,
+        arrangement = _ranked_candidates(
+            piece,
+            style=opts.style,
+            tuning=opts.tuning,
             seed=seed_used,
-            candidates=candidates,
+            candidates=opts.candidates,
             melody_proposer=proposer,
-            melody_engine=melody_engine,
-            melody_pick=melody_pick,
-        )
+            melody_engine=opts.melody_engine,
+            melody_pick=opts.melody_pick,
+        )[0]
 
-    # The phrase pick enters the hash only when used, so default folders keep their names.
-    phrase_tag = f"|{melody_pick}|{phrase_hash}" if melody_pick == "phrase" else ""
-    payload_hash = hashlib.sha1(
-        (
-            f"{scale}|{[c.to_label() for c in progression]}|{tempo_bpm}|{style}|{seed}"
-            f"|{melody_engine}|{tuning.name}|{candidates}|{sound}|{bars_per_chord}"
-            f"|{rank_audio}|{melody_model}{phrase_tag}"
-        ).encode()
-    ).hexdigest()[:8]
-    ts = time.strftime("%Y%m%dT%H%M%S")
-    work = _claim_folder(out_dir, f"{ts}-{payload_hash}")
-
-    midi_path = work / "composition.mid"
+    work = _take_folder(piece, opts, phrase_hash)
+    midi_path = work / MIDI_NAME
     build_midi(
         melody=arrangement.melody,
         voicings=arrangement.voicings,
-        bars_per_chord=bars_per_chord,
-        tempo_bpm=tempo_bpm,
-        style=style,
+        bars_per_chord=piece.bars_per_chord,
+        tempo_bpm=piece.tempo_bpm,
+        style=opts.style,
         out_path=midi_path,
-        tuning=tuning,
-        accompaniment=arrangement.accompaniment if style == "fingerstyle" else None,
+        tuning=opts.tuning,
+        accompaniment=arrangement.accompaniment if opts.style == "fingerstyle" else None,
     )
     wav_path = work / "composition.wav"
-    if style == "fingerstyle":
-        _render_fingerstyle_wav(
-            arrangement,
-            wav_path,
-            sound=sound,
-            bars_per_chord=bars_per_chord,
-            tempo_bpm=tempo_bpm,
-            tuning=tuning,
-            humanize_seed=humanize_seed,
-        )
-    elif sound == "plucked":
-        tabbed = list(tab_for_midi_notes(_midi_notes(midi_path), tuning))
-        render_plucked(tabbed, tuning, wav_path, seed=humanize_seed)
-    else:
-        render_wav(midi_path, wav_path)
-
-    if style == "fingerstyle":
-        # One shape per bar, so each bar is named by its own chord.
-        ascii_tab = render_fingerstyle_tab(
-            [*arrangement.melody_tab, *arrangement.accompaniment_tab],
-            arrangement.bar_voicings,
-            bars_per_chord=1,
-            tempo_bpm=tempo_bpm,
-            tuning=tuning,
-        )
-    else:
-        ascii_tab = render_composition_tab(
-            arrangement.melody_tab,
-            arrangement.voicings,
-            bars_per_chord=bars_per_chord,
-            tempo_bpm=tempo_bpm,
-            tuning=tuning,
-        )
-
-    metadata = {
-        "scale": f"{scale.tonic}:{scale.mode}",
-        "progression": [c.to_label() for c in progression],
-        "bars_per_chord": bars_per_chord,
-        "tempo_bpm": tempo_bpm,
-        "style": style,
-        "seed": seed,
-        "seed_used": seed_used,
-        "tuning": tuning.name,
-        "composer_version": COMPOSER_VERSION,
-        "sound": sound,
-        "candidates": arrangement.candidates,
-        "chosen_candidate": arrangement.chosen_candidate,
-        "score": arrangement.score,
-        "final_fallback": arrangement.final_fallback,
-        "identity_misses": (list(arrangement.identity_misses) if style == "fingerstyle" else None),
-        "rank_audio": rank_audio,
-        "audio_scores": audio_scores,
-        "melody_model": melody_model,
-        "melody_model_seconds": melody_model_seconds,
-        "melody_engine": melody_engine,
-        "melody_pick": melody_pick,
-        "phrase_model": phrase_hash,
-    }
+    _render_wav(arrangement, piece, opts, midi_path, wav_path, humanize_seed=seed_used)
+    ascii_tab = _ascii_tab(arrangement, piece, opts)
+    metadata = _metadata(
+        piece,
+        opts,
+        arrangement,
+        seed_used=seed_used,
+        audio_scores=audio_scores,
+        melody_model_seconds=melody_model_seconds,
+        phrase_hash=phrase_hash,
+    )
     (work / MANIFEST_NAME).write_text(
         json.dumps({"manifest_version": MANIFEST_VERSION, **metadata}, indent=2)
     )

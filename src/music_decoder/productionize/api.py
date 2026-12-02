@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
+from music_decoder.compose.manifest import MIDI_NAME
 from music_decoder.productionize import dsp
 from music_decoder.productionize.config import (
     ComposerArrangeConfig,
@@ -41,8 +42,6 @@ from music_decoder.productionize.song import (
 )
 from music_decoder.progress import NullProgress, ProgressCallback
 from music_decoder.types import ChordSymbol, Composition
-
-COMPOSITION_MIDI = "composition.mid"
 
 
 @dataclass(frozen=True)
@@ -104,7 +103,7 @@ def _composer_source(
         return source.midi_path, _override_kwargs(source.metadata, progression, key)
     path = Path(source).expanduser()
     if path.is_dir():
-        path = path / COMPOSITION_MIDI
+        path = path / MIDI_NAME
     if not path.is_file():
         raise ProductionError(f"no composer MIDI file at {path}")
     return path, _override_kwargs(read_manifest(path), progression, key)

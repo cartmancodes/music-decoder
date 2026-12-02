@@ -10,6 +10,7 @@ import soundfile
 
 from music_decoder.chords.templates import QUALITIES, ROOTS, chord_label
 from music_decoder.compose import api as compose_api
+from music_decoder.compose import manifest as take_manifest
 from music_decoder.compose import metrics
 from music_decoder.compose.api import (
     COMPOSE_TAB_WEIGHTS,
@@ -21,6 +22,7 @@ from music_decoder.compose.api import (
     compose_with_options,
 )
 from music_decoder.compose.melody import MAX_INTERVAL, generate_melody
+from music_decoder.compose.model import Piece
 from music_decoder.compose.tabtext import render_melody_tab
 from music_decoder.compose.voicings import shape_faults, voicings_for
 from music_decoder.errors import InvalidProgressionError, InvalidScaleError, MusicDecoderError
@@ -480,6 +482,50 @@ def test_compose_strum_records_one_candidate(tmp_path):
 
 def _silent_render(midi_path, out_path):
     out_path.write_bytes(b"RIFF")
+
+
+def test_resolve_options_for_strum_is_what_compose_records(tmp_path):
+    # Strum switches the fingerstyle-only options off; the default phrase pick
+    # becomes the band pick, so the candidates default to 12, not 200.
+    asked = {"style": "strum", "seed": 4, "rank_audio": True, "melody_model": "amt"}
+    opts = compose_api._resolve_options(
+        Piece(Scale("C", "major"), tuple(_PROG8), 1, 100.0),
+        tuning=STANDARD_EADGBE,
+        out_dir=tmp_path,
+        sound="soundfont",
+        candidates=None,
+        melody_engine="tune",
+        melody_pick=None,
+        **asked,
+    )
+    assert opts == compose_api._Options(
+        style="strum",
+        sound="soundfont",
+        candidates=12,
+        rank_audio=False,
+        melody_model=None,
+        melody_engine="rules",
+        melody_pick="bands",
+        tuning=STANDARD_EADGBE,
+        out_dir=tmp_path,
+        seed=4,
+    )
+    with mock.patch("music_decoder.compose.api.render_wav", side_effect=_silent_render):
+        m = compose_with_options(Scale("C", "major"), _PROG8, out_dir=tmp_path, **asked).metadata
+    recorded = ("style", "sound", "seed", "rank_audio", "melody_model", "melody_engine")
+    assert {k: m[k] for k in (*recorded, "melody_pick")} == {
+        k: getattr(opts, k) for k in (*recorded, "melody_pick")
+    }
+    assert m["tuning"] == opts.tuning.name
+
+
+def test_the_take_files_are_named_by_the_manifest_module(tmp_path):
+    with mock.patch("music_decoder.compose.api.render_wav", side_effect=_silent_render):
+        r = compose_with_options(
+            Scale("C", "major"), _PROG8, style="strum", seed=4, out_dir=tmp_path
+        )
+    assert r.midi_path.name == take_manifest.MIDI_NAME == "composition.mid"
+    assert (r.midi_path.parent / take_manifest.MANIFEST_NAME).is_file()
 
 
 @pytest.mark.parametrize("style", ["fingerstyle", "strum"])
