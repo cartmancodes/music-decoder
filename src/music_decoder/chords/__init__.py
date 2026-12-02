@@ -9,14 +9,12 @@ from typing import Any
 
 import numpy as np
 
+from music_decoder.config.hyperparameters import try_load_hyperparameters
 from music_decoder.dsp.tempwav import temp_wav
-from music_decoder.logging_setup import get_logger
 from music_decoder.types import BeatGrid, ChordSegment
 
 # Minimum beats the template-HMM backend needs (matches its internal threshold).
 _MIN_BEATS = 4
-
-_log = get_logger("chord_detection.adapter")
 
 
 def _resolve_backend() -> str:
@@ -29,12 +27,8 @@ def _resolve_backend() -> str:
     be loaded (downstream the dispatcher in ``chords/api.py`` will further
     fall back to ``template_hmm`` when madmom itself is unimportable).
     """
-    try:
-        from music_decoder.config.hyperparameters import load_hyperparameters
-
-        hp = load_hyperparameters()
-    except Exception as e:  # pragma: no cover - defensive
-        _log.warning("hyperparameters_load_failed", extra={"error": str(e)})
+    hp = try_load_hyperparameters()
+    if hp is None:
         return "madmom_deep_chroma"
     return hp.chord_detection.backend
 

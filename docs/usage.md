@@ -1269,10 +1269,7 @@ muted (not played).
 
 ```yaml
 data_dir: ~/.music-decoder
-log_level: INFO
-ffmpeg_path: ffmpeg
 fluidsynth_soundfont: GeneralUser-GS.sf2
-sample_rate_hz: 22050
 youtube_cache_dir: ${data_dir}/yt_cache
 composition_out_dir: ${data_dir}/compositions
 ```
@@ -1281,7 +1278,6 @@ Override any key via environment variable:
 
 ```bash
 export MUSIC_DECODER_DATA_DIR=/tmp/md-test
-export MUSIC_DECODER_LOG_LEVEL=DEBUG
 export MUSIC_DECODER_YOUTUBE_CACHE_DIR=/var/cache/md/yt
 music-decoder analyze song.mp3
 ```
@@ -1301,7 +1297,7 @@ call time — notably `chord_detection.backend` (used by
 `recognize_chords`) and the `basic_pitch.minimum_frequency_hz` /
 `maximum_frequency_hz` bounds (used by `transcribe`). Some sub-keys
 remain hard-coded in the adapter modules: the `tab_assignment.weights`
-block and `post_processing.median_filter_window` are not currently
+block is not currently
 overridable from the YAML. Those defaults are intentional for v2 and
 are listed in the technical doc §4.x; we track the gap as future work
 in the v2 design spec §14.
@@ -1326,9 +1322,8 @@ Consumed by `pytest -m regression` only.
 
 Source: ingest layer can't find ffmpeg. Confirm with `which ffmpeg`.
 On macOS: `brew install ffmpeg`. On Ubuntu: `sudo apt install ffmpeg`.
-If you need a non-default location, point to it via
-`MUSIC_DECODER_FFMPEG_PATH=/full/path/to/ffmpeg` or by editing
-`config/runtime.yaml`.
+The binary is found through `PATH` only, so for a non-default location
+add its directory to `PATH`.
 
 ### `fluidsynth: FAIL` from doctor
 

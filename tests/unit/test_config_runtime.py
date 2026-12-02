@@ -11,18 +11,12 @@ def test_load_runtime_config_reads_yaml(tmp_path: Path):
         """
         youtube_cache_dir: /tmp/yt_cache
         composition_out_dir: /tmp/compositions
-        log_level: DEBUG
-        ffmpeg_path: /usr/local/bin/ffmpeg
-        model_cache_dir: /tmp/models
-        fixture_dir: /tmp/fixtures
         """
     )
     cfg = load_runtime_config(cfg_path)
     assert isinstance(cfg, RuntimeConfig)
     assert cfg.youtube_cache_dir == Path("/tmp/yt_cache")
     assert cfg.composition_out_dir == Path("/tmp/compositions")
-    assert cfg.log_level == "DEBUG"
-    assert cfg.ffmpeg_path == Path("/usr/local/bin/ffmpeg")
 
 
 def test_env_overrides_yaml(tmp_path: Path, monkeypatch):
@@ -63,17 +57,13 @@ def test_runtime_config_exposes_full_schema(tmp_path: Path):
     cfg_path = tmp_path / "runtime.yaml"
     cfg_path.write_text(
         "data_dir: /tmp/md\n"
-        "log_level: INFO\n"
-        "ffmpeg_path: ffmpeg\n"
         "fluidsynth_soundfont: GeneralUser-GS.sf2\n"
-        "sample_rate_hz: 22050\n"
         "youtube_cache_dir: ${data_dir}/yt_cache\n"
         "composition_out_dir: ${data_dir}/compositions\n"
     )
     cfg = load_runtime_config(cfg_path)
     assert cfg.data_dir == Path("/tmp/md")
     assert cfg.fluidsynth_soundfont == "GeneralUser-GS.sf2"
-    assert cfg.sample_rate_hz == 22050
     # ${data_dir} interpolation resolves into nested paths.
     assert cfg.youtube_cache_dir == Path("/tmp/md/yt_cache")
     assert cfg.composition_out_dir == Path("/tmp/md/compositions")
@@ -90,4 +80,26 @@ def test_runtime_config_defaults_for_optional_fields(tmp_path: Path):
     # Old YAMLs without the new keys still load with defaults.
     assert cfg.data_dir == Path("~/.music-decoder")
     assert cfg.fluidsynth_soundfont == "GeneralUser-GS.sf2"
-    assert cfg.sample_rate_hz == 22050
+
+
+def test_runtime_yaml_still_carrying_removed_keys_loads(tmp_path: Path):
+    cfg_path = tmp_path / "runtime.yaml"
+    cfg_path.write_text(
+        "youtube_cache_dir: /tmp/yt_cache\n"
+        "composition_out_dir: /tmp/compositions\n"
+        "log_level: INFO\n"
+        "ffmpeg_path: ffmpeg\n"
+        "model_cache_dir: /tmp/models\n"
+        "fixture_dir: /tmp/fixtures\n"
+        "sample_rate_hz: 22050\n"
+    )
+    cfg = load_runtime_config(cfg_path)
+    assert cfg.youtube_cache_dir == Path("/tmp/yt_cache")
+    for removed in ("log_level", "ffmpeg_path", "model_cache_dir", "fixture_dir", "sample_rate_hz"):
+        assert not hasattr(cfg, removed)
+
+
+def test_runtime_yaml_without_log_level_loads(tmp_path: Path):
+    cfg_path = tmp_path / "runtime.yaml"
+    cfg_path.write_text("youtube_cache_dir: /tmp/yt\ncomposition_out_dir: /tmp/c\n")
+    assert load_runtime_config(cfg_path).composition_out_dir == Path("/tmp/c")

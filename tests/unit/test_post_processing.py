@@ -86,7 +86,6 @@ def test_apply_post_processing_chains_filters():
         _n(0.52, 1.0, pitch=60, conf=0.95),  # merged with previous
     ]
     params = PostProcessingParams(
-        median_filter_window=3,
         min_note_duration_s=0.05,
         same_pitch_merge_gap_s=0.05,
         rhythmic_snap_confidence_threshold=0.7,
