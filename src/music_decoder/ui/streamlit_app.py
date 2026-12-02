@@ -11,25 +11,9 @@ from music_decoder import analyze, compose
 from music_decoder.config.runtime import load_runtime_config
 from music_decoder.errors import MusicDecoderError
 from music_decoder.progress import ProgressCallback
-from music_decoder.tabs.tuning import (
-    D_STANDARD,
-    DADGAD,
-    DROP_C,
-    DROP_D,
-    EB_HALF_STEP_DOWN,
-    STANDARD_EADGBE,
-)
+from music_decoder.tabs.tuning import TUNING_CHOICES
 from music_decoder.types import ChordSymbol, Scale
 from music_decoder.ui.components.chord_progression import render_chord_timeline
-
-_TUNINGS = {
-    "EADGBE": STANDARD_EADGBE,
-    "Drop D": DROP_D,
-    "Eb": EB_HALF_STEP_DOWN,
-    "D standard": D_STANDARD,
-    "Drop C": DROP_C,
-    "DADGAD": DADGAD,
-}
 
 
 def render() -> None:
@@ -64,7 +48,7 @@ def _render_analyze(out_dir: Path) -> None:
         if url:
             source = url
 
-    tuning_name = st.selectbox("Tuning", list(_TUNINGS.keys()))
+    tuning_name = st.selectbox("Tuning", list(TUNING_CHOICES.keys()))
     declared = st.radio("Declared kind", ("full_mix", "solo_guitar"), horizontal=True)
     use_sep = st.checkbox("Use Demucs separation", value=True)
 
@@ -82,7 +66,7 @@ def _render_analyze(out_dir: Path) -> None:
             res = analyze(
                 source,
                 declared_kind=declared,  # type: ignore[arg-type]
-                tuning=_TUNINGS[tuning_name],
+                tuning=TUNING_CHOICES[tuning_name],
                 use_separation=use_sep,
                 progress=progress,
             )
@@ -131,7 +115,7 @@ def _render_compose(out_dir: Path) -> None:
     bars = st.slider("Bars per chord", 1, 4, 1)
     seed_input = st.text_input("Seed (optional)", value="")
     seed = int(seed_input) if seed_input.strip() else None
-    tuning_name = st.selectbox("Tuning", list(_TUNINGS.keys()), key="compose_tuning")
+    tuning_name = st.selectbox("Tuning", list(TUNING_CHOICES.keys()), key="compose_tuning")
 
     if st.button("Compose"):
         try:
@@ -142,7 +126,7 @@ def _render_compose(out_dir: Path) -> None:
                 bars_per_chord=bars,
                 tempo_bpm=float(tempo),
                 style=cast(Literal["arpeggio", "strum", "fingerstyle"], style),
-                tuning=_TUNINGS[tuning_name],
+                tuning=TUNING_CHOICES[tuning_name],
                 seed=seed,
                 out_dir=out_dir,
             )

@@ -33,6 +33,7 @@ from typing import Any
 
 import numpy as np
 
+from music_decoder.compose.harmony import MAJOR_PCS, MINOR_PCS
 from music_decoder.compose.tune_metrics import (
     FEATURES,
     PENTATONIC,
@@ -67,8 +68,8 @@ SOURCES = (
 )
 
 SCALES: dict[Mode, tuple[int, ...]] = {
-    "major": (0, 2, 4, 5, 7, 9, 11),
-    "minor": (0, 2, 3, 5, 7, 8, 10),
+    "major": MAJOR_PCS,
+    "minor": MINOR_PCS,
 }
 _LETTERS = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 _LABEL = re.compile(r"([A-Za-z])(\d+)")

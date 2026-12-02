@@ -33,9 +33,21 @@ VALID_TONICS: tuple[str, ...] = (
     "A#",
     "B",
 )
-_FLAT_TO_SHARP = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
+FLAT_TO_SHARP: dict[str, str] = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
 
 ChordQuality = Literal["maj", "min", "maj7", "min7", "7", "dim", "sus4", "aug"]
+
+# Chord quality -> semitone offsets above the root.
+CHORD_INTERVALS: dict[str, tuple[int, ...]] = {
+    "maj": (0, 4, 7),
+    "min": (0, 3, 7),
+    "maj7": (0, 4, 7, 11),
+    "min7": (0, 3, 7, 10),
+    "7": (0, 4, 7, 10),
+    "dim": (0, 3, 6),
+    "sus4": (0, 5, 7),
+    "aug": (0, 4, 8),
+}
 
 _QUALITY_PATTERNS: tuple[tuple[str, ChordQuality], ...] = (
     ("maj7", "maj7"),
@@ -71,7 +83,7 @@ class Scale:
         if ":" not in label:
             raise ValueError(f"Scale label must be 'TONIC:mode', got {label!r}")
         tonic, mode = label.split(":", 1)
-        tonic = _FLAT_TO_SHARP.get(tonic, tonic)
+        tonic = FLAT_TO_SHARP.get(tonic, tonic)
         if tonic not in VALID_TONICS:
             raise ValueError(f"Unknown tonic {tonic!r}")
         if mode not in ("major", "minor"):
@@ -84,12 +96,16 @@ class ChordSymbol:
     root: str
     quality: ChordQuality
 
+    @property
+    def root_pc(self) -> int:
+        return VALID_TONICS.index(self.root)
+
     @classmethod
     def parse(cls, label: str) -> ChordSymbol:
         m = re.match(r"^([A-G][#b]?)(.*)$", label)
         if not m:
             raise ValueError(f"Cannot parse chord symbol {label!r}")
-        root = _FLAT_TO_SHARP.get(m.group(1), m.group(1))
+        root = FLAT_TO_SHARP.get(m.group(1), m.group(1))
         if root not in VALID_TONICS:
             raise ValueError(f"Unknown chord root {root!r}")
         rest = m.group(2)

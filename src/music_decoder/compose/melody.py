@@ -115,8 +115,7 @@ def _scale_pitches_in_range(pcs: Collection[int], low: int, high: int) -> list[i
 
 def cadence_pc(scale: Scale, chord: ChordSymbol) -> int:
     """Pitch class of the final note: the tonic if ``chord`` contains it, else its root."""
-    tones = chord_pcs(chord)
-    return tonic_pc(scale) if tonic_pc(scale) in tones else tones[0]
+    return tonic_pc(scale) if tonic_pc(scale) in chord_pcs(chord) else chord.root_pc
 
 
 def final_target(

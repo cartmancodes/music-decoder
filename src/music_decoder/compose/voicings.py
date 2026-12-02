@@ -11,7 +11,6 @@ from music_decoder.compose import harmony
 from music_decoder.errors import InvalidProgressionError
 from music_decoder.tabs.tuning import STANDARD_EADGBE
 from music_decoder.types import (
-    VALID_TONICS,
     ChordSymbol,
     TabPosition,
     Tuning,
@@ -165,7 +164,7 @@ def search_voicing(chord: ChordSymbol, tuning: Tuning) -> tuple[int, ...] | None
 
 def _root_fallback(chord: ChordSymbol, tuning: Tuning) -> VoicedChord:
     # v2 fallback: the root pitch class on every string that reaches it at frets 0-12.
-    root_pc = VALID_TONICS.index(chord.root)
+    root_pc = chord.root_pc
     root_midi = tuning.open_pitches[0] + ((root_pc - tuning.open_pitches[0]) % 12)
     return VoicedChord(
         chord=chord,

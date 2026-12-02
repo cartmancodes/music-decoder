@@ -214,7 +214,7 @@ def final_resolution(
     if tonic_pc(scale) in chord_pcs(last_chord):
         target = tonic_pc(scale)
     else:
-        target = chord_pcs(last_chord)[0]
+        target = last_chord.root_pc
     return melody[-1].pitch % 12 == target
 
 
@@ -602,7 +602,7 @@ def shape_tone_mismatch(
 def bass_is_root(voicing: VoicedChord, tuning: Tuning) -> bool:
     """S2: the lowest sounding pitch is the chord root (False for an empty shape)."""
     pitches = _voicing_pitches(voicing, tuning)
-    return bool(pitches) and min(pitches) % 12 == chord_pcs(voicing.chord)[0]
+    return bool(pitches) and min(pitches) % 12 == voicing.chord.root_pc
 
 
 def hand_shift_rate(frets: Sequence[int]) -> float | None:

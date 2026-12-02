@@ -50,3 +50,10 @@ def test_tuning_is_frozen():
 
 def test_presets_listed():
     assert set(PRESETS.keys()) == {"EADGBE", "Drop_D", "Eb", "D_standard", "Drop_C", "DADGAD"}
+
+
+def test_tuning_choices_are_the_six_display_names_in_order():
+    from music_decoder.tabs.tuning import DROP_D, TUNING_CHOICES
+
+    assert list(TUNING_CHOICES) == ["EADGBE", "Drop D", "Eb", "D standard", "Drop C", "DADGAD"]
+    assert TUNING_CHOICES["Drop D"] is DROP_D

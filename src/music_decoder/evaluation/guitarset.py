@@ -17,12 +17,12 @@ from typing import Any
 import numpy as np
 
 from music_decoder.paths import project_root
+from music_decoder.types import FLAT_TO_SHARP
 
 DEV_PLAYERS = ("00", "01", "02", "03", "04")
 TEST_PLAYERS = ("05",)
 DEFAULT_ROOT = project_root() / "tests" / "fixtures" / "guitarset"
 
-_FLAT_TO_SHARP = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
 _AUDIO_SUFFIX = {
     "audio_mono-mic": "_mic.wav",
     "audio_mono-pickup_mix": "_mix.wav",
@@ -73,7 +73,7 @@ def parse_jams(jams: dict[str, Any], *, track_id: str, audio_path: Path) -> Guit
     tonic, mode = "C", "major"
     if key_anns:
         tonic, mode = str(key_anns[0]["data"][0]["value"]).split(":")
-    tonic = _FLAT_TO_SHARP.get(tonic, tonic)
+    tonic = FLAT_TO_SHARP.get(tonic, tonic)
 
     beat_anns = _by_ns(jams, "beat_position")
     rows = beat_anns[0]["data"] if beat_anns else []

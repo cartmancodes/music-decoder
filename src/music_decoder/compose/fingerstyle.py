@@ -14,7 +14,7 @@ from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 
 from music_decoder.compose.arrangement import FINAL_STAGGER_S, THIN_MARGIN_SEMITONES, _thin_below
-from music_decoder.compose.harmony import chord_pcs, essential_pcs
+from music_decoder.compose.harmony import essential_pcs
 from music_decoder.compose.metrics import moment_playable
 from music_decoder.compose.voicings import MAX_FRETTED_SPAN, ranked_shapes
 from music_decoder.types import Note, TabbedNote, TabPosition, Tuning, VoicedChord
@@ -572,7 +572,7 @@ def _final_chord_ok(
         return False
     opens = hand.tuning.open_pitches
     pitches = [opens[p.string] + p.fret for p in chord]
-    if min(pitches) % 12 != chord_pcs(hand.voicing.chord)[0]:
+    if min(pitches) % 12 != hand.voicing.chord.root_pc:
         return False
     under = {q % 12 for q in pitches if q < final.pitch}
     if not essential <= under:
@@ -663,7 +663,7 @@ def _fallback_final(
     Without one, the bar's own shape under the first position, repaired.
     """
     opens = hand.tuning.open_pitches
-    root = chord_pcs(hand.voicing.chord)[0]
+    root = hand.voicing.chord.root_pc
     shapes = _final_shapes(hand)
     own = _chord_under(hand, shapes[0], positions[0], final, essential, bar_start_s, bar_s)
     for fp in positions:

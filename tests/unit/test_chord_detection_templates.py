@@ -160,3 +160,9 @@ def test_label_index_is_stable():
 def test_unknown_quality_raises():
     with pytest.raises(KeyError):
         template_for("C", "made_up_quality")
+
+
+def test_roots_are_the_shared_tonic_table():
+    from music_decoder import types
+
+    assert ROOTS is types.VALID_TONICS

@@ -45,7 +45,7 @@ from music_decoder.productionize.verse import (
     tonic_harmony,
     voice_led_voicings,
 )
-from music_decoder.types import VALID_TONICS, ChordSymbol, Composition, Scale
+from music_decoder.types import FLAT_TO_SHARP, VALID_TONICS, ChordSymbol, Composition, Scale
 
 
 class ProductionError(MusicDecoderError):
@@ -166,9 +166,6 @@ def _key_label(scale: str) -> str:
     return tonic + ("m" if mode == "minor" else "")
 
 
-_FLAT_TO_SHARP = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
-
-
 def parse_key_tag(key: str) -> Scale | None:
     """The scale a key tag such as ``"F#m"`` or ``"Bb"`` names (flats map to
     sharps; an ``m``, ``min`` or ``minor`` suffix makes it minor), or ``None``
@@ -176,7 +173,7 @@ def parse_key_tag(key: str) -> Scale | None:
     match = re.fullmatch(r"([A-G][#b]?)(m|min|minor)?", key.strip()) if key else None
     if not match:
         return None
-    tonic = _FLAT_TO_SHARP.get(match.group(1), match.group(1))
+    tonic = FLAT_TO_SHARP.get(match.group(1), match.group(1))
     return Scale(tonic, "minor" if match.group(2) is not None else "major")
 
 
@@ -293,7 +290,7 @@ def read_composer_parts(
                 f"{len(progression)} chords do not divide the file's {n_bars} bars evenly"
             )
         per_chord = n_bars // len(progression)
-        root_pcs = [VALID_TONICS.index(progression[b // per_chord].root) for b in range(n_bars)]
+        root_pcs = [progression[b // per_chord].root_pc for b in range(n_bars)]
     else:
         root_pcs = [chord[0] % 12 for chord in chords]
     bar_roots = tuple(_fold(pc, cfg.bass_low) for pc in root_pcs)

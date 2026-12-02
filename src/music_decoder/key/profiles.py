@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from music_decoder.types import VALID_TONICS
+
 # Krumhansl-Kessler (1990)
 KRUMHANSL_KESSLER_MAJOR = (
     6.35,
@@ -59,4 +61,4 @@ TEMPERLEY_MINOR = (
     4.0,
 )
 
-KEYS = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+KEYS = VALID_TONICS

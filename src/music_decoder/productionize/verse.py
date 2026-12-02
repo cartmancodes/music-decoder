@@ -26,8 +26,6 @@ from music_decoder.compose.harmony import chord_pcs, chord_scale_pcs, essential_
 from music_decoder.productionize.config import ComposerArrangeConfig
 from music_decoder.types import VALID_TONICS, ChordSymbol, Scale
 
-_NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-
 
 @dataclass(frozen=True)
 class BarHarmony:
@@ -62,7 +60,7 @@ class BarHarmony:
 
 
 def pitch_name(pitch: int) -> str:
-    return f"{_NOTE_NAMES[pitch % 12]}{pitch // 12 - 1}"
+    return f"{VALID_TONICS[pitch % 12]}{pitch // 12 - 1}"
 
 
 def bar_harmonies(
@@ -84,7 +82,7 @@ def bar_harmonies(
             tones = frozenset(chord_pcs(chord))
             essential = essential_pcs(chord)
             pool = chord_scale_pcs(scale, chord) if scale is not None else used | tones
-            root = VALID_TONICS.index(chord.root)
+            root = chord.root_pc
         else:
             root = root_pcs[b]
             tones = frozenset(p % 12 for p in bar_chords[b])

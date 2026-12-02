@@ -14,6 +14,7 @@ __all__ = [
     "EB_HALF_STEP_DOWN",
     "PRESETS",
     "STANDARD_EADGBE",
+    "TUNING_CHOICES",
     "Tuning",
     "get_preset",
 ]
@@ -35,6 +36,17 @@ EB_HALF_STEP_DOWN = PRESETS["Eb"]
 D_STANDARD = PRESETS["D_standard"]
 DROP_C = PRESETS["Drop_C"]
 DADGAD = PRESETS["DADGAD"]
+
+
+# Display names for the CLI and the UI, in the order their pickers list them.
+TUNING_CHOICES: dict[str, Tuning] = {
+    "EADGBE": STANDARD_EADGBE,
+    "Drop D": DROP_D,
+    "Eb": EB_HALF_STEP_DOWN,
+    "D standard": D_STANDARD,
+    "Drop C": DROP_C,
+    "DADGAD": DADGAD,
+}
 
 
 def get_preset(name: str) -> Tuning:

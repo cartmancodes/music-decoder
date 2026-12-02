@@ -4,23 +4,11 @@ identity-defining ("essential") tones, and the scale adapted to a chord."""
 
 from __future__ import annotations
 
-from music_decoder.types import VALID_TONICS, ChordSymbol, Scale
+from music_decoder.types import CHORD_INTERVALS, VALID_TONICS, ChordSymbol, Scale
 
 # Pitch-class sets relative to the tonic
-_MAJOR_PCS = (0, 2, 4, 5, 7, 9, 11)
-_MINOR_PCS = (0, 2, 3, 5, 7, 8, 10)  # natural minor
-
-# Chord quality -> intervals above the root
-CHORD_INTERVALS: dict[str, tuple[int, ...]] = {
-    "maj": (0, 4, 7),
-    "min": (0, 3, 7),
-    "maj7": (0, 4, 7, 11),
-    "min7": (0, 3, 7, 10),
-    "7": (0, 4, 7, 10),
-    "dim": (0, 3, 6),
-    "sus4": (0, 5, 7),
-    "aug": (0, 4, 8),
-}
+MAJOR_PCS = (0, 2, 4, 5, 7, 9, 11)
+MINOR_PCS = (0, 2, 3, 5, 7, 8, 10)  # natural minor
 
 # The tones that give each quality its identity (third, seventh, altered fifth,
 # suspended fourth); a sounding chord missing one of these is ambiguous.
@@ -59,20 +47,16 @@ def leading_tone_pc(scale: Scale) -> int:
 
 
 def scale_pcs(scale: Scale) -> tuple[int, ...]:
-    base = _MAJOR_PCS if scale.mode == "major" else _MINOR_PCS
+    base = MAJOR_PCS if scale.mode == "major" else MINOR_PCS
     return tuple((p + tonic_pc(scale)) % 12 for p in base)
 
 
-def _root_pc(chord: ChordSymbol) -> int:
-    return VALID_TONICS.index(chord.root)
-
-
 def chord_pcs(chord: ChordSymbol) -> tuple[int, ...]:
-    return tuple((i + _root_pc(chord)) % 12 for i in CHORD_INTERVALS[chord.quality])
+    return tuple((i + chord.root_pc) % 12 for i in CHORD_INTERVALS[chord.quality])
 
 
 def essential_pcs(chord: ChordSymbol) -> frozenset[int]:
-    return frozenset((i + _root_pc(chord)) % 12 for i in ESSENTIAL_INTERVALS[chord.quality])
+    return frozenset((i + chord.root_pc) % 12 for i in ESSENTIAL_INTERVALS[chord.quality])
 
 
 def _spelling(scale: Scale, chord: ChordSymbol) -> list[tuple[int, int]]:
@@ -85,7 +69,7 @@ def _spelling(scale: Scale, chord: ChordSymbol) -> list[tuple[int, int]]:
     the upper degree (flat-side spelling, as in bVII, bVI, bII).
     """
     degrees = scale_pcs(scale)
-    root = _root_pc(chord)
+    root = chord.root_pc
     if root in degrees:
         starts = [degrees.index(root)]
     else:

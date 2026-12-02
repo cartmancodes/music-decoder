@@ -49,24 +49,18 @@ from music_decoder.productionize.samples import (
     piano_refs,
 )
 from music_decoder.tabs.render import render_ascii_tab
-from music_decoder.tabs.tuning import (
-    D_STANDARD,
-    DADGAD,
-    DROP_C,
-    DROP_D,
-    EB_HALF_STEP_DOWN,
-    STANDARD_EADGBE,
-)
+from music_decoder.tabs.tuning import TUNING_CHOICES
 from music_decoder.types import ChordSymbol, Scale
 
+# `Drop-D` is an alias that sits right after `Drop D`, which is the order `--help` lists.
 _TUNINGS = {
-    "EADGBE": STANDARD_EADGBE,
-    "Drop D": DROP_D,
-    "Drop-D": DROP_D,
-    "Eb": EB_HALF_STEP_DOWN,
-    "D standard": D_STANDARD,
-    "Drop C": DROP_C,
-    "DADGAD": DADGAD,
+    "EADGBE": TUNING_CHOICES["EADGBE"],
+    "Drop D": TUNING_CHOICES["Drop D"],
+    "Drop-D": TUNING_CHOICES["Drop D"],
+    "Eb": TUNING_CHOICES["Eb"],
+    "D standard": TUNING_CHOICES["D standard"],
+    "Drop C": TUNING_CHOICES["Drop C"],
+    "DADGAD": TUNING_CHOICES["DADGAD"],
 }
 
 

@@ -127,3 +127,9 @@ def test_ambiguous_chromatic_chord_uses_the_flat_side_spelling():
 def test_every_chord_quality_has_a_row_in_each_compose_table(table):
     # docs/architecture-technical.md "Add a new chord quality" lists these tables
     assert set(table) == set(QUALITIES)
+
+
+def test_chord_intervals_are_the_shared_table():
+    from music_decoder import types
+
+    assert CHORD_INTERVALS is types.CHORD_INTERVALS
