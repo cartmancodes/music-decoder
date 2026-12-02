@@ -10,6 +10,8 @@ from music_decoder.chords import voicings as canonical
 from music_decoder.compose import harmony
 from music_decoder.errors import InvalidProgressionError
 from music_decoder.tabs.tuning import STANDARD_EADGBE
+from music_decoder.tabs.tuning import hashable_tuning as hashable_tuning
+from music_decoder.tabs.tuning import position_pitch as position_pitch
 from music_decoder.types import (
     ChordSymbol,
     TabPosition,
@@ -32,11 +34,6 @@ SEARCH_MIN_STRINGS = 4
 _MAX_FRET = 22
 
 
-def position_pitch(tuning: Tuning, position: TabPosition) -> int:
-    """The MIDI pitch of ``position`` in ``tuning``: its string's open pitch plus its fret."""
-    return tuning.open_pitches[position.string] + position.fret
-
-
 def voiced_pitches(voicing: VoicedChord, tuning: Tuning) -> list[int]:
     """The pitches ``voicing`` sounds in ``tuning``, lowest first."""
     return sorted(position_pitch(tuning, p) for p in voicing.positions if p.fret >= 0)
@@ -47,12 +44,6 @@ def voiced(chord: ChordSymbol, frets: Sequence[int]) -> VoicedChord:
     return VoicedChord(
         chord=chord, positions=tuple(TabPosition(string=s, fret=f) for s, f in enumerate(frets))
     )
-
-
-def hashable_tuning(tuning: Tuning) -> Tuning:
-    """``tuning`` with its open pitches as a tuple: a Tuning built with a list
-    must still hash for the cached searches and compare equal to EADGBE."""
-    return Tuning(tuning.name, tuple(tuning.open_pitches))
 
 
 def shape_faults(frets: Sequence[int], tuning: Tuning, chord: ChordSymbol) -> tuple[str, ...]:

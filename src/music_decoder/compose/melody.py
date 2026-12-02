@@ -32,9 +32,28 @@ from music_decoder.compose.harmony import (
     scale_pcs,
     tonic_pc,
 )
-from music_decoder.compose.metrics import ARCH_PEAK, PEAK_WINDOW, hook_cell
+from music_decoder.compose.metrics import PEAK_WINDOW, hook_cell
 from music_decoder.compose.rhythm import form_labels, phrase_layout, plan_bars
+from music_decoder.compose.rules import (
+    FIFTH,
+    FORBIDDEN_INTERVALS,
+    arch,
+    bar_candidates,
+    cadence_pc,
+    check_allowed,
+    feasible_sets,
+    final_target,
+    prior_bonus,
+    prior_target,
+    sign,
+    smooth,
+)
+from music_decoder.compose.rules import PRIOR_WEIGHT as PRIOR_WEIGHT
+from music_decoder.compose.rules import PRIOR_WIDTH as PRIOR_WIDTH
 from music_decoder.types import ChordSymbol, Note, Scale
+
+# Tests import the prior rule under this name.
+_prior_target = prior_target
 
 # Log-weight by interval size in semitones: steps preferred, repeats and wide
 # leaps discouraged, tritone strongly avoided. Intervals > 12 are never chosen.
@@ -73,8 +92,9 @@ GRAVITY_WIDTH = 6.0
 CADENCE_PULL = 0.25  # per semitone from the final target, final bar only
 CADENCE_END_NON_CHORD_TONE = -3.0  # last note of a cadence bar
 MIN_FLOOR_CANDIDATES = 5  # a chord floor applies only if it leaves this many pitches
-SMOOTH_LIMIT = 7  # largest interval allowed without justification: a perfect fifth
-FORBIDDEN_INTERVALS = frozenset({6, 10, 11})  # tritone, minor and major seventh
+VELOCITY_STRONG = 80  # a bar's first note and the cadence target
+VELOCITY_WEAK = 70  # the other notes; one in mid-bar takes the mean of the two
+SMOOTH_LIMIT = FIFTH  # largest interval allowed without justification
 CHORD_CHANGE_STEP_BONUS = 1.0  # step (1-2 semitones) into a new chord
 # Phrase shaping (v5 spec 5.3), only with generate_melody(phrase_shaping=True).
 # Tuned from the plan's starting values (hook 3.0/1.5, variation 2, contour
@@ -98,36 +118,11 @@ PEAK_BONUS = 2.5  # a new phrase maximum inside the peak window
 # reaching it after the window.
 PEAK_AFTER = -7.0
 
-# The soft pitch prior (v5 spec 5.5), only with generate_melody(pitch_prior=):
-# PRIOR_WEIGHT * exp(-d / PRIOR_WIDTH), d the semitones to the nearest octave
-# of the proposed pitch. Small enough that the hard rules, the reach sets and
-# the cadence still decide.
-PRIOR_WEIGHT = 2.0
-PRIOR_WIDTH = 2.0  # semitones
-_PRIOR_EPS_S = 1e-6  # onsets this close count as equal
-
 PeakPhase = Literal["before", "inside", "after"]
 
 
 def _scale_pitches_in_range(pcs: Collection[int], low: int, high: int) -> list[int]:
     return [p for p in range(low, high + 1) if (p % 12) in pcs]
-
-
-def cadence_pc(scale: Scale, chord: ChordSymbol) -> int:
-    """Pitch class of the final note: the tonic if ``chord`` contains it, else its root."""
-    return tonic_pc(scale) if tonic_pc(scale) in chord_pcs(chord) else chord.root_pc
-
-
-def final_target(
-    scale: Scale, chord: ChordSymbol, candidates: Sequence[int], reference: int
-) -> int:
-    """Final pitch: the candidate of :func:`cadence_pc` nearest ``reference``
-    (ties -> lower)."""
-    target_pc = cadence_pc(scale, chord)
-    matches = [p for p in candidates if p % 12 == target_pc]
-    if not matches:
-        raise ValueError("No cadence target pitch in the requested range.")
-    return min(matches, key=lambda p: (abs(p - reference), p))
 
 
 @dataclass(frozen=True)
@@ -169,10 +164,6 @@ class NoteContext:
     prior_target: int | None = None
 
 
-def _sign(x: int) -> int:
-    return (x > 0) - (x < 0)
-
-
 def score_pitch(candidate: int, ctx: NoteContext, tessitura_center: int) -> float:
     """Log-weight of ``candidate``; ``-inf`` excludes it."""
     if ctx.target is not None and abs(candidate - ctx.target) > MAX_INTERVAL:
@@ -195,7 +186,7 @@ def score_pitch(candidate: int, ctx: NoteContext, tessitura_center: int) -> floa
         if ctx.resolve_up and interval == 1:
             score += LEADING_TONE_RESOLUTION
         if ctx.motif_interval is not None:
-            if _sign(interval) == _sign(ctx.motif_interval):
+            if sign(interval) == sign(ctx.motif_interval):
                 score += MOTIF_SIGN_BONUS
             if abs(interval - ctx.motif_interval) <= 1:
                 score += MOTIF_SIZE_BONUS
@@ -235,8 +226,7 @@ def score_pitch(candidate: int, ctx: NoteContext, tessitura_center: int) -> floa
     if ctx.target is not None:
         score -= CADENCE_PULL * abs(candidate - ctx.target)
     if ctx.prior_target is not None:
-        r = (candidate - ctx.prior_target) % 12
-        score += PRIOR_WEIGHT * math.exp(-min(r, 12 - r) / PRIOR_WIDTH)
+        score += prior_bonus(candidate, ctx.prior_target)
     if ctx.cadence_end and not is_chord_tone:
         score += CADENCE_END_NON_CHORD_TONE
     return score
@@ -280,30 +270,8 @@ def admissible(candidate: int, ctx: NoteContext) -> bool:
         and candidate % 12 in ctx.chord_pcs
         and abs(ctx.prev_interval) <= 2
         and ctx.recovery_pool is not None
-        and any(1 <= (candidate - r) * _sign(interval) <= 2 for r in ctx.recovery_pool)
+        and any(1 <= (candidate - r) * sign(interval) <= 2 for r in ctx.recovery_pool)
     )
-
-
-def smooth(a: int, b: int) -> bool:
-    """A move of at most a fifth that is not a tritone."""
-    return abs(b - a) <= SMOOTH_LIMIT and abs(b - a) != 6
-
-
-def feasible_sets(
-    candidates: Sequence[int], n_free: int, goal: Collection[int]
-) -> list[frozenset[int]]:
-    """Per free slot, the candidates from which ``goal`` stays reachable by smooth moves.
-
-    Built backward: the last free slot must move smoothly into ``goal``, each
-    earlier slot smoothly into the next slot's set.
-    """
-    sets: list[frozenset[int]] = []
-    nxt: Collection[int] = goal
-    for _ in range(n_free):
-        here = frozenset(c for c in candidates if any(smooth(c, x) for x in nxt))
-        sets.append(here)
-        nxt = here
-    return sets[::-1]
 
 
 def ranked_scores(
@@ -320,23 +288,6 @@ def ranked_scores(
         if any(math.isfinite(s) for s in scores):
             return scores, level
     return plain, 2
-
-
-def _prior_target(prior: Sequence[Note], onset_s: float, eighth_s: float) -> int | None:
-    """The prior's pitch at ``onset_s``: the highest note sounding then, else
-    the highest at the nearest onset at most ``eighth_s`` later, else None."""
-    sounding = [
-        n.pitch
-        for n in prior
-        if n.start_s <= onset_s + _PRIOR_EPS_S and onset_s < n.end_s - _PRIOR_EPS_S
-    ]
-    if sounding:
-        return max(sounding)
-    ahead = [n for n in prior if onset_s < n.start_s <= onset_s + eighth_s + _PRIOR_EPS_S]
-    if not ahead:
-        return None
-    first = min(n.start_s for n in ahead)
-    return max(n.pitch for n in ahead if n.start_s <= first + _PRIOR_EPS_S)
 
 
 def _sample(
@@ -504,12 +455,6 @@ def _phrase_of_bar(n_bars: int) -> list[_Phrase]:
     return phrases
 
 
-def _arch(x: float) -> float:
-    """The arch's height (0 to 1) at ``x``, a fraction of the phrase: a straight
-    rise to ``ARCH_PEAK`` and a straight fall to the phrase's end."""
-    return x / ARCH_PEAK if x <= ARCH_PEAK else (1.0 - x) / (1.0 - ARCH_PEAK)
-
-
 def _peak_phase(x: float) -> PeakPhase:
     if x < PEAK_WINDOW[0]:
         return "before"
@@ -522,7 +467,7 @@ def _shaped(
     """``ctx`` with the arch target and the peak-window phase of this note."""
     x = (bar_idx - phrase.start + bar_fraction) / phrase.length
     base = tessitura_center + ARCH_BASE_OFFSET + (B_REGISTER_LIFT if phrase.label == "B" else 0)
-    return replace(ctx, contour_target=base + ARCH_SPAN * _arch(x), peak_phase=_peak_phase(x))
+    return replace(ctx, contour_target=base + ARCH_SPAN * arch(x), peak_phase=_peak_phase(x))
 
 
 def generate_melody(
@@ -535,8 +480,6 @@ def generate_melody(
     pitch_low: int = 62,  # D4
     pitch_high: int = 79,  # G5
     seed: int | None = None,
-    velocity_strong: int = 80,
-    velocity_weak: int = 70,
     tessitura_center: int = 70,  # A#4
     chord_floors: Sequence[int | None] | None = None,
     allowed_pitches: Sequence[frozenset[int]] | None = None,
@@ -577,10 +520,7 @@ def generate_melody(
         if not _scale_pitches_in_range(scale_pcs(scale), pitch_low, pitch_high):
             raise ValueError("Scale has no pitches in the requested range.")
     else:
-        if len(allowed_pitches) != n_bars:
-            raise ValueError("allowed_pitches needs one set per bar.")
-        if any(not pitches for pitches in allowed_pitches):
-            raise ValueError("allowed_pitches has an empty set.")
+        check_allowed(allowed_pitches, n_bars)
         if chord_floors is not None:
             raise ValueError("allowed_pitches and chord_floors cannot be combined.")
     if chord_floors is not None and len(chord_floors) != len(progression):
@@ -592,16 +532,16 @@ def generate_melody(
 
     beat_s = 60.0 / tempo_bpm
     bar_s = 4.0 * beat_s
-    v_mid = (velocity_strong + velocity_weak) // 2
+    v_mid = (VELOCITY_STRONG + VELOCITY_WEAK) // 2
     if notes_per_bar is None:
         bars = _phrase_bars(
-            n_bars, beat_s, rng, velocity_strong, v_mid, velocity_weak, contrast_b=phrase_shaping
+            n_bars, beat_s, rng, VELOCITY_STRONG, v_mid, VELOCITY_WEAK, contrast_b=phrase_shaping
         )
         if final_whole_note and bars:
-            whole = _Slot(0.0, 8 * beat_s / 2.0, 8, True, velocity_strong)
+            whole = _Slot(0.0, 8 * beat_s / 2.0, 8, True, VELOCITY_STRONG)
             bars[-1] = replace(bars[-1], slots=(whole,), motif_from=None)
     else:
-        bars = _grid_bars(n_bars, beat_s, notes_per_bar, velocity_strong, v_mid, velocity_weak)
+        bars = _grid_bars(n_bars, beat_s, notes_per_bar, VELOCITY_STRONG, v_mid, VELOCITY_WEAK)
     if not bars:  # legacy grid over no bars: nothing to play, as in v2
         return []
     lead, tonic = leading_tone_pc(scale), tonic_pc(scale)
@@ -634,9 +574,7 @@ def generate_melody(
         approach_bar = one_note_final and bar_idx == len(bars) - 2
         cadence = cadence_pc(scale, chord) if bar.final else None
         if allowed_pitches is not None:
-            in_scale = chord_scale_pcs(scale, chord)
-            floored = sorted(p for p in allowed_pitches[bar_idx] if p % 12 in in_scale)
-            floored = floored or sorted(allowed_pitches[bar_idx])
+            floored = bar_candidates(scale, chord, allowed_pitches[bar_idx])
             options = [floored]
         else:
             floored = _candidates(scale, chord, pitch_low, pitch_high, floor, prev, cadence)
@@ -702,7 +640,7 @@ def generate_melody(
                 if pitch_prior is not None:
                     ctx = replace(
                         ctx,
-                        prior_target=_prior_target(
+                        prior_target=prior_target(
                             pitch_prior, bar_idx * bar_s + slot.offset_s, beat_s / 2.0
                         ),
                     )
@@ -717,7 +655,7 @@ def generate_melody(
                 scores, _ = ranked_scores(candidates, ctx, tessitura_center)
                 h = ctx.hook_interval
                 if varied is not None and h is not None and prev is not None and k > varied:
-                    v = h + HOOK_VARIATION * (_sign(h) or 1)
+                    v = h + HOOK_VARIATION * (sign(h) or 1)
                     if any(
                         c - prev == v and math.isfinite(x)
                         for c, x in zip(candidates, scores, strict=True)
@@ -734,7 +672,7 @@ def generate_melody(
                     start_s=start,
                     end_s=start + slot.length_s * 0.95,
                     pitch=pitch,
-                    velocity=velocity_strong if (target is not None and last) else slot.velocity,
+                    velocity=VELOCITY_STRONG if (target is not None and last) else slot.velocity,
                     confidence=1.0,
                 )
             )

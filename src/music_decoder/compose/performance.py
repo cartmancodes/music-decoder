@@ -215,14 +215,12 @@ def let_ring(
     return dataclasses.replace(part, accompaniment_tab=tuple(accompaniment))
 
 
-def humanize(
-    notes: Sequence[Note], *, seed: int, max_offset_s: float = MAX_OFFSET_S
-) -> tuple[Note, ...]:
+def humanize(notes: Sequence[Note], *, seed: int) -> tuple[Note, ...]:
     """Shift each stroke by a small random offset. Spec 5.1, micro-timing.
 
     Onsets within 60 ms of a stroke's first onset (:func:`stroke_heads`)
     form one stroke and all move by the same offset, so a roll keeps its
-    stagger. Offsets are uniform in ``[-max_offset_s, +max_offset_s]``, one
+    stagger. Offsets are uniform in ``[-MAX_OFFSET_S, +MAX_OFFSET_S]``, one
     per stroke in time order from ``numpy.random.default_rng(seed)``. Lengths
     are kept, except that a note ends at least :data:`RELEASE_GAP_S` before
     the next onset of the same pitch in ``notes`` (a same-pitch overlap would
@@ -230,7 +228,7 @@ def humanize(
     moves below 0. The result follows ``notes``' order.
     """
     heads = stroke_heads([n.start_s for n in notes])
-    offsets = np.random.default_rng(seed).uniform(-max_offset_s, max_offset_s, size=len(heads))
+    offsets = np.random.default_rng(seed).uniform(-MAX_OFFSET_S, MAX_OFFSET_S, size=len(heads))
     shift = {head: float(off) for head, off in zip(heads, offsets, strict=True)}
     # a stroke's offset must not take its earliest onset below 0
     out: list[Note] = []

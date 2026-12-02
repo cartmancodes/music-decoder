@@ -4,7 +4,7 @@ import statistics
 
 import pytest
 
-from music_decoder.compose import metrics
+from music_decoder.compose import melody, metrics, rules
 from music_decoder.compose.melody import (
     CHORD_CHANGE_STEP_BONUS,
     HOOK_EXACT,
@@ -693,6 +693,12 @@ def test_prior_bonus_falls_off_with_octave_aware_distance():
     assert _prior_gain(76, 74) == pytest.approx(PRIOR_WEIGHT * math.exp(-2 / PRIOR_WIDTH))
     assert _prior_gain(72, 83) == pytest.approx(PRIOR_WEIGHT * math.exp(-1 / PRIOR_WIDTH))
     assert _prior_gain(74, None) == 0.0
+
+
+def test_the_prior_rules_are_the_shared_ones():
+    assert melody._prior_target is rules.prior_target
+    assert rules.prior_bonus(60, 60) == PRIOR_WEIGHT
+    assert rules.prior_bonus(66, 60) == PRIOR_WEIGHT * math.exp(-6 / PRIOR_WIDTH)
 
 
 def _n(start, end, pitch):

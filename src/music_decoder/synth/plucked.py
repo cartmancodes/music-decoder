@@ -22,8 +22,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.signal import lfilter
 
-from music_decoder.compose.voicings import position_pitch
 from music_decoder.dsp.tempwav import write_wav_pcm16
+from music_decoder.tabs.tuning import position_pitch
 from music_decoder.types import Note, TabbedNote, TabPosition, Tuning
 
 PLUCK_POSITION = 0.18  # pluck-position comb delay, as a fraction of the period

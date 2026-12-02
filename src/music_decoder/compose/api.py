@@ -28,13 +28,14 @@ from music_decoder.compose.fingerstyle import (
 )
 from music_decoder.compose.harmony import essential_pcs
 from music_decoder.compose.manifest import MANIFEST_NAME, MANIFEST_VERSION
-from music_decoder.compose.melody import cadence_pc, generate_melody
+from music_decoder.compose.melody import generate_melody
 from music_decoder.compose.ml import MelodyProposer
 from music_decoder.compose.model import Arrangement as Arrangement
 from music_decoder.compose.model import MelodyEngine as MelodyEngine
 from music_decoder.compose.model import MelodyPick as MelodyPick
 from music_decoder.compose.model import Sound, Style
 from music_decoder.compose.performance import humanize, let_ring, shape_dynamics
+from music_decoder.compose.rules import cadence_pc
 from music_decoder.compose.scoring import candidate_seeds, phrase_distances, score_arrangement
 from music_decoder.compose.shapes import choose_bar_shapes, repair_identity
 from music_decoder.compose.tabtext import render_composition_tab, render_fingerstyle_tab
@@ -572,10 +573,9 @@ def _rank_by_audio(
     bars_per_chord: int,
     tempo_bpm: float,
     tuning: Tuning,
-    seed: int | None,
+    seed: int,
     candidates: int,
     sound: Sound,
-    humanize_seed: int,
     melody_proposer: MelodyProposer | None = None,
     melody_engine: MelodyEngine = "rules",
     melody_pick: MelodyPick = "bands",
@@ -609,7 +609,7 @@ def _rank_by_audio(
                 bars_per_chord=bars_per_chord,
                 tempo_bpm=tempo_bpm,
                 tuning=tuning,
-                humanize_seed=humanize_seed,
+                humanize_seed=seed,
             )
         rows = scorer.score(wavs)
     scale_s = (
@@ -722,7 +722,6 @@ def compose_with_options(
             seed=seed_used,
             candidates=candidates,
             sound=sound,
-            humanize_seed=humanize_seed,
             melody_proposer=proposer,
             melody_engine=melody_engine,
             melody_pick=melody_pick,

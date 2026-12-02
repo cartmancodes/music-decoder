@@ -37,7 +37,9 @@ THUMB_VELOCITY = 72
 FILL_VELOCITY = 64
 FINAL_VELOCITY = 80  # v3's final stroke
 FINAL_MAX_FRET = 12  # highest fret for a final note outside the hand's reach
-EPS_S = 1e-4  # notes must share more than this much time to overlap
+# Notes must share more than this much time to overlap, and a note starting
+# this close before a bar line belongs to the bar that line opens.
+EPS_S = 1e-4
 
 
 @dataclass(frozen=True)

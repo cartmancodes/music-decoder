@@ -22,7 +22,6 @@ from music_decoder.compose.tune_corpus import Song
 from music_decoder.types import CHORD_INTERVALS, ChordSymbol, Note, Scale
 
 SLOTS_PER_BAR = 16
-NO_ONSET = 0
 CONTEXT_SLOTS = 512
 MAX_PHRASE_BARS = 15
 TEMPO_EDGES = (80.0, 100.0, 120.0)

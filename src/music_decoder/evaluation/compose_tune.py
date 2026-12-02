@@ -32,9 +32,10 @@ import numpy as np
 
 from music_decoder.compose import metrics
 from music_decoder.compose.api import Arrangement, arrange_candidates
+from music_decoder.compose.rules import FIFTH
 from music_decoder.compose.tune import MAX_LEAP
 from music_decoder.compose.tune_metrics import FEATURES, tune_features
-from music_decoder.evaluation.compose_musicality import SEVENTH_QUALITIES, realize
+from music_decoder.evaluation.compose_musicality import realize, triad_bars
 from music_decoder.tabs.tuning import STANDARD_EADGBE, Tuning
 from music_decoder.types import ChordSymbol, Scale
 
@@ -55,7 +56,7 @@ LONG_KEYS = 4  # the 16-bar pieces use the first four keys of each mode
 
 # T3 limits (v6 spec 5.5; L2 and L3 by ruling R10)
 MAX_MOVE = MAX_LEAP  # no move over a fifth (ruling R10)
-MAX_CHANGE_MOVE = 7  # chord-change and final-approach moves at most a fifth
+MAX_CHANGE_MOVE = FIFTH  # chord-change and final-approach moves at most a fifth
 MIN_FINAL_BEATS = 1.5
 
 
@@ -70,11 +71,7 @@ class TuneInputs:
 
 @dataclass(frozen=True)
 class TuneCase:
-    scale: Scale
-    progression: tuple[ChordSymbol, ...]
-    bars_per_chord: int
-    tempo_bpm: float
-    seed: int
+    inputs: TuneInputs
     arrangement: Arrangement  # the best of CANDIDATES, as compose() writes it
     features: dict[str, float]  # tune_features of candidate 0, before any selection
 
@@ -133,15 +130,7 @@ def build_tune_case(inputs: TuneInputs, tuning: Tuning = STANDARD_EADGBE) -> Tun
     features = tune_features(
         first.melody, inputs.scale, inputs.progression, inputs.bars_per_chord, inputs.tempo_bpm
     )
-    return TuneCase(
-        scale=inputs.scale,
-        progression=inputs.progression,
-        bars_per_chord=inputs.bars_per_chord,
-        tempo_bpm=inputs.tempo_bpm,
-        seed=inputs.seed,
-        arrangement=ranked[0],
-        features=features,
-    )
+    return TuneCase(inputs=inputs, arrangement=ranked[0], features=features)
 
 
 def tune_cases(matrix: Matrix) -> list[TuneCase]:
@@ -154,7 +143,7 @@ def tune_report(cases: Sequence[TuneCase]) -> dict[str, dict[str, dict[str, floa
     ``features`` (a case without a feature is left out of that feature)."""
     out: dict[str, dict[str, dict[str, float]]] = {}
     for mode in ("major", "minor"):
-        rows = [c.features for c in cases if c.scale.mode == mode]
+        rows = [c.features for c in cases if c.inputs.scale.mode == mode]
         per_feature: dict[str, dict[str, float]] = {}
         for name in FEATURES:
             values = [r[name] for r in rows if name in r]
@@ -169,19 +158,16 @@ def tune_report(cases: Sequence[TuneCase]) -> dict[str, dict[str, dict[str, floa
 def triad_identity(case: TuneCase) -> list[bool]:
     """P3 per triad-family bar: the accompaniment alone sounds every essential
     tone (as ``compose_musicality`` computes ``P3t``)."""
-    a, prog, bars = case.arrangement, case.progression, case.bars_per_chord
-    identity = metrics.bar_identity(a.accompaniment, prog, bars, case.tempo_bpm)
-    return [
-        met
-        for bar, met in enumerate(identity)
-        if prog[bar // bars].quality not in SEVENTH_QUALITIES
-    ]
+    inputs = case.inputs
+    prog, bars = inputs.progression, inputs.bars_per_chord
+    identity = metrics.bar_identity(case.arrangement.accompaniment, prog, bars, inputs.tempo_bpm)
+    return triad_bars(identity, prog, bars)
 
 
 def guarantee_failures(case: TuneCase, tuning: Tuning = STANDARD_EADGBE) -> list[str]:
     """The T3 guitar guarantees one case breaks (P3 is pooled separately, see
     :func:`triad_identity`); empty when it keeps them all."""
-    a = case.arrangement
+    a, inputs = case.arrangement, case.inputs
     part = (*a.melody_tab, *a.accompaniment_tab)
     failures: list[str] = []
     if metrics.playable_moment_ratio(part) != 1.0:
@@ -195,7 +181,7 @@ def guarantee_failures(case: TuneCase, tuning: Tuning = STANDARD_EADGBE) -> list
     if metrics.max_interval(a.melody) > MAX_MOVE:
         failures.append(f"max_interval={metrics.max_interval(a.melody)}")
     moves = metrics.chord_change_moves(
-        a.melody, case.progression, case.bars_per_chord, case.tempo_bpm
+        a.melody, inputs.progression, inputs.bars_per_chord, inputs.tempo_bpm
     )
     if max(moves, default=0) > MAX_CHANGE_MOVE:
         failures.append(f"chord_change_move={max(moves)}")
@@ -206,21 +192,22 @@ def guarantee_failures(case: TuneCase, tuning: Tuning = STANDARD_EADGBE) -> list
     if recovered != leaps:
         failures.append(f"L2={recovered}/{leaps}")
     unjustified = metrics.unjustified_large_leap_count(
-        a.melody, case.progression, case.bars_per_chord, case.tempo_bpm
+        a.melody, inputs.progression, inputs.bars_per_chord, inputs.tempo_bpm
     )
     if unjustified:
         failures.append(f"L3={unjustified}")
-    if metrics.final_note_beats(a.melody, case.tempo_bpm) < MIN_FINAL_BEATS:
-        failures.append(f"final_beats={metrics.final_note_beats(a.melody, case.tempo_bpm):.3f}")
-    if not metrics.final_resolution(a.melody, case.scale, case.progression):
+    if metrics.final_note_beats(a.melody, inputs.tempo_bpm) < MIN_FINAL_BEATS:
+        failures.append(f"final_beats={metrics.final_note_beats(a.melody, inputs.tempo_bpm):.3f}")
+    if not metrics.final_resolution(a.melody, inputs.scale, inputs.progression):
         failures.append("final_resolution")
     return failures
 
 
 def describe(case: TuneCase) -> str:
     """A short name for a case: key, progression, bars per chord, tempo, seed."""
-    chords = " ".join(c.to_label() for c in case.progression)
+    inputs = case.inputs
+    chords = " ".join(c.to_label() for c in inputs.progression)
     return (
-        f"{case.scale.tonic}:{case.scale.mode} [{chords}] x{case.bars_per_chord}"
-        f" @{case.tempo_bpm:g} seed={case.seed}"
+        f"{inputs.scale.tonic}:{inputs.scale.mode} [{chords}] x{inputs.bars_per_chord}"
+        f" @{inputs.tempo_bpm:g} seed={inputs.seed}"
     )

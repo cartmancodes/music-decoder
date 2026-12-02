@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from itertools import pairwise
 
 from music_decoder.compose.fingerstyle import EPS_S, hand_shape, sounding_at
@@ -29,6 +29,8 @@ from music_decoder.compose.harmony import (
     tonic_pc,
 )
 from music_decoder.compose.rhythm import phrase_layout
+from music_decoder.compose.rules import ARCH_PEAK as ARCH_PEAK
+from music_decoder.compose.rules import FIFTH, FORBIDDEN_INTERVALS, arch, sign
 from music_decoder.compose.voicings import moment_playable as moment_playable
 from music_decoder.compose.voicings import position_pitch, voiced_pitches
 from music_decoder.types import (
@@ -42,8 +44,6 @@ from music_decoder.types import (
 
 _GRID_TOL_S = 1e-3  # onset counts as "on the grid" within 1 ms
 _STROKE_WINDOW_S = 0.06  # onsets this close to a stroke's first onset belong to it
-_FORBIDDEN_SIZES = frozenset({6, 10, 11})  # tritone, minor and major seventh
-_FIFTH = 7  # leaps larger than this are "large"
 _OCTAVE = 12  # intervals larger than this are forbidden
 
 
@@ -114,11 +114,22 @@ def repeat_ratio(melody: Sequence[Note]) -> float | None:
 def large_leap_ratio(melody: Sequence[Note]) -> float | None:
     """M4: share of intervals larger than a perfect fifth."""
     ivs = intervals(melody)
-    return _ratio(sum(abs(i) > 7 for i in ivs), len(ivs))
+    return _ratio(sum(abs(i) > FIFTH for i in ivs), len(ivs))
 
 
 def max_interval(melody: Sequence[Note]) -> int:
     return max((abs(i) for i in intervals(melody)), default=0)
+
+
+def _recovery_counts(melody: Sequence[Note], min_leap: int) -> tuple[int, int]:
+    """(leaps of ``min_leap`` semitones or more followed by another note, of those
+    recovered: the next interval moves the opposite way by 1-2 semitones)."""
+    leaps = recovered = 0
+    for i, j in pairwise(intervals(melody)):
+        if abs(i) >= min_leap:
+            leaps += 1
+            recovered += i * j < 0 and 1 <= abs(j) <= 2
+    return leaps, recovered
 
 
 def leap_recovery_counts(melody: Sequence[Note]) -> tuple[int, int]:
@@ -127,18 +138,12 @@ def leap_recovery_counts(melody: Sequence[Note]) -> tuple[int, int]:
     Recovered = the next interval moves the opposite way by 1-2 semitones.
     Counts, so callers can pool them across compositions.
     """
-    ivs = intervals(melody)
-    leaps = recovered = 0
-    for i, j in pairwise(ivs):
-        if abs(i) >= 5:
-            leaps += 1
-            recovered += i * j < 0 and 1 <= abs(j) <= 2
-    return leaps, recovered
+    return _recovery_counts(melody, 5)
 
 
 def forbidden_interval_count(melody: Sequence[Note]) -> int:
     """L1: intervals of 6, 10 or 11 semitones, or larger than an octave."""
-    return sum(abs(i) in _FORBIDDEN_SIZES or abs(i) > _OCTAVE for i in intervals(melody))
+    return sum(abs(i) in FORBIDDEN_INTERVALS or abs(i) > _OCTAVE for i in intervals(melody))
 
 
 def large_leap_recovery_counts(melody: Sequence[Note]) -> tuple[int, int]:
@@ -147,12 +152,7 @@ def large_leap_recovery_counts(melody: Sequence[Note]) -> tuple[int, int]:
     M5 with a "larger than a fifth" threshold; recovered = the next interval
     moves the opposite way by 1-2 semitones.
     """
-    leaps = recovered = 0
-    for i, j in pairwise(intervals(melody)):
-        if abs(i) > _FIFTH:
-            leaps += 1
-            recovered += i * j < 0 and 1 <= abs(j) <= 2
-    return leaps, recovered
+    return _recovery_counts(melody, FIFTH + 1)
 
 
 def unjustified_large_leap_count(
@@ -170,7 +170,7 @@ def unjustified_large_leap_count(
     count = 0
     last = len(melody) - 1
     for k, (a, b) in enumerate(pairwise(melody), start=1):
-        if abs(b.pitch - a.pitch) <= _FIFTH:
+        if abs(b.pitch - a.pitch) <= FIFTH:
             continue
         ca = chord_at(a.start_s, progression, bars_per_chord, tempo_bpm)
         cb = chord_at(b.start_s, progression, bars_per_chord, tempo_bpm)
@@ -254,10 +254,6 @@ def _bar_notes(melody: Sequence[Note], bar: int, tempo_bpm: float) -> list[Note]
     return [n for n in melody if lo <= n.start_s < hi]
 
 
-def _sign(x: int) -> int:
-    return (x > 0) - (x < 0)
-
-
 def _echo_pairs(
     melody: Sequence[Note], tempo_bpm: float, n_bars: int
 ) -> list[tuple[list[Note], list[Note]]]:
@@ -281,14 +277,13 @@ def motif_contour_match(melody: Sequence[Note], tempo_bpm: float, n_bars: int) -
     for a, b in _echo_pairs(melody, tempo_bpm, n_bars):
         if len(a) != len(b) or len(a) < 2:
             continue
-        sa = [_sign(i) for i in intervals(a)]
-        sb = [_sign(i) for i in intervals(b)]
+        sa = [sign(i) for i in intervals(a)]
+        sb = [sign(i) for i in intervals(b)]
         scores.append(sum(x == y for x, y in zip(sa, sb, strict=True)) / len(sa))
     return sum(scores) / len(scores) if scores else None
 
 
 PEAK_WINDOW = (0.55, 0.75)  # where in a phrase (fraction of its duration) the peak belongs
-ARCH_PEAK = 0.65  # the arch target rises to its apex here, then falls
 _HOOK_NOTES = 4  # the hook cell spans at most this many notes (so 3 intervals)
 _HOOK_TOLERANCE = 1  # semitones a restated interval may differ by
 
@@ -356,10 +351,6 @@ def peak_uniqueness(melody: Sequence[Note], tempo_bpm: float, n_bars: int) -> fl
     return _ratio(hits, len(phrases))
 
 
-def _arch(x: float) -> float:
-    return x / ARCH_PEAK if x <= ARCH_PEAK else (1.0 - x) / (1.0 - ARCH_PEAK)
-
-
 def _pearson(xs: Sequence[float], ys: Sequence[float]) -> float | None:
     mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
     sxx = sum((x - mx) ** 2 for x in xs)
@@ -374,7 +365,7 @@ def contour_arch(melody: Sequence[Note], tempo_bpm: float, n_bars: int) -> float
     the note pitches and a rise-then-fall arch peaking at ARCH_PEAK of the phrase."""
     scores: list[float] = []
     for notes in _phrase_fractions(melody, tempo_bpm, n_bars):
-        r = _pearson([_arch(x) for x, _ in notes], [float(pitch) for _, pitch in notes])
+        r = _pearson([arch(x) for x, _ in notes], [float(pitch) for _, pitch in notes])
         if r is not None:
             scores.append(r)
     return sum(scores) / len(scores) if scores else None
@@ -468,6 +459,11 @@ def _overlapping(accompaniment: Sequence[Note], n: Note) -> list[int]:
     ]
 
 
+def _heard_pcs(notes: Iterable[Note], t0: float, t1: float) -> set[int]:
+    """The pitch classes of ``notes`` sounding at some time in ``[t0, t1)``."""
+    return {n.pitch % 12 for n in notes if n.start_s < t1 - EPS_S and n.end_s > t0 + EPS_S}
+
+
 def melody_above_accompaniment_ratio(
     melody: Sequence[Note], accompaniment: Sequence[Note]
 ) -> float | None:
@@ -529,12 +525,7 @@ def essential_tone_coverage(
         shape_pcs = {p % 12 for p in voiced_pitches(voicing, tuning)}
         required = essential_pcs(voicing.chord) & shape_pcs
         t0, t1 = bar * bar_s, (bar + 1) * bar_s
-        heard = {
-            n.pitch % 12
-            for n in (*accompaniment, *melody)
-            if n.start_s < t1 - EPS_S and n.end_s > t0 + EPS_S
-        }
-        out.append(required <= heard)
+        out.append(required <= _heard_pcs((*accompaniment, *melody), t0, t1))
     return out
 
 
@@ -678,8 +669,7 @@ def bar_identity(
     out: list[bool] = []
     for bar in range(len(progression) * bars_per_chord):
         t0, t1 = bar * bar_s, (bar + 1) * bar_s
-        heard = {n.pitch % 12 for n in notes if n.start_s < t1 - EPS_S and n.end_s > t0 + EPS_S}
-        out.append(essential_pcs(progression[bar // bars_per_chord]) <= heard)
+        out.append(essential_pcs(progression[bar // bars_per_chord]) <= _heard_pcs(notes, t0, t1))
     return out
 
 
