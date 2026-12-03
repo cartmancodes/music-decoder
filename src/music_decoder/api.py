@@ -94,7 +94,7 @@ def analyze(
 
 def _hp_id() -> str:
     """Best-effort hyperparameter-set id; ``"unknown"`` if config not present."""
-    hp = try_load_hyperparameters()
+    hp = try_load_hyperparameters(quiet=True)
     return hp.id if hp is not None else "unknown"
 
 

@@ -24,7 +24,7 @@ _DEFAULT_MAX_FRET = 22
 
 def _yaml_tab_params() -> tuple[dict[str, float], int]:
     """``tab_assignment`` weights / max_fret from YAML; code defaults if unreadable."""
-    hp = try_load_hyperparameters()
+    hp = try_load_hyperparameters(quiet=True)
     if hp is not None:
         try:
             tab = hp.tab_assignment

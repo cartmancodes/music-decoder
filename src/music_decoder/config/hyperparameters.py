@@ -138,14 +138,17 @@ def load_hyperparameters(path: Path | None = None) -> HyperparameterSet:
     )
 
 
-def try_load_hyperparameters() -> HyperparameterSet | None:
+def try_load_hyperparameters(*, quiet: bool = False) -> HyperparameterSet | None:
     """``load_hyperparameters()`` for call sites with their own fallback.
 
-    Logs ``hyperparameters_load_failed`` and returns ``None`` on any error.
+    Logs ``hyperparameters_load_failed`` and returns ``None`` on any error;
+    ``quiet=True`` skips the log, for the call sites that have always failed
+    silently (the tab weights and the analysis result's set id).
     Not cached: the file is chosen per call (``$MUSIC_DECODER_HYPERPARAMETERS``).
     """
     try:
         return load_hyperparameters()
     except Exception as e:
-        _log.warning("hyperparameters_load_failed", extra={"error": str(e)})
+        if not quiet:
+            _log.warning("hyperparameters_load_failed", extra={"error": str(e)})
         return None

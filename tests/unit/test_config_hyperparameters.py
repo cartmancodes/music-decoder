@@ -133,3 +133,29 @@ beat_tracking: {start_bpm: 120, tightness: 100, ts_min_confidence: 0.5}
 chord_detection: {qualities: [maj], min_segment_duration_s: 0.4}
 tab_assignment: {weights: {w_move: 1.0}, max_fret: 22}
 """
+
+
+def test_try_load_quiet_does_not_log(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("id: [unclosed\n")
+    monkeypatch.setenv("MUSIC_DECODER_HYPERPARAMETERS", str(bad))
+    with mock.patch("music_decoder.config.hyperparameters._log") as log:
+        assert try_load_hyperparameters(quiet=True) is None
+    log.warning.assert_not_called()
+
+
+def test_tab_params_and_set_id_fall_back_silently(  # type: ignore[no-untyped-def]
+    tmp_path: Path, monkeypatch, caplog, capsys
+) -> None:
+    # These two fallbacks have always been silent; a broken file must not add output.
+    from music_decoder.api import _hp_id
+    from music_decoder.tabs import _DEFAULT_MAX_FRET, _DEFAULT_WEIGHTS, _yaml_tab_params
+
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("id: [unclosed\n")
+    monkeypatch.setenv("MUSIC_DECODER_HYPERPARAMETERS", str(bad))
+    with caplog.at_level("DEBUG"):
+        assert _yaml_tab_params() == (_DEFAULT_WEIGHTS, _DEFAULT_MAX_FRET)
+        assert _hp_id() == "unknown"
+    assert caplog.records == []
+    assert capsys.readouterr() == ("", "")
