@@ -58,18 +58,21 @@ from music_decoder.productionize.samples import (
 )
 from music_decoder.tabs.render import render_ascii_tab
 from music_decoder.tabs.tuning import TUNING_CHOICES
-from music_decoder.types import AnalysisResult, ChordSymbol, Composition, Scale
+from music_decoder.types import AnalysisResult, ChordSymbol, Composition, Scale, Tuning
 
-# `Drop-D` is an alias that sits right after `Drop D`, which is the order `--help` lists.
-_TUNINGS = {
-    "EADGBE": TUNING_CHOICES["EADGBE"],
-    "Drop D": TUNING_CHOICES["Drop D"],
-    "Drop-D": TUNING_CHOICES["Drop D"],
-    "Eb": TUNING_CHOICES["Eb"],
-    "D standard": TUNING_CHOICES["D standard"],
-    "Drop C": TUNING_CHOICES["Drop C"],
-    "DADGAD": TUNING_CHOICES["DADGAD"],
-}
+
+def _cli_tunings() -> dict[str, Tuning]:
+    """The UI's tunings plus the CLI's `Drop-D` alias, which `--help` lists right after
+    `Drop D`."""
+    tunings: dict[str, Tuning] = {}
+    for name, tuning in TUNING_CHOICES.items():
+        tunings[name] = tuning
+        if name == "Drop D":
+            tunings["Drop-D"] = tuning
+    return tunings
+
+
+_TUNINGS = _cli_tunings()
 
 # The CLI lists the composer styles in this order; the library's `Style` is ordered otherwise.
 _COMPOSE_STYLES = ("arpeggio", "strum", "fingerstyle")

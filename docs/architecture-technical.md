@@ -1971,7 +1971,8 @@ and composition output folders).
 - **Add a new tuning preset**: edit
   [tabs/tuning.py](../src/music_decoder/tabs/tuning.py) `PRESETS` and
   add the display name to `TUNING_CHOICES` in the same file; the CLI
-  (which adds its `Drop-D` alias in its own `_TUNINGS` map) and
+  (whose `_TUNINGS` map is built from `TUNING_CHOICES`, with its `Drop-D`
+  alias inserted after `Drop D`) and
   [ui/streamlit_app.py](../src/music_decoder/ui/streamlit_app.py) list it.
 - **Add a new chord quality**: extend `QUALITIES` in
   [chords/templates.py](../src/music_decoder/chords/templates.py) and
