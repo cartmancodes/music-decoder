@@ -137,11 +137,12 @@ def score_arrangement(
         return _tune_score(arr, piece, tuning, melody_pick, phrase_dist)
     melody = arr.melody
     n_bars = len(progression) * bars_per_chord
+    leaps, recovered = metrics.leap_recovery_counts(melody)
+    m1 = metrics.strong_beat_chord_tone_ratio(melody, progression, bars_per_chord, tempo_bpm)
+    # After the melody terms, so an empty progression fails where it always has.
     identity, above, shape_moves, fallback = _part_terms(
         arr, progression, bars_per_chord, tempo_bpm, tuning
     )
-    leaps, recovered = metrics.leap_recovery_counts(melody)
-    m1 = metrics.strong_beat_chord_tone_ratio(melody, progression, bars_per_chord, tempo_bpm)
     terms = (
         identity,
         above,
@@ -191,7 +192,6 @@ def _tune_score(
     """The ``"tune"`` engine's score: v5's part terms minus ``W_CORPUS`` times
     the melody's band distance (v6 spec 5.4), or minus ``W_PHRASE`` times its
     phrase distance with ``melody_pick="phrase"``."""
-    part = _part_terms(arr, piece.progression, piece.bars_per_chord, piece.tempo_bpm, tuning)
     if melody_pick == "phrase":
         if phrase_dist is None:
             phrase_dist = phrase_distance(
@@ -208,6 +208,8 @@ def _tune_score(
         )
         bands = load_tune_stats().bands[piece.scale.mode]
         melody_term = (-W_CORPUS, band_distance(features, bands))
+    # After the melody term, so an empty progression fails where it always has.
+    part = _part_terms(arr, piece.progression, piece.bars_per_chord, piece.tempo_bpm, tuning)
     terms = (*part, melody_term)
     return float(sum(weight * value for weight, value in terms))
 
