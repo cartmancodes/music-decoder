@@ -37,8 +37,12 @@ THUMB_VELOCITY = 72
 FILL_VELOCITY = 64
 FINAL_VELOCITY = 80  # v3's final stroke
 FINAL_MAX_FRET = 12  # highest fret for a final note outside the hand's reach
-# Notes must share more than this much time to overlap, and a note starting
-# this close before a bar line belongs to the bar that line opens.
+# The composer's one timing tolerance, so float onsets computed by different
+# routes still compare equal: notes must share more than this much time to
+# overlap, a note starting this close before a bar line belongs to the bar that
+# line opens, and onsets this close count as the same onset (``_starts_at``,
+# ``sounding_at``). ``shapes``, ``performance`` and ``metrics`` import it so
+# their checks agree with the arrangement they read.
 EPS_S = 1e-4
 
 

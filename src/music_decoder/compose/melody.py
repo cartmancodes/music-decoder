@@ -39,20 +39,23 @@ from music_decoder.compose.rules import (
     FORBIDDEN_INTERVALS,
     arch,
     bar_candidates,
-    cadence_pc,
     check_allowed,
-    feasible_sets,
-    final_target,
     prior_bonus,
     prior_target,
     sign,
     smooth,
 )
+
+# These rules lived here before rules.py and tests still import them from this
+# module, so each is re-exported explicitly (``name as name``); ``_prior_target``
+# below keeps the prior rule's old private name.
 from music_decoder.compose.rules import PRIOR_WEIGHT as PRIOR_WEIGHT
 from music_decoder.compose.rules import PRIOR_WIDTH as PRIOR_WIDTH
+from music_decoder.compose.rules import cadence_pc as cadence_pc
+from music_decoder.compose.rules import feasible_sets as feasible_sets
+from music_decoder.compose.rules import final_target as final_target
 from music_decoder.types import ChordSymbol, Note, Scale
 
-# Tests import the prior rule under this name.
 _prior_target = prior_target
 
 # Log-weight by interval size in semitones: steps preferred, repeats and wide
@@ -94,7 +97,6 @@ CADENCE_END_NON_CHORD_TONE = -3.0  # last note of a cadence bar
 MIN_FLOOR_CANDIDATES = 5  # a chord floor applies only if it leaves this many pitches
 VELOCITY_STRONG = 80  # a bar's first note and the cadence target
 VELOCITY_WEAK = 70  # the other notes; one in mid-bar takes the mean of the two
-SMOOTH_LIMIT = FIFTH  # largest interval allowed without justification
 CHORD_CHANGE_STEP_BONUS = 1.0  # step (1-2 semitones) into a new chord
 # Phrase shaping (v5 spec 5.3), only with generate_melody(phrase_shaping=True).
 # Tuned from the plan's starting values (hook 3.0/1.5, variation 2, contour
@@ -240,9 +242,7 @@ def _melodic(candidate: int, ctx: NoteContext) -> bool:
     size = abs(interval)
     if size in FORBIDDEN_INTERVALS or size > MAX_INTERVAL:
         return False
-    return abs(ctx.prev_interval) <= SMOOTH_LIMIT or (
-        interval * ctx.prev_interval < 0 and 1 <= size <= 2
-    )
+    return abs(ctx.prev_interval) <= FIFTH or (interval * ctx.prev_interval < 0 and 1 <= size <= 2)
 
 
 def admissible(candidate: int, ctx: NoteContext) -> bool:
@@ -261,7 +261,7 @@ def admissible(candidate: int, ctx: NoteContext) -> bool:
     if ctx.prev_pitch is None:
         return True
     interval = candidate - ctx.prev_pitch
-    if abs(interval) <= SMOOTH_LIMIT:
+    if abs(interval) <= FIFTH:
         return True
     return (
         not ctx.chord_change

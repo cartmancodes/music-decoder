@@ -29,7 +29,6 @@ from music_decoder.compose.harmony import (
     tonic_pc,
 )
 from music_decoder.compose.rhythm import phrase_layout
-from music_decoder.compose.rules import ARCH_PEAK as ARCH_PEAK
 from music_decoder.compose.rules import FIFTH, FORBIDDEN_INTERVALS, arch, sign
 from music_decoder.compose.voicings import moment_playable as moment_playable
 from music_decoder.compose.voicings import position_pitch, voiced_pitches
@@ -362,7 +361,7 @@ def _pearson(xs: Sequence[float], ys: Sequence[float]) -> float | None:
 
 def contour_arch(melody: Sequence[Note], tempo_bpm: float, n_bars: int) -> float | None:
     """Mean over phrases (3+ notes, non-constant pitch) of the correlation between
-    the note pitches and a rise-then-fall arch peaking at ARCH_PEAK of the phrase."""
+    the note pitches and a rise-then-fall arch peaking at rules.ARCH_PEAK of the phrase."""
     scores: list[float] = []
     for notes in _phrase_fractions(melody, tempo_bpm, n_bars):
         r = _pearson([arch(x) for x, _ in notes], [float(pitch) for _, pitch in notes])

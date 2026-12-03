@@ -15,7 +15,7 @@ from collections.abc import Collection, Sequence
 from music_decoder.compose.harmony import chord_pcs, chord_scale_pcs, tonic_pc
 from music_decoder.types import ChordSymbol, Note, Scale
 
-FIFTH = 7  # semitones in a perfect fifth
+FIFTH = 7  # semitones in a perfect fifth: the largest move a melody makes unjustified
 FORBIDDEN_INTERVALS = frozenset({6, 10, 11})  # tritone, minor and major seventh
 ARCH_PEAK = 0.65  # the arch target rises to its apex here, then falls
 

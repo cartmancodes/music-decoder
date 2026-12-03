@@ -57,13 +57,13 @@ def shape_faults(frets: Sequence[int], tuning: Tuning, chord: ChordSymbol) -> tu
     sounded = {p % 12 for p in pitches}
     required = set(pcs)
     if len(pcs) == 4:
-        required.discard((pcs[0] + _FIFTH) % 12)
+        required.discard((chord.root_pc + _FIFTH) % 12)
     faults: list[str] = []
     if len(pitches) < _MIN_STRINGS:
         faults.append(FAULT_TOO_FEW)
     if sounded - set(pcs):
         faults.append(FAULT_FOREIGN)
-    if pitches and min(pitches) % 12 != pcs[0]:
+    if pitches and min(pitches) % 12 != chord.root_pc:
         faults.append(FAULT_BASS)
     if required - sounded:
         faults.append(FAULT_MISSING)
@@ -100,6 +100,9 @@ def _fits_the_hand(notes: Sequence[tuple[int, int]]) -> bool:
     if fretted and max(fretted) - min(fretted) > MAX_FRETTED_SPAN:
         return False
     strings = [s for s, _ in notes]
+    # The list stops at the highest sounding string, so trailing muted strings
+    # are dropped. That gives the same count as the full per-string list only
+    # because fingers_needed treats every entry below 1 alike: it ends a run.
     frets = [-1] * (max(strings) + 1 if strings else 0)
     for s, f in notes:
         frets[s] = f
@@ -153,7 +156,8 @@ def _retune(frets: Sequence[int], tuning: Tuning, chord: ChordSymbol) -> tuple[i
     if any(f < 0 for f, orig in zip(shifted, frets, strict=True) if orig >= 0):
         return None
     pcs = harmony.chord_pcs(chord)
-    out = [0 if f < 0 and opens[s] % 12 == pcs[0] else f for s, f in enumerate(shifted)]
+    root = chord.root_pc
+    out = [0 if f < 0 and opens[s] % 12 == root else f for s, f in enumerate(shifted)]
     lowest = min((opens[s] + f for s, f in enumerate(out) if f >= 0), default=None)
     if lowest is not None:
         for s, f in enumerate(out):
@@ -173,8 +177,8 @@ def ranked_shapes(chord: ChordSymbol, tuning: Tuning) -> tuple[tuple[int, ...], 
     sorted by (omitted tones, lowest fret, -strings, frets), without
     duplicates; empty when nothing qualifies.
     """
-    pcs = harmony.chord_pcs(chord)
-    tones = set(pcs)
+    tones = set(harmony.chord_pcs(chord))
+    root = chord.root_pc
     opens = tuning.open_pitches
     n = len(opens)
     keys: dict[tuple[int, ...], tuple[int, int, int, tuple[int, ...]]] = {}
@@ -182,7 +186,7 @@ def ranked_shapes(chord: ChordSymbol, tuning: Tuning) -> tuple[tuple[int, ...], 
         window = sorted({0, *range(max(base, 1), base + MAX_FRETTED_SPAN + 1)})
         options = [[f for f in window if (opens[s] + f) % 12 in tones] for s in range(n)]
         for bass in range(min(3, n)):
-            bass_frets = [f for f in options[bass] if (opens[bass] + f) % 12 == pcs[0]]
+            bass_frets = [f for f in options[bass] if (opens[bass] + f) % 12 == root]
             for top in range(bass + SEARCH_MIN_STRINGS - 1, n):
                 for combo in itertools.product(bass_frets, *options[bass + 1 : top + 1]):
                     frets = (-1,) * bass + combo + (-1,) * (n - top - 1)

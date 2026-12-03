@@ -882,7 +882,7 @@ chord scale) live in [compose/harmony.py](../src/music_decoder/compose/harmony.p
    its notes are sampled (`_plan_bar`). The options are the floored
    candidates, then the unfloored ones if they differ. The first option
    that can be **entered** smoothly from the previous note wins. A *smooth*
-   move is at most a fifth (`SMOOTH_LIMIT = 7`) and not a tritone. If no
+   move is at most a fifth (`rules.FIFTH = 7`) and not a tritone. If no
    option works, the bar keeps the floored candidates without constraints
    and the ladder (step 5) covers each note.
 3. **Final target.** In the last bar the final note is fixed in advance: the
