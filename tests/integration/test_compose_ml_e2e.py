@@ -15,7 +15,7 @@ import time
 import pytest
 
 from music_decoder.compose import metrics
-from music_decoder.compose.api import arrange, compose_with_options
+from music_decoder.compose.api import PHRASE_PICK_CANDIDATES, arrange, compose_with_options
 from music_decoder.compose.ml import aesthetics, amt
 from music_decoder.tabs.tuning import STANDARD_EADGBE
 from music_decoder.types import ChordSymbol, Scale
@@ -44,7 +44,7 @@ def test_rank_audio_with_the_real_scorer_repeats(tmp_path):
         for i in range(2)
     ]
     first, second = (r.metadata for r in runs)
-    assert first["rank_audio"] is True and first["candidates"] == 12
+    assert first["rank_audio"] is True and first["candidates"] == PHRASE_PICK_CANDIDATES
     assert set(first["audio_scores"]) == {"CE", "PQ"}
     for value in first["audio_scores"].values():
         assert math.isfinite(value) and 0.0 <= value <= 10.0

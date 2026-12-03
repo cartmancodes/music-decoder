@@ -425,9 +425,12 @@ def arrange(
 
     Reads no files or configuration: the result depends only on the
     arguments and ``COMPOSER_VERSION``. ``compose()`` and
-    :func:`compose_with_options` arrange with ``candidates=12``; ``arrange()``
-    defaults to ``candidates=1``, a single fingerstyle candidate, so pass
-    ``candidates=12`` for what ``compose()`` writes.
+    :func:`compose_with_options` arrange ``PHRASE_PICK_CANDIDATES`` (200)
+    candidates with the phrase pick, else ``DEFAULT_CANDIDATES`` (12);
+    ``arrange()`` defaults to ``candidates=1``, a single fingerstyle
+    candidate, and to the rules engine, so pass ``melody_engine="tune"``,
+    ``melody_pick="phrase"`` and ``candidates=PHRASE_PICK_CANDIDATES`` for
+    what ``compose()`` writes.
 
     Fingerstyle arranges ``candidates`` pieces, candidate k from the k-th of
     :func:`candidate_seeds`, and keeps the one with the best
