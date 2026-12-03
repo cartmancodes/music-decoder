@@ -18,6 +18,7 @@ from music_decoder.productionize.config import (
     PopRapConfig,
     PopRapLead,
     ProductionConfig,
+    ProductionStyle,
     beat_master,
     beat_section_joins,
 )
@@ -256,7 +257,7 @@ def _metadata(
     cfg: ProductionConfig,
     delivery: _Delivery,
     *,
-    style: str,
+    style: ProductionStyle,
     verse_style: str | None,
     percussion: list[str],
     credits: list[str],

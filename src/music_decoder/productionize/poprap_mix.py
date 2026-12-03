@@ -392,7 +392,8 @@ def render_poprap_mix(
         for name in POPRAP_STEMS
     }
     total = sum(stems.values(), np.zeros((n, 2)))
-    # Pop-rap keeps no crossover of its own: it uses the boom-bap style's default.
+    # Pop-rap keeps no crossover of its own: it uses `MixConfig`'s defaults (the boom-bap
+    # style's mix settings).
     low_mono = mono_low_end(total, MixConfig.mono_below_hz, MixConfig.mono_filter_order, sr)
     mix_ = fade_out(low_mono, cfg.form.fade_out_s, cfg.form.fade_out_curve, sr)
     onsets = sorted(h.time_s for h in _hits(song, cfg) if h.kind in ("kick", "clap"))

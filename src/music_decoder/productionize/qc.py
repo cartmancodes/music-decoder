@@ -15,7 +15,7 @@ import tempfile
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 import numpy as np
 import numpy.typing as npt
@@ -33,8 +33,10 @@ from music_decoder.productionize.config import (
 )
 from music_decoder.productionize.dsp import Audio
 from music_decoder.productionize.master import ceiling_gain, loudness
-from music_decoder.productionize.poprap import PopRapDrums
 from music_decoder.productionize.song import ProductionError
+
+if TYPE_CHECKING:
+    from music_decoder.productionize.poprap import PopRapDrums
 
 DrumGrid = Literal["8th", "16th"]  # the note the drum onsets are held to
 SectionJoins = Literal["bar", "first_beat"]  # see ``run_qc``

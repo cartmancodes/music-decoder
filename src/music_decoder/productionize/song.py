@@ -349,7 +349,7 @@ def _verse_material(parts: ComposerParts, cfg: ComposerArrangeConfig) -> _VerseM
     melody = list(parts.melody)
     n_bars, beat = parts.n_bars, parts.beat_s
     bar = 4.0 * beat
-    chords = [list(c) for c in parts.chords]
+    chords = parts.chords
     harmonies, voicings = list(parts.harmonies), list(parts.voicings)
     bar_of = parts.bar_of
 

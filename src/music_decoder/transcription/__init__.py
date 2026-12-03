@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 
-from music_decoder.config.hyperparameters import try_load_hyperparameters
+from music_decoder.config.hyperparameters import BasicPitchParams, try_load_hyperparameters
 from music_decoder.dsp.tempwav import temp_wav
 from music_decoder.logging_setup import get_logger
 from music_decoder.types import Note, TranscribedNote
-
-if TYPE_CHECKING:
-    from music_decoder.config.hyperparameters import BasicPitchParams
 
 _log = get_logger("transcription.adapter")
 
@@ -43,8 +40,6 @@ def resolve_params() -> BasicPitchParams:
     Falls back to basic-pitch's own thresholds with guitar-range frequency
     bounds when the YAML cannot be loaded.
     """
-    from music_decoder.config.hyperparameters import BasicPitchParams
-
     hp = try_load_hyperparameters()
     if hp is None:
         return BasicPitchParams(
