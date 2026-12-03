@@ -732,12 +732,16 @@ records the engine that made the melody. Strum and arpeggio always use
 
 `compose_with_options()` is orchestration over small steps in `compose/api.py`:
 `_resolve_options()` (validates the arguments and applies the defaults and the
-fingerstyle-only normalisation once, into a frozen `_Options`), `arrange()` or
-`arrange_candidates()`, `_take_folder()`, `_render_wav()`, `_ascii_tab()` and
-`_metadata()`. The melody-engine and melody-pick checks run once per call, in
-`_resolve_options()`. `compose/api.py` (`_validate_pick`) and `compose/scoring.py`
-(`validate_pick`, the scoring side's own check) each keep their own error
-wording, because the CLI prints the `api.py` message and tests pin it.
+fingerstyle-only normalisation once, into a frozen `_Options`),
+`_ranked_candidates()` (or `_rank_by_audio()` with `--rank-audio`),
+`_take_folder()`, `_render_wav()`, `_ascii_tab()` and `_metadata()`. The
+`api.py` melody-engine and melody-pick checks run once per call, in
+`_resolve_options()`; `scoring.validate_pick` also runs inside
+`score_arrangement`, so once per scored candidate. `compose/api.py`
+(`_validate_pick`) and `compose/scoring.py` (`validate_pick`, the scoring
+side's own check) each keep their own error wording, because the CLI prints
+the `api.py` message. The tests pin `scoring.py`'s wording exactly and
+`api.py`'s only loosely (they match on the parameter name).
 
 `compose()` is fully synchronous. Determinism: the randomness is
 `numpy.random.default_rng(seed)` inside the melody generator (either
@@ -2167,7 +2171,8 @@ back to its full-drum sections, then to all sections.
   values through `with_overrides`, and the song builders get it as keyword
   arguments. A take that does not record its tempo, progression or scale leaves
   them `None`, so the song builders read the tempo from the file and the chords
-  from the accompaniment; `read_take` always sets `title` and `key` (`""` when there is no scale).
+  from the accompaniment; `read_take` always sets `title` and `key` (without a
+  scale, `title` is `"Composition"` and `key` is `""`).
 - **Sample URLs are pinned to a commit** of each sample repository, and
   a download is accepted only if it starts with a FLAC or WAV header.
 
