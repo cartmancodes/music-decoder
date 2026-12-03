@@ -8,6 +8,9 @@ today's code; ``check`` recomputes every digest and prints each key that
 differs, exiting 1, or ``OK <n> digests``. The sections are ``compose``,
 ``render``, ``analyze`` and ``cli``. Audio digests can differ between machines
 (FluidSynth, soundfont, ffmpeg): this is a refactoring tool, not a test.
+
+The baseline is not kept in git: record it on the known-good commit before a
+refactor starts, ``check`` after each step, and delete it when the refactor ends.
 """
 
 from __future__ import annotations
@@ -642,7 +645,11 @@ def record(sections: Sequence[str], force: bool) -> int:
 
 def check(sections: Sequence[str]) -> int:
     if not BASELINE.exists():
-        print(f"no baseline at {BASELINE}; run record first", file=sys.stderr)
+        print(
+            f"no baseline at {BASELINE.relative_to(REPO)}: run `record` on the known-good "
+            "commit first (the baseline is not kept in git)",
+            file=sys.stderr,
+        )
         return 1
     base = {k: v for k, v in json.loads(BASELINE.read_text()).items() if _section(k) in sections}
     now = _compute(sections)

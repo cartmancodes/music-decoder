@@ -458,7 +458,6 @@ class PianoConfig:
 
     # Sampled pitches: minor thirds from A0 (MIDI 21) to C8 (108).
     sample_pitches: tuple[int, ...] = tuple(range(21, 109, 3))
-    source_rate: int = 48_000
     max_sample_s: float = 13.0
     resample_max_denominator: int = 400
     velocity_scale: float = 1.05
