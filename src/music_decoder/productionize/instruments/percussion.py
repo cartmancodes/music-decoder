@@ -42,8 +42,7 @@ def prepare(
         anchor = int(np.argmax(dsp.moving_average(level, int(cfg.peak_window_s * sr))))
         start = 0
     else:
-        above = np.nonzero(level > cfg.onset_threshold * level.max())[0]
-        start = max(0, int(above[0]) - int(cfg.onset_pre_roll_s * sr)) if len(above) else 0
+        start = dsp.onset_start(level, cfg.onset_threshold, int(cfg.onset_pre_roll_s * sr))
         anchor = 0
     clip = mono[start : start + int(voice.cut_s * sr)].copy()
     fade = min(int(cfg.fade_s * sr), len(clip))

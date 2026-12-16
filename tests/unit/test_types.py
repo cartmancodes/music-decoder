@@ -1,6 +1,6 @@
 import pytest
 
-from music_decoder.types import ChordSymbol, Scale
+from music_decoder.types import VALID_TONICS, ChordSymbol, Scale
 
 
 def test_scale_parse_major():
@@ -52,3 +52,23 @@ def test_chord_symbol_parse_seventh():
 def test_chord_symbol_to_label_roundtrip():
     for label in ["C", "Am", "G7", "Cmaj7", "Dm7", "F#dim", "Bsus4", "Eaug"]:
         assert ChordSymbol.parse(label).to_label() == label
+
+
+def test_chord_root_pc_is_the_chromatic_index_of_the_root():
+    assert ChordSymbol.parse("F#m7").root_pc == 6
+    assert ChordSymbol.parse("Bb").root_pc == 10
+
+
+def test_flat_to_sharp_maps_every_flat_name():
+    from music_decoder.types import FLAT_TO_SHARP
+
+    assert FLAT_TO_SHARP["Bb"] == "A#"
+    assert set(FLAT_TO_SHARP.values()) <= set(VALID_TONICS)
+
+
+def test_chord_intervals_cover_exactly_the_detector_qualities():
+    from music_decoder.chords.templates import QUALITIES
+    from music_decoder.types import CHORD_INTERVALS
+
+    assert CHORD_INTERVALS["min7"] == (0, 3, 7, 10)
+    assert set(CHORD_INTERVALS) == set(QUALITIES)

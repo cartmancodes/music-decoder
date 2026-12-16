@@ -52,3 +52,16 @@ def test_assign_tabs_explicit_weights_override_yaml() -> None:
         assign_tabs([TranscribedNote(0.0, 1.0, 60, 80, 1.0)], weights=w, max_fret=12)
     assert impl.call_args.kwargs["weights"] == w
     assert impl.call_args.kwargs["max_fret"] == 12
+
+
+def test_malformed_tab_assignment_gives_the_code_defaults(tmp_path: Path, monkeypatch: Any) -> None:
+    from music_decoder.tabs import _DEFAULT_MAX_FRET, _DEFAULT_WEIGHTS, _yaml_tab_params
+
+    p = tmp_path / "hp.yaml"
+    p.write_text(
+        _HP.replace("weights: {w_move: 2.5", "weights: [w_move, 2.5", 1).replace(
+            "w_chord_intra: 0.6}", "w_chord_intra, 0.6]", 1
+        )
+    )
+    monkeypatch.setenv("MUSIC_DECODER_HYPERPARAMETERS", str(p))
+    assert _yaml_tab_params() == (dict(_DEFAULT_WEIGHTS), _DEFAULT_MAX_FRET)

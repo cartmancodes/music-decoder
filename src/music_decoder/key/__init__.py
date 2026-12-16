@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from music_decoder.config.hyperparameters import try_load_hyperparameters
 from music_decoder.errors import KeyDetectionError
 from music_decoder.key.global_estimator import estimate_global_key
 from music_decoder.logging_setup import get_logger
@@ -17,13 +18,8 @@ _log = get_logger("key.adapter")
 
 def _resolve_backend() -> str:
     """Key backend from ``config/hyperparameters.yaml`` (``"profile"`` if unreadable)."""
-    try:
-        from music_decoder.config.hyperparameters import load_hyperparameters
-
-        return load_hyperparameters().key_detection.backend
-    except Exception as e:  # pragma: no cover - defensive
-        _log.warning("hyperparameters_load_failed", extra={"error": str(e)})
-        return "profile"
+    hp = try_load_hyperparameters()
+    return hp.key_detection.backend if hp is not None else "profile"
 
 
 def estimate_key(

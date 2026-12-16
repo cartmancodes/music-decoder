@@ -108,14 +108,12 @@ def _load(store: SampleStore, cfg: PianoConfig, voice: Voice, seconds: float, sr
     stretch = 2.0 ** (voice.shift / 12.0)  # a sample shifted up plays faster
     wanted = min(cfg.max_sample_s, (seconds + _LOAD_MARGIN_S) * stretch)
     raw, rate = store.load(piano_ref(voice.sample_pitch, voice.layer), max_seconds=wanted)
-    if raw.shape[1] == 1:
-        raw = np.repeat(raw, 2, axis=1)
+    raw = dsp.as_stereo(raw)
     shifted = resample(
         raw, rate, sr, semitones=voice.shift, max_denominator=cfg.resample_max_denominator
     )
     level = np.max(np.abs(shifted), axis=1)
-    above = np.nonzero(level > cfg.trim_threshold * level.max())[0]
-    start = max(0, int(above[0]) - int(cfg.trim_pre_roll_s * sr)) if len(above) else 0
+    start = dsp.onset_start(level, cfg.trim_threshold, int(cfg.trim_pre_roll_s * sr))
     return shifted[start:]
 
 

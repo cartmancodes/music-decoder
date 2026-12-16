@@ -22,3 +22,6 @@ tests/fixtures/synthetic/*.wav
 .superpowers/
 tests/fixtures/synthetic/.*.synth_marker
 out/
+
+# Refactor characterization baseline (scripts/refactor_digests.py record); local only
+scripts/refactor_digests.baseline.json

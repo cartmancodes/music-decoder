@@ -12,6 +12,7 @@ from typing import Any
 
 import numpy as np
 
+from music_decoder.config.hyperparameters import try_load_hyperparameters
 from music_decoder.dsp.beats import track_beats as _track_beats_impl
 from music_decoder.dsp.chroma import compute_chroma_with_hpss
 from music_decoder.logging_setup import get_logger
@@ -22,13 +23,8 @@ _log = get_logger("dsp.beats")
 
 def _resolve_backend() -> str:
     """Beat backend from ``config/hyperparameters.yaml`` (``"librosa"`` if unreadable)."""
-    try:
-        from music_decoder.config.hyperparameters import load_hyperparameters
-
-        return load_hyperparameters().beat_tracking.backend
-    except Exception as e:  # pragma: no cover - defensive
-        _log.warning("hyperparameters_load_failed", extra={"error": str(e)})
-        return "librosa"
+    hp = try_load_hyperparameters()
+    return hp.beat_tracking.backend if hp is not None else "librosa"
 
 
 def track_beats(

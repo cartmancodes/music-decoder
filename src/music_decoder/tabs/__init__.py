@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
+from music_decoder.config.hyperparameters import try_load_hyperparameters
 from music_decoder.tabs.assigner import assign_tab as _assign_tab_impl
 from music_decoder.tabs.tuning import STANDARD_EADGBE, Tuning
 from music_decoder.types import TabbedNote, TranscribedNote
@@ -23,13 +24,14 @@ _DEFAULT_MAX_FRET = 22
 
 def _yaml_tab_params() -> tuple[dict[str, float], int]:
     """``tab_assignment`` weights / max_fret from YAML; code defaults if unreadable."""
-    try:
-        from music_decoder.config.hyperparameters import load_hyperparameters
-
-        tab = load_hyperparameters().tab_assignment
-        return {**_DEFAULT_WEIGHTS, **tab.weights}, int(tab.max_fret)
-    except Exception:  # pragma: no cover - defensive
-        return dict(_DEFAULT_WEIGHTS), _DEFAULT_MAX_FRET
+    hp = try_load_hyperparameters(quiet=True)
+    if hp is not None:
+        try:
+            tab = hp.tab_assignment
+            return {**_DEFAULT_WEIGHTS, **tab.weights}, int(tab.max_fret)
+        except Exception:  # a loadable file with a malformed section
+            pass
+    return dict(_DEFAULT_WEIGHTS), _DEFAULT_MAX_FRET
 
 
 def assign_tabs(

@@ -8,19 +8,13 @@ basic_pitch:                             # coarse-to-fine sweep on GuitarSet dev
   maximum_frequency_hz: 2000
 post_processing:
   enabled: false                         # merge_same_pitch cost ~11 pts recall on GuitarSet dev
-  median_filter_window: 5
   min_note_duration_s: 0.05
   same_pitch_merge_gap_s: 0.05
   rhythmic_snap_confidence_threshold: 0.7
 key_detection:
   backend: fusion                        # CNN + KK + Temperley + chord fit; GuitarSet dev 0.560 -> 0.685
-  hpss_margin: 1.0
-  windowed_segment_length_s: 8.0
-  windowed_hop_s: 2.0
 beat_tracking:
   backend: madmom                        # RNN+DBN downbeats; falls back to librosa
-  start_bpm: 120                         # librosa fallback only
-  tightness: 100                         # librosa fallback only
 chord_detection:
   backend: madmom_deep_chroma            # dev majmin 0.469; madmom_cnn 0.462 (better comp, worse solo)
   qualities: [maj, min, maj7, min7, 7, dim, sus4, aug]

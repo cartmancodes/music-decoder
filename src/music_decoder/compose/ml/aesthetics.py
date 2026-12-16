@@ -26,12 +26,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import Any, Protocol
 
 from music_decoder.compose.ml import MLUnavailableError
-
-if TYPE_CHECKING:
-    from music_decoder.compose.api import Arrangement
+from music_decoder.compose.model import Arrangement
 
 AXES = ("CE", "CU", "PC", "PQ")
 # Weight of the scaled symbolic score next to the scaled audio score: half, so

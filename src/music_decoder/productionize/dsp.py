@@ -55,6 +55,20 @@ def to_stereo(mono: npt.NDArray[np.float64]) -> Audio:
     return np.repeat(np.asarray(mono, dtype=np.float64)[:, None], 2, axis=1)
 
 
+def as_stereo(audio: Audio) -> Audio:
+    """``(samples, channels)`` audio with one channel repeated to two; more pass through."""
+    if audio.shape[1] == 1:
+        return np.repeat(audio, 2, axis=1)
+    return audio
+
+
+def onset_start(level: npt.NDArray[np.float64], threshold: float, pre_roll: int) -> int:
+    """``pre_roll`` samples before the first ``level`` above ``threshold`` times the
+    loudest, never before 0; 0 when no sample is above it."""
+    above = np.nonzero(level > threshold * level.max())[0]
+    return max(0, int(above[0]) - pre_roll) if len(above) else 0
+
+
 def moving_average(x: npt.NDArray[np.float64], width: int) -> npt.NDArray[np.float64]:
     """Centred moving average along axis 0 (zeros beyond the ends); the
     output has the input's length."""

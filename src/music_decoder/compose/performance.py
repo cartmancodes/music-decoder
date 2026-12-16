@@ -18,10 +18,17 @@ from collections.abc import Sequence
 import numpy as np
 
 from music_decoder.compose.arrangement import THIN_MARGIN_SEMITONES
-from music_decoder.compose.fingerstyle import THUMB_EIGHTHS, FingerstylePart
+from music_decoder.compose.fingerstyle import (
+    EPS_S,
+    THUMB_EIGHTHS,
+    FingerstylePart,
+    bar_index,
+    sounding_at,
+)
 from music_decoder.compose.harmony import essential_pcs
-from music_decoder.compose.metrics import moment_playable, stroke_heads
+from music_decoder.compose.metrics import stroke_heads
 from music_decoder.compose.rhythm import phrase_layout
+from music_decoder.compose.voicings import moment_playable
 from music_decoder.types import ChordSymbol, Note, TabbedNote
 
 MELODY_VELOCITY = 78
@@ -36,7 +43,6 @@ ROLL_VELOCITY = 70
 MELODY_MARGIN = 8  # melody at least this much louder than the accompaniment under it
 MIN_VELOCITY = 30
 MAX_VELOCITY = 118
-_EPS_S = 1e-4  # notes must share more than this much time to overlap
 MAX_OFFSET_S = 0.006  # micro-timing: at most 6 ms either way
 RELEASE_GAP_S = 1e-3  # a note ends this long before the next onset of its pitch
 
@@ -48,11 +54,6 @@ def _with_velocity(t: TabbedNote, velocity: int) -> TabbedNote:
 
 def _with_end(t: TabbedNote, end_s: float) -> TabbedNote:
     return dataclasses.replace(t, note=dataclasses.replace(t.note, end_s=end_s))
-
-
-def _sounding_at(notes: Sequence[TabbedNote], t: float) -> list[TabbedNote]:
-    """The notes sounding at time ``t`` (those starting then included)."""
-    return [x for x in notes if x.note.start_s <= t + _EPS_S and x.note.end_s > t + _EPS_S]
 
 
 def _swell(times: Sequence[float], pitches: Sequence[int]) -> list[float]:
@@ -90,24 +91,21 @@ def shape_dynamics(part: FingerstylePart, *, n_bars: int, tempo_bpm: float) -> F
     eighth_s, bar_s = beat_s / 2.0, 4.0 * beat_s
     final_start = (n_bars - 1) * bar_s
 
-    def bar_of(t: float) -> int:
-        return int((t + _EPS_S) // bar_s)
-
     def eighth_of(t: float) -> int:
-        return round((t - bar_of(t) * bar_s) / eighth_s)
+        return round((t - bar_index(t, bar_s) * bar_s) / eighth_s)
 
     # ---- accompaniment
     lowest: dict[tuple[int, int], int] = {}  # (bar, thumb eighth) -> lowest string
     for t in part.accompaniment_tab:
-        key = (bar_of(t.note.start_s), eighth_of(t.note.start_s))
+        key = (bar_index(t.note.start_s, bar_s), eighth_of(t.note.start_s))
         if key[1] in THUMB_EIGHTHS:
             lowest[key] = min(lowest.get(key, t.position.string), t.position.string)
 
     def accompaniment_velocity(t: TabbedNote) -> int:
         start = t.note.start_s
-        if start >= final_start - _EPS_S:
+        if start >= final_start - EPS_S:
             return ROLL_VELOCITY
-        key = (bar_of(start), eighth_of(start))
+        key = (bar_index(start, bar_s), eighth_of(start))
         if lowest.get(key) == t.position.string:
             return THUMB_STRONG_VELOCITY if key[1] in STRONG_EIGHTHS else THUMB_WEAK_VELOCITY
         return FILL_VELOCITY
@@ -124,7 +122,7 @@ def shape_dynamics(part: FingerstylePart, *, n_bars: int, tempo_bpm: float) -> F
         idx = [
             i
             for i, t in enumerate(melody)
-            if first_bar <= bar_of(t.note.start_s) < first_bar + length
+            if first_bar <= bar_index(t.note.start_s, bar_s) < first_bar + length
         ]
         first_bar += length
         if not idx:
@@ -134,11 +132,11 @@ def shape_dynamics(part: FingerstylePart, *, n_bars: int, tempo_bpm: float) -> F
             velocities[i] += round(SWELL_VELOCITY * w)
     for i, t in enumerate(melody):
         start = t.note.start_s
-        if start >= final_start - _EPS_S:
+        if start >= final_start - EPS_S:
             velocities[i] = FINAL_MELODY_VELOCITY
         elif eighth_of(start) in STRONG_EIGHTHS:
             velocities[i] += STRONG_BEAT_BOOST
-        under = [a.note.velocity for a in _sounding_at(accompaniment, start)]
+        under = [a.note.velocity for a in sounding_at(accompaniment, start)]
         if under and velocities[i] < max(under) + MELODY_MARGIN:
             velocities[i] = max(under) + MELODY_MARGIN
     return dataclasses.replace(
@@ -178,15 +176,15 @@ def let_ring(
 
     for i, a in enumerate(accompaniment):
         start, p, string = a.note.start_s, a.note.pitch, a.position.string
-        if start >= final_start - _EPS_S:
+        if start >= final_start - EPS_S:
             continue
-        bar = int((start + _EPS_S) // bar_s)
+        bar = bar_index(start, bar_s)
         essential = essential_pcs(progression[bar // bars_per_chord])
         unison = min(
             (
                 x.note.start_s - RELEASE_GAP_S
                 for x in accompaniment
-                if x.note.pitch == p and x.note.start_s > start + _EPS_S
+                if x.note.pitch == p and x.note.start_s > start + EPS_S
             ),
             default=math.inf,
         )
@@ -194,16 +192,16 @@ def let_ring(
             [
                 x.note.start_s
                 for x in (*melody, *accompaniment)
-                if x.position.string == string and x.note.start_s > start + _EPS_S
+                if x.position.string == string and x.note.start_s > start + EPS_S
             ]
             + [(bar + 1) * bar_s, unison]
         )
         for t in onsets:
-            if not start + _EPS_S < t < end - _EPS_S:
+            if not start + EPS_S < t < end - EPS_S:
                 continue
             others = [*melody, *accompaniment[:i], *accompaniment[i + 1 :]]
-            sounding = [*_sounding_at(others, t), a]
-            starting = [m.note.pitch for m in melody if abs(m.note.start_s - t) < _EPS_S]
+            sounding = [*sounding_at(others, t), a]
+            starting = [m.note.pitch for m in melody if abs(m.note.start_s - t) < EPS_S]
             if (
                 not moment_playable([x.position for x in sounding])
                 or any(p >= m for m in starting)
@@ -217,14 +215,12 @@ def let_ring(
     return dataclasses.replace(part, accompaniment_tab=tuple(accompaniment))
 
 
-def humanize(
-    notes: Sequence[Note], *, seed: int, max_offset_s: float = MAX_OFFSET_S
-) -> tuple[Note, ...]:
+def humanize(notes: Sequence[Note], *, seed: int) -> tuple[Note, ...]:
     """Shift each stroke by a small random offset. Spec 5.1, micro-timing.
 
     Onsets within 60 ms of a stroke's first onset (:func:`stroke_heads`)
     form one stroke and all move by the same offset, so a roll keeps its
-    stagger. Offsets are uniform in ``[-max_offset_s, +max_offset_s]``, one
+    stagger. Offsets are uniform in ``[-MAX_OFFSET_S, +MAX_OFFSET_S]``, one
     per stroke in time order from ``numpy.random.default_rng(seed)``. Lengths
     are kept, except that a note ends at least :data:`RELEASE_GAP_S` before
     the next onset of the same pitch in ``notes`` (a same-pitch overlap would
@@ -232,7 +228,7 @@ def humanize(
     moves below 0. The result follows ``notes``' order.
     """
     heads = stroke_heads([n.start_s for n in notes])
-    offsets = np.random.default_rng(seed).uniform(-max_offset_s, max_offset_s, size=len(heads))
+    offsets = np.random.default_rng(seed).uniform(-MAX_OFFSET_S, MAX_OFFSET_S, size=len(heads))
     shift = {head: float(off) for head, off in zip(heads, offsets, strict=True)}
     # a stroke's offset must not take its earliest onset below 0
     out: list[Note] = []

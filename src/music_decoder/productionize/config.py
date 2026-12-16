@@ -14,7 +14,10 @@ a composer output or from a note file.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from music_decoder.productionize.qc import SectionJoins
 
 SAMPLE_RATE = 44_100
 
@@ -455,7 +458,6 @@ class PianoConfig:
 
     # Sampled pitches: minor thirds from A0 (MIDI 21) to C8 (108).
     sample_pitches: tuple[int, ...] = tuple(range(21, 109, 3))
-    source_rate: int = 48_000
     max_sample_s: float = 13.0
     resample_max_denominator: int = 400
     velocity_scale: float = 1.05
@@ -957,6 +959,23 @@ def beat_config(cfg: PopRapConfig) -> PopRapConfig:
         mix=b.mix,
         drums=replace(cfg.drums, sidechain_depth=b.sidechain_depth),
     )
+
+
+def beat_master(cfg: PopRapConfig, master: MasterConfig) -> MasterConfig:
+    """The master settings for ``cfg``'s beat: ``master`` itself for the trap beat;
+    for the boom-bap beat, ``master`` at that beat's loudness target."""
+    if cfg.beat == "trap":
+        return master
+    return replace(master, target_lufs=cfg.boombap.target_lufs)
+
+
+def beat_section_joins(cfg: PopRapConfig) -> SectionJoins:
+    """How the checks hold a section's end against the next one under ``cfg``'s
+    beat: against the last bar for the trap beat; against beat 1 of the last bar
+    for the boom-bap beat, whose beat 4 is a lone snare (see ``run_qc``)."""
+    if cfg.beat == "trap":
+        return "bar"
+    return "first_beat"
 
 
 # ---- The whole recipe ------------------------------------------------------

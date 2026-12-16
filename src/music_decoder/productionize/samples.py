@@ -34,6 +34,7 @@ from music_decoder.productionize.config import (
     PercussionVoice,
     PianoConfig,
 )
+from music_decoder.types import VALID_TONICS
 
 SALAMANDER_COMMIT = "3382bf9496bba2486f5ab0de55a264d1dfc38404"
 VIRTUOSITY_COMMIT = "9f04cf9a734527edfbb0a4eee1f674e45bbf71bc"
@@ -44,7 +45,6 @@ PIANO_BASE_URL = (
 DRUMS_BASE_URL = f"https://raw.githubusercontent.com/sfzinstruments/virtuosity_drums/{VIRTUOSITY_COMMIT}/Samples/"
 PIANO_CREDIT = "Piano: Salamander Grand Piano V3 by Alexander Holm (CC BY 3.0)"
 
-_NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 _MAGIC = {".flac": b"fLaC", ".wav": b"RIFF"}
 _CHUNK = 1 << 20
 DOWNLOAD_WORKERS = 8
@@ -64,7 +64,7 @@ class SampleRef:
 
 def note_name(midi_pitch: int) -> str:
     """Scientific pitch name, e.g. 66 -> ``F#4``."""
-    return f"{_NOTE_NAMES[midi_pitch % 12]}{midi_pitch // 12 - 1}"
+    return f"{VALID_TONICS[midi_pitch % 12]}{midi_pitch // 12 - 1}"
 
 
 def piano_ref(midi_pitch: int, layer: int) -> SampleRef:

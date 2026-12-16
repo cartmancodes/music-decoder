@@ -9,9 +9,11 @@ from music_decoder.productionize.config import (
     ComposerArrangeConfig,
     composer_sections,
 )
+from music_decoder.productionize.samples import note_name
 from music_decoder.productionize.song import song_from_midi
 from music_decoder.productionize.verse import (
     bar_harmonies,
+    fold_up,
     guide_lines,
     left_hand,
     pitch_name,
@@ -78,6 +80,14 @@ def test_voice_led_voicings_keep_third_and_seventh_and_move_little():
 def test_ceilings_keep_the_voicing_under_a_melody():
     voicings = voice_led_voicings(_harmonies(), CFG, [None, None, 66, None])
     assert max(voicings[2]) <= 66
+
+
+def test_fold_up_moves_a_pitch_class_into_the_octave_from_low():
+    assert [fold_up(pc, 28) for pc in (0, 4, 3)] == [36, 28, 39]
+
+
+def test_pitch_names_are_the_sample_note_names():
+    assert pitch_name is note_name
 
 
 def test_left_hand_is_root_and_fifth_in_the_low_register():

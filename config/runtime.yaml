@@ -1,9 +1,6 @@
 # config/runtime.yaml
 # Override any field via MUSIC_DECODER_<UPPERCASE_KEY> env vars.
 data_dir: ~/.music-decoder
-log_level: INFO
-ffmpeg_path: ffmpeg
 fluidsynth_soundfont: GeneralUser-GS.sf2
-sample_rate_hz: 22050
 youtube_cache_dir: ${data_dir}/yt_cache
 composition_out_dir: ${data_dir}/compositions

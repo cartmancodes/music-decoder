@@ -25,15 +25,18 @@ from itertools import pairwise
 import numpy as np
 
 from music_decoder.compose.harmony import chord_pcs, chord_scale_pcs, tonic_pc
-from music_decoder.compose.melody import (
-    PRIOR_WEIGHT,
-    PRIOR_WIDTH,
-    _prior_target,
+from music_decoder.compose.rhythm import form_labels, split_phrases
+from music_decoder.compose.rules import (
+    FIFTH,
+    FORBIDDEN_INTERVALS,
+    bar_candidates,
     cadence_pc,
+    check_allowed,
     feasible_sets,
     final_target,
+    prior_bonus,
+    prior_target,
 )
-from music_decoder.compose.rhythm import form_labels, split_phrases
 from music_decoder.compose.tune_stats import (
     START,
     Pattern,
@@ -57,9 +60,8 @@ REGISTER_SIGMA = 6.0  # semitones (tuned, v6 spec 5.5)
 CONTEXT_MIN_COUNT = 20  # observations a previous move needs for its own row to count
 MAX_REPLAY_REPLACEMENTS = 2  # replaced notes after which a replay gives up for the bar
 
-MAX_LEAP = 7  # no move larger than a fifth (ruling R10; L2 and L3 hold by construction)
-CHANGE_LEAP = 7  # into a new chord and into the final note: at most a fifth
-FORBIDDEN_SIZES = frozenset({6, 10, 11})  # tritone, sevenths
+MAX_LEAP = FIFTH  # no move larger than a fifth (ruling R10; L2 and L3 hold by construction)
+CHANGE_LEAP = FIFTH  # into a new chord and into the final note: at most a fifth
 MAX_STEPS = 7  # scale-step moves are clipped to this size
 MISSING_COUNT = 0.5  # count given to a move the table never saw
 DEGREE_FLOOR = 1e-3  # an unseen degree's share, as a fraction of the mean share
@@ -230,16 +232,11 @@ class _Voice:
         self.prev, self.prev_chord = pitch, spot.chord
 
 
-def _bar_candidates(scale: Scale, chord: ChordSymbol, allowed: Collection[int]) -> list[int]:
-    ladder = chord_scale_pcs(scale, chord)
-    return sorted(p for p in allowed if p % 12 in ladder) or sorted(allowed)
-
-
 def _fits(prev: int | None, cand: int, limit: int) -> bool:
     if prev is None:
         return True
     size = abs(cand - prev)
-    return size <= limit and size not in FORBIDDEN_SIZES
+    return size <= limit and size not in FORBIDDEN_INTERVALS
 
 
 def _phrase_end_pool(pool: list[int], scale: Scale, chord: ChordSymbol) -> list[int]:
@@ -256,7 +253,7 @@ def _pool(spot: _Spot, allowed: Collection[int], prev: int | None, scale: Scale)
     nothing at all fits, the last resort is the allowed pitch nearest ``prev`` with
     the interval limits dropped: ``allowed_pitches`` (what the hand can reach)
     outranks the interval rules (ruling R12)."""
-    on_ladder = _bar_candidates(scale, spot.chord, allowed)
+    on_ladder = bar_candidates(scale, spot.chord, allowed)
     everything = sorted(allowed)
     change = CHANGE_LEAP if spot.change else MAX_LEAP
     tiers = (
@@ -301,7 +298,7 @@ def _weights(pool: Sequence[int], spot: _Spot, voice: _Voice, piece: _Piece) -> 
         row = _move_row(stats, spot.slot, voice.prev_move)
     target = None
     if piece.prior is not None:
-        target = _prior_target(piece.prior, spot.onset_s, piece.eighth_s)
+        target = prior_target(piece.prior, spot.onset_s, piece.eighth_s)
     weights: list[float] = []
     factors: list[float] = []  # the non-move factors: harmony x degree x register x prior
     for c in pool:
@@ -310,8 +307,7 @@ def _weights(pool: Sequence[int], spot: _Spot, voice: _Voice, piece: _Piece) -> 
         f *= degrees[(c - tonic) % 12]
         f *= math.exp(-((c - piece.center) ** 2) / (2.0 * REGISTER_SIGMA**2))
         if target is not None:
-            r = (c - target) % 12
-            f *= math.exp(PRIOR_WEIGHT * math.exp(-min(r, 12 - r) / PRIOR_WIDTH))
+            f *= math.exp(prior_bonus(c, target))
         move = 1.0
         if row is not None and voice.prev is not None:
             move = row.get(scale_steps(voice.prev, c, spot.ladder)) or MISSING_COUNT
@@ -442,13 +438,6 @@ def _notes(bar: int, pattern: Pattern, pitches: Sequence[int], eighth_s: float) 
     return out
 
 
-def _check_allowed(allowed_pitches: Sequence[frozenset[int]], n_bars: int) -> None:
-    if len(allowed_pitches) != n_bars:
-        raise ValueError("allowed_pitches needs one set per bar.")
-    if any(not pitches for pitches in allowed_pitches):
-        raise ValueError("allowed_pitches has an empty set.")
-
-
 def _phrase_offsets(n_bars: int) -> list[int]:
     return [k for length in split_phrases(n_bars) for k in range(length)]
 
@@ -473,7 +462,7 @@ def generate_tune(
     the last bar is one held cadence note. Deterministic for a seed.
     """
     n_bars = len(progression) * bars_per_chord
-    _check_allowed(allowed_pitches, n_bars)
+    check_allowed(allowed_pitches, n_bars)
     stats = stats if stats is not None else load_tune_stats()
     rng = np.random.default_rng(seed)
     plan = plan_rhythm(n_bars, tempo_bpm, rng, stats, final_whole_note=final_whole_note)
@@ -481,7 +470,7 @@ def generate_tune(
     center = tessitura_center
     piece = _Piece(scale, stats, center, pitch_prior, eighth_s)
     chords = [progression[b // bars_per_chord] for b in range(n_bars)]
-    candidates = [_bar_candidates(scale, chords[b], allowed_pitches[b]) for b in range(n_bars)]
+    candidates = [bar_candidates(scale, chords[b], allowed_pitches[b]) for b in range(n_bars)]
     final_pc = cadence_pc(scale, progression[-1])
     goal = {p for p in candidates[-1] if p % 12 == final_pc}
     approach = _approach_sets(plan, candidates, allowed_pitches, goal)

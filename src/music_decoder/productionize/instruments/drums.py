@@ -177,8 +177,7 @@ class _Kit:
             ]
             # One trim index for every mic keeps them in phase.
             first = np.max(np.abs(mics[0]), axis=1)
-            above = np.nonzero(first > cfg.onset_threshold * first.max())[0]
-            start = max(0, int(above[0]) - int(cfg.onset_pre_roll_s * sr)) if len(above) else 0
+            start = dsp.onset_start(first, cfg.onset_threshold, int(cfg.onset_pre_roll_s * sr))
             length = max(len(m) for m in mics) - start
             total = np.zeros((length, 2))
             for mic, (_, weight) in zip(mics, piece.mic_weights, strict=True):

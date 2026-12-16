@@ -37,25 +37,24 @@ M11b, hook, peak, arch, range) are replaced by
 ``-W_CORPUS x band_distance(tune_features(melody), bands[mode])``, the
 melody's distance from the 25-75% bands of real melodies in the scale's
 mode; the identity, melody-above, shape-move and fallback terms are kept.
-
-:data:`MelodyEngine` lives here, not in :mod:`music_decoder.compose.api`
-(which re-exports it), because ``api`` imports this module.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, get_args
 
 import numpy as np
 
 from music_decoder.compose import metrics
+from music_decoder.compose.model import Arrangement, Piece
+from music_decoder.compose.model import MelodyEngine as MelodyEngine
+from music_decoder.compose.model import MelodyPick as MelodyPick
 from music_decoder.compose.tune_metrics import band_distance, tune_features
 from music_decoder.compose.tune_stats import load_tune_stats
 from music_decoder.types import ChordSymbol, Note, Scale, Tuning
 
 if TYPE_CHECKING:
-    from music_decoder.compose.api import Arrangement
     from music_decoder.compose.phrase_model import PhraseModel
 
 W_IDENTITY = 3.0
@@ -73,10 +72,6 @@ W_AMBITUS = 1.0
 W_SHAPE_MOVES = -0.5
 W_FALLBACK = -3.0
 W_CORPUS = 2.0  # tune engine: the score falls by W_CORPUS per band width outside the bands
-
-# The fingerstyle melody generator: the v6 tune engine, or v5's rules engine.
-MelodyEngine = Literal["tune", "rules"]
-MelodyPick = Literal["bands", "phrase"]
 W_PHRASE = (
     2.0  # --melody-pick phrase: the score falls by W_PHRASE per IQR from real tunes' surprise
 )
@@ -85,6 +80,9 @@ PHRASE_WINDOW_BARS = 8
 
 RHYTHM_FULL_BITS = 2.0  # IOI entropy earning the whole rhythm term
 AMBITUS_FULL_SEMITONES = 14  # ambitus earning the whole range term
+
+
+_Term = tuple[float, float]  # (weight, value)
 
 
 def _or(value: float | None, neutral: float) -> float:
@@ -99,6 +97,15 @@ def candidate_seeds(seed: int, n: int) -> tuple[int, ...]:
         seed if k == 0 else int(np.random.SeedSequence([seed, k]).generate_state(1)[0])
         for k in range(n)
     )
+
+
+def validate_pick(melody_pick: str, melody_engine: str) -> None:
+    """``ValueError`` unless ``melody_pick`` is a pick that ``melody_engine``'s
+    melodies can be ranked by."""
+    if melody_pick not in get_args(MelodyPick):
+        raise ValueError(f"melody_pick must be 'bands' or 'phrase', got {melody_pick!r}")
+    if melody_pick == "phrase" and melody_engine != "tune":
+        raise ValueError('melody_pick="phrase" needs melody_engine="tune"')
 
 
 def score_arrangement(
@@ -122,24 +129,23 @@ def score_arrangement(
     a caller that has it already (from :func:`phrase_distances`) passes it as
     ``phrase_dist``.
     """
-    if melody_pick not in ("bands", "phrase"):
-        raise ValueError(f"melody_pick must be 'bands' or 'phrase', got {melody_pick!r}")
-    if melody_pick == "phrase" and melody_engine != "tune":
-        raise ValueError('melody_pick="phrase" needs melody_engine="tune"')
+    validate_pick(melody_pick, melody_engine)
     if melody_engine == "tune":
         if scale is None:
             raise ValueError('score_arrangement(melody_engine="tune") needs the scale')
-        return _tune_score(
-            arr, progression, scale, bars_per_chord, tempo_bpm, tuning, melody_pick, phrase_dist
-        )
-    melody, accompaniment = arr.melody, arr.accompaniment
+        piece = Piece(scale, tuple(progression), bars_per_chord, tempo_bpm)
+        return _tune_score(arr, piece, tuning, melody_pick, phrase_dist)
+    melody = arr.melody
     n_bars = len(progression) * bars_per_chord
-    identity = metrics.bar_identity(accompaniment, progression, bars_per_chord, tempo_bpm)
     leaps, recovered = metrics.leap_recovery_counts(melody)
     m1 = metrics.strong_beat_chord_tone_ratio(melody, progression, bars_per_chord, tempo_bpm)
+    # After the melody terms, so an empty progression fails where it always has.
+    identity, above, shape_moves, fallback = _part_terms(
+        arr, progression, bars_per_chord, tempo_bpm, tuning
+    )
     terms = (
-        (W_IDENTITY, sum(identity) / len(identity)),
-        (W_ABOVE, _or(metrics.melody_above_accompaniment_ratio(melody, accompaniment), 1.0)),
+        identity,
+        above,
         (W_CHORD_TONES, _or(m1, 1.0)),
         (W_STEPS, _or(metrics.step_ratio(melody), 0.5)),
         (W_RHYTHM, min(metrics.ioi_entropy(melody, tempo_bpm) / RHYTHM_FULL_BITS, 1.0)),
@@ -150,18 +156,35 @@ def score_arrangement(
         (W_PEAK, _or(metrics.peak_uniqueness(melody, tempo_bpm, n_bars), 0.5)),
         (W_ARCH, max(_or(metrics.contour_arch(melody, tempo_bpm, n_bars), 0.0), 0.0)),
         (W_AMBITUS, min(metrics.ambitus(melody) / AMBITUS_FULL_SEMITONES, 1.0)),
-        (W_SHAPE_MOVES, _or(metrics.shape_moves(arr.bar_voicings, tuning), 0.0)),
-        (W_FALLBACK, float(arr.final_fallback)),
+        shape_moves,
+        fallback,
     )
     return float(sum(weight * value for weight, value in terms))
 
 
-def _tune_score(
+def _part_terms(
     arr: Arrangement,
     progression: Sequence[ChordSymbol],
-    scale: Scale,
     bars_per_chord: int,
     tempo_bpm: float,
+    tuning: Tuning,
+) -> tuple[_Term, _Term, _Term, _Term]:
+    """The terms both engines' scores share: identity, melody above, shape
+    moves and final fallback. Each engine adds them in its own order, which
+    the float sum keeps."""
+    identity = metrics.bar_identity(arr.accompaniment, progression, bars_per_chord, tempo_bpm)
+    above = metrics.melody_above_accompaniment_ratio(arr.melody, arr.accompaniment)
+    return (
+        (W_IDENTITY, sum(identity) / len(identity)),
+        (W_ABOVE, _or(above, 1.0)),
+        (W_SHAPE_MOVES, _or(metrics.shape_moves(arr.bar_voicings, tuning), 0.0)),
+        (W_FALLBACK, float(arr.final_fallback)),
+    )
+
+
+def _tune_score(
+    arr: Arrangement,
+    piece: Piece,
     tuning: Tuning,
     melody_pick: MelodyPick = "bands",
     phrase_dist: float | None = None,
@@ -169,28 +192,25 @@ def _tune_score(
     """The ``"tune"`` engine's score: v5's part terms minus ``W_CORPUS`` times
     the melody's band distance (v6 spec 5.4), or minus ``W_PHRASE`` times its
     phrase distance with ``melody_pick="phrase"``."""
-    melody, accompaniment = arr.melody, arr.accompaniment
-    identity = metrics.bar_identity(accompaniment, progression, bars_per_chord, tempo_bpm)
     if melody_pick == "phrase":
         if phrase_dist is None:
             phrase_dist = phrase_distance(
-                melody,
-                scale=scale,
-                progression=progression,
-                bars_per_chord=bars_per_chord,
-                tempo_bpm=tempo_bpm,
+                arr.melody,
+                scale=piece.scale,
+                progression=piece.progression,
+                bars_per_chord=piece.bars_per_chord,
+                tempo_bpm=piece.tempo_bpm,
             )
         melody_term = (-W_PHRASE, phrase_dist)
     else:
-        features = tune_features(melody, scale, progression, bars_per_chord, tempo_bpm)
-        melody_term = (-W_CORPUS, band_distance(features, load_tune_stats().bands[scale.mode]))
-    terms = (
-        (W_IDENTITY, sum(identity) / len(identity)),
-        (W_ABOVE, _or(metrics.melody_above_accompaniment_ratio(melody, accompaniment), 1.0)),
-        (W_SHAPE_MOVES, _or(metrics.shape_moves(arr.bar_voicings, tuning), 0.0)),
-        (W_FALLBACK, float(arr.final_fallback)),
-        melody_term,
-    )
+        features = tune_features(
+            arr.melody, piece.scale, piece.progression, piece.bars_per_chord, piece.tempo_bpm
+        )
+        bands = load_tune_stats().bands[piece.scale.mode]
+        melody_term = (-W_CORPUS, band_distance(features, bands))
+    # After the melody term, so an empty progression fails where it always has.
+    part = _part_terms(arr, piece.progression, piece.bars_per_chord, piece.tempo_bpm, tuning)
+    terms = (*part, melody_term)
     return float(sum(weight * value for weight, value in terms))
 
 
@@ -206,11 +226,8 @@ def _phrase_windows(n_bars: int) -> list[int]:
 
 def phrase_surprises(
     melodies: Sequence[Sequence[Note]],
+    piece: Piece,
     *,
-    scale: Scale,
-    progression: Sequence[ChordSymbol],
-    bars_per_chord: int,
-    tempo_bpm: float,
     final_whole_note: bool = True,
     model: PhraseModel | None = None,
 ) -> list[float | None]:
@@ -219,7 +236,7 @@ def phrase_surprises(
     from music_decoder.compose.phrase_tokens import SLOTS_PER_BAR, Encoded, encode_piece
 
     m = model or phrase_model.load_phrase_model()
-    n_bars = len(progression) * bars_per_chord
+    n_bars = piece.n_bars
     spans = [(b0, min(b0 + PHRASE_WINDOW_BARS, n_bars)) for b0 in _phrase_windows(n_bars)]
     windows: list[Encoded] = []
     readable: list[bool] = []
@@ -228,10 +245,10 @@ def phrase_surprises(
         if melody:
             enc = encode_piece(
                 melody,
-                scale=scale,
-                progression=progression,
-                bars_per_chord=bars_per_chord,
-                tempo_bpm=tempo_bpm,
+                scale=piece.scale,
+                progression=piece.progression,
+                bars_per_chord=piece.bars_per_chord,
+                tempo_bpm=piece.tempo_bpm,
                 middle=int(np.median([n.pitch for n in melody])),
                 pitch_lo=m.meta.pitch_lo,
                 pitch_hi=m.meta.pitch_hi,
@@ -274,14 +291,15 @@ def phrase_surprise(
     final whole-note bar left out; ``None`` when a note is outside the model's
     pitch range (or there are no notes). The pitch anchor is the tonic at or
     below the melody's median pitch."""
+    from music_decoder.compose import phrase_model
+
+    # The model loads before the progression is read, so a missing model is the error reported.
+    m = model or phrase_model.load_phrase_model()
     return phrase_surprises(
         [melody],
-        scale=scale,
-        progression=progression,
-        bars_per_chord=bars_per_chord,
-        tempo_bpm=tempo_bpm,
+        Piece(scale, tuple(progression), bars_per_chord, tempo_bpm),
         final_whole_note=final_whole_note,
-        model=model,
+        model=m,
     )[0]
 
 
@@ -302,10 +320,7 @@ def phrase_distances(
     median, iqr = m.meta.surprise[scale.mode]
     surprises = phrase_surprises(
         melodies,
-        scale=scale,
-        progression=progression,
-        bars_per_chord=bars_per_chord,
-        tempo_bpm=tempo_bpm,
+        Piece(scale, tuple(progression), bars_per_chord, tempo_bpm),
         final_whole_note=final_whole_note,
         model=m,
     )

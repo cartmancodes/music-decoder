@@ -5,7 +5,8 @@ from pathlib import Path
 
 import numpy as np
 import pretty_midi
-import scipy.io.wavfile as wavfile
+
+from music_decoder.dsp.tempwav import write_wav_pcm16
 
 
 class SynthBackend(StrEnum):
@@ -27,8 +28,6 @@ def synthesize_midi_to_wav(
     else:
         audio = pm.synthesize(fs=sr)
     audio = audio.astype(np.float32)
-    peak = float(np.max(np.abs(audio)) or 1.0)
-    audio = (audio / peak * 0.9).astype(np.float32)
     output_wav.parent.mkdir(parents=True, exist_ok=True)
-    wavfile.write(str(output_wav), sr, (audio * 32767).astype(np.int16))
+    write_wav_pcm16(output_wav, audio, sr, peak=0.9)
     return output_wav

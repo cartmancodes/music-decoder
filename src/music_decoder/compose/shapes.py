@@ -18,9 +18,24 @@ import statistics
 from collections.abc import Sequence
 
 from music_decoder.compose import metrics
-from music_decoder.compose.fingerstyle import FingerstylePart, HandShape, body_bar, hand_shape
+from music_decoder.compose.fingerstyle import (
+    EPS_S,
+    FingerstylePart,
+    HandShape,
+    bar_index,
+    body_bar,
+    hand_shape,
+    sounding_at,
+)
 from music_decoder.compose.harmony import essential_pcs
-from music_decoder.compose.voicings import ranked_shapes, voicings_for
+from music_decoder.compose.voicings import (
+    hashable_tuning,
+    moment_playable,
+    position_pitch,
+    ranked_shapes,
+    voiced,
+    voicings_for,
+)
 from music_decoder.types import ChordSymbol, TabbedNote, TabPosition, Tuning, VoicedChord
 
 MAX_CANDIDATES = 8
@@ -33,18 +48,6 @@ W_REGISTER = 0.05  # per semitone the reach's median sits from REGISTER_CENTRE
 REGISTER_CENTRE = 67  # G4
 W_MOVE = 0.25  # per fret the hand window's lowest fret moves
 _TIE_EPS = 1e-9  # costs this close are a tie; the lower rank wins
-_EPS_S = 1e-4  # as in fingerstyle: a note starting this close to a bar line is in that bar
-
-
-def _hashable(tuning: Tuning) -> Tuning:
-    # A Tuning built with a list must still hash for the caches.
-    return Tuning(tuning.name, tuple(tuning.open_pitches))
-
-
-def _voiced(chord: ChordSymbol, frets: Sequence[int]) -> VoicedChord:
-    return VoicedChord(
-        chord=chord, positions=tuple(TabPosition(string=s, fret=f) for s, f in enumerate(frets))
-    )
 
 
 def _frets(voicing: VoicedChord) -> tuple[int, ...]:
@@ -72,7 +75,7 @@ def _candidate_hands(chord: ChordSymbol, tuning: Tuning) -> tuple[HandShape, ...
         if frets in seen:
             continue
         seen.add(frets)
-        hand = _usable_hand(_voiced(chord, frets), tuning)
+        hand = _usable_hand(voiced(chord, frets), tuning)
         if hand is not None:
             hands.append(hand)
     # Nothing reaches a melody pitch (only in exotic custom tunings): keep the
@@ -88,14 +91,12 @@ def shape_candidates(chord: ChordSymbol, tuning: Tuning) -> tuple[VoicedChord, .
     some melody pitch; at most ``MAX_CANDIDATES``. If no shape reaches one
     (only in exotic custom tunings), the v4 shape alone.
     """
-    return tuple(h.voicing for h in _candidate_hands(chord, _hashable(tuning)))
+    return tuple(h.voicing for h in _candidate_hands(chord, hashable_tuning(tuning)))
 
 
 def _identity_risk(hand: HandShape, essential: frozenset[int]) -> float:
-    open_pitches = hand.tuning.open_pitches
-
     def pc(p: TabPosition) -> int:
-        return (open_pitches[p.string] + p.fret) % 12
+        return position_pitch(hand.tuning, p) % 12
 
     sounding = [p for p in hand.voicing.positions if p.fret >= 0]
     top = max(p.string for p in sounding)
@@ -148,7 +149,7 @@ def choose_bar_shapes(
     :func:`move_cost` between consecutive bars. Ties go to the lower
     candidate rank.
     """
-    tuning = _hashable(tuning)
+    tuning = hashable_tuning(tuning)
     bars = [_scored(c, tuning) for c in progression for _ in range(bars_per_chord)]
     if not bars:
         return ()
@@ -194,15 +195,11 @@ def _repair_hands(chord: ChordSymbol, tuning: Tuning) -> tuple[HandShape, ...]:
         if frets in seen:
             continue
         seen.add(frets)
-        hand = _usable_hand(_voiced(chord, frets), tuning)
+        hand = _usable_hand(voiced(chord, frets), tuning)
         if hand is not None:
             rank = len(scored) + len(rest)
             rest.append((bar_cost(hand, essential, rank), rank, hand))
     return (*(h for h, _ in first), *(h for _, _, h in sorted(rest, key=lambda x: x[:2])))
-
-
-def _bar_of(t: TabbedNote, bar_s: float) -> int:
-    return int((t.note.start_s + _EPS_S) // bar_s)
 
 
 def _bar_holds(
@@ -212,14 +209,11 @@ def _bar_holds(
     playable, and each melody note starting there is on top."""
     part = [*melody, *accompaniment]
     for onset in sorted({round(t.note.start_s, 6) for t in part}):
-        if not t0 - _EPS_S <= onset < t1 - _EPS_S:
+        if not t0 - EPS_S <= onset < t1 - EPS_S:
             continue
-        at = onset + _EPS_S
-        if not metrics.moment_playable(
-            [t.position for t in part if t.note.start_s <= at and t.note.end_s > at]
-        ):
+        if not moment_playable([t.position for t in sounding_at(part, onset)]):
             return False
-    starting = [t.note for t in melody if t0 - _EPS_S <= t.note.start_s < t1 - _EPS_S]
+    starting = [t.note for t in melody if t0 - EPS_S <= t.note.start_s < t1 - EPS_S]
     ratio = metrics.melody_onset_on_top_ratio(starting, [t.note for t in accompaniment])
     return ratio is None or ratio == 1.0
 
@@ -246,7 +240,7 @@ def repair_identity(
     """
     beat_s = 60.0 / tempo_bpm
     bar_s = 4.0 * beat_s
-    tuning = _hashable(tuning)
+    tuning = hashable_tuning(tuning)
     voicings = list(bar_voicings)
     melody = list(part.melody_tab)
     accompaniment = list(part.accompaniment_tab)
@@ -256,7 +250,7 @@ def repair_identity(
         chord = progression[bar // bars_per_chord]
         essential = essential_pcs(chord)
         start = bar * bar_s
-        notes = [t.note for t in melody if _bar_of(t, bar_s) == bar]
+        notes = [t.note for t in melody if bar_index(t.note.start_s, bar_s) == bar]
         current = _frets(voicings[bar])
         for hand in _repair_hands(chord, tuning):
             if _frets(hand.voicing) == current or any(n.pitch not in hand.allowed for n in notes):
@@ -265,11 +259,14 @@ def repair_identity(
             if not new.identity_met:
                 continue
             new_melody = sorted(
-                [*(t for t in melody if _bar_of(t, bar_s) != bar), *new.melody_tab],
+                [*(t for t in melody if bar_index(t.note.start_s, bar_s) != bar), *new.melody_tab],
                 key=lambda t: t.note.start_s,
             )
             new_accompaniment = sorted(
-                [*(t for t in accompaniment if _bar_of(t, bar_s) != bar), *new.accompaniment_tab],
+                [
+                    *(t for t in accompaniment if bar_index(t.note.start_s, bar_s) != bar),
+                    *new.accompaniment_tab,
+                ],
                 key=lambda t: (t.note.start_s, t.position.string),
             )
             end = max([start + bar_s, *(t.note.end_s for t in new.melody_tab)])

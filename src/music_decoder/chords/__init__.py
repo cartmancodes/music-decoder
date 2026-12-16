@@ -9,14 +9,12 @@ from typing import Any
 
 import numpy as np
 
+from music_decoder.config.hyperparameters import try_load_hyperparameters
 from music_decoder.dsp.tempwav import temp_wav
-from music_decoder.logging_setup import get_logger
 from music_decoder.types import BeatGrid, ChordSegment
 
 # Minimum beats the template-HMM backend needs (matches its internal threshold).
 _MIN_BEATS = 4
-
-_log = get_logger("chord_detection.adapter")
 
 
 def _resolve_backend() -> str:
@@ -29,12 +27,8 @@ def _resolve_backend() -> str:
     be loaded (downstream the dispatcher in ``chords/api.py`` will further
     fall back to ``template_hmm`` when madmom itself is unimportable).
     """
-    try:
-        from music_decoder.config.hyperparameters import load_hyperparameters
-
-        hp = load_hyperparameters()
-    except Exception as e:  # pragma: no cover - defensive
-        _log.warning("hyperparameters_load_failed", extra={"error": str(e)})
+    hp = try_load_hyperparameters()
+    if hp is None:
         return "madmom_deep_chroma"
     return hp.chord_detection.backend
 
@@ -65,11 +59,13 @@ def recognize_chords(
     sr: int,
     *,
     beat_grid: BeatGrid,
+    chroma: np.ndarray[Any, np.dtype[np.float32]] | None = None,
 ) -> Sequence[ChordSegment]:
     """Run beat-synchronous chord recognition on raw samples.
 
     Adapter that:
-      1. Computes HPSS chroma at the default hop length (512).
+      1. Computes HPSS chroma at the default hop length (512), unless the
+         caller already has it and passes it as *chroma*.
       2. Reads the requested backend from ``config/hyperparameters.yaml``.
       3. Calls the chord-detection API; the dispatcher falls back to
          ``template_hmm`` when ``madmom_deep_chroma`` is requested but
@@ -89,7 +85,8 @@ def recognize_chords(
     from music_decoder.dsp.chroma import compute_chroma_with_hpss
 
     backend = _resolve_backend()
-    chroma = compute_chroma_with_hpss(samples, sr=sr, hpss_margin=8.0)
+    if chroma is None:
+        chroma = compute_chroma_with_hpss(samples, sr=sr, hpss_margin=8.0)
     params = ChordDetectionParams(
         qualities=list(QUALITIES),
         hmm_self_transition_prob=0.9,

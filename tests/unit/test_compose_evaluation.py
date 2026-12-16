@@ -34,6 +34,10 @@ def test_matrices_have_the_documented_size_and_held_out_seeds():
     assert min(seed for *_, seed in validation) >= 1000
 
 
+def test_edge_inputs_are_the_edge_progressions_at_every_edge_seed():
+    assert ev.edge_inputs() == ev._progression_inputs(ev.EDGE_PROGRESSIONS, ev.EDGE_SEEDS)
+
+
 def test_case_metrics_cover_every_style():
     (case,) = ev.build_cases(ev.edge_inputs()[:1])
     row = ev.case_metrics(case)

@@ -7,20 +7,16 @@ so the strings swell in instead of starting hard.
 from __future__ import annotations
 
 import shutil
-import subprocess
 from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
-import pretty_midi
-import soundfile as sf
 
 from music_decoder.logging_setup import get_logger
 from music_decoder.productionize import dsp
 from music_decoder.productionize.config import StringsConfig
 from music_decoder.productionize.dsp import Audio
 from music_decoder.productionize.instruments import fluid
-from music_decoder.productionize.samples import resample
 from music_decoder.productionize.song import ProductionError, Song
 
 _log = get_logger("productionize.strings")
@@ -38,15 +34,7 @@ def resolve_soundfont(cfg: StringsConfig) -> Path:
 
 
 def write_strings_midi(song: Song, cfg: StringsConfig, path: Path) -> Path:
-    pm = pretty_midi.PrettyMIDI(initial_tempo=song.grid.tempo_bpm, resolution=960)
-    inst = pretty_midi.Instrument(program=cfg.program, name="strings")
-    inst.notes.extend(
-        pretty_midi.Note(velocity=n.velocity, pitch=n.pitch, start=n.start_s, end=n.end_s)
-        for n in song.strings
-    )
-    pm.instruments.append(inst)
-    pm.write(str(path))
-    return path
+    return fluid.write_midi(song.strings, cfg.program, song.grid.tempo_bpm, path, "strings")
 
 
 def fluidsynth_command(
@@ -80,21 +68,17 @@ def render_strings(song: Song, cfg: StringsConfig, work_dir: Path, n_samples: in
             "(brew install fluidsynth / apt install fluidsynth)"
         )
     soundfont = resolve_soundfont(cfg)
-    work_dir.mkdir(parents=True, exist_ok=True)
-    midi = write_strings_midi(song, cfg, work_dir / "strings.mid")
-    wav = work_dir / "strings.wav"
-    result = subprocess.run(
-        fluidsynth_command(cfg, soundfont, midi, wav, sr), capture_output=True, text=True
+    out = fluid.render_notes(
+        song.strings,
+        cfg.program,
+        song.grid.tempo_bpm,
+        soundfont,
+        cfg.fluidsynth_gain,
+        work_dir,
+        "strings",
+        sr,
+        n_samples,
     )
-    if result.returncode != 0 or not wav.exists():
-        raise ProductionError(f"fluidsynth failed to render the strings: {result.stderr.strip()}")
-    audio, rate = sf.read(str(wav), dtype="float64", always_2d=True)
-    if audio.shape[1] == 1:
-        audio = np.repeat(audio, 2, axis=1)
-    audio = resample(audio, rate, sr)
-    out = np.zeros((n_samples, 2))
-    length = min(len(audio), n_samples)
-    out[:length] = audio[:length, :2]
     out = dsp.butter(out, "highpass", cfg.highpass_hz, sr)
     out = dsp.butter(out, "lowpass", cfg.lowpass_hz, sr)
     faded: Audio = out * fade_in(song, cfg, n_samples)[:, None]

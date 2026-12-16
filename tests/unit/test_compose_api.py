@@ -10,7 +10,8 @@ import soundfile
 
 from music_decoder.chords.templates import QUALITIES, ROOTS, chord_label
 from music_decoder.compose import api as compose_api
-from music_decoder.compose import metrics
+from music_decoder.compose import manifest as take_manifest
+from music_decoder.compose import metrics, scoring
 from music_decoder.compose.api import (
     COMPOSE_TAB_WEIGHTS,
     COMPOSER_VERSION,
@@ -482,6 +483,49 @@ def _silent_render(midi_path, out_path):
     out_path.write_bytes(b"RIFF")
 
 
+def test_resolve_options_for_strum_is_what_compose_records(tmp_path):
+    # Strum switches the fingerstyle-only options off; the default phrase pick
+    # becomes the band pick, so the candidates default to 12, not 200.
+    asked = {"style": "strum", "seed": 4, "rank_audio": True, "melody_model": "amt"}
+    opts = compose_api._resolve_options(
+        tuning=STANDARD_EADGBE,
+        out_dir=tmp_path,
+        sound="soundfont",
+        candidates=None,
+        melody_engine="tune",
+        melody_pick=None,
+        **asked,
+    )
+    assert opts == compose_api._Options(
+        style="strum",
+        sound="soundfont",
+        candidates=12,
+        rank_audio=False,
+        melody_model=None,
+        melody_engine="rules",
+        melody_pick="bands",
+        tuning=STANDARD_EADGBE,
+        out_dir=tmp_path,
+        seed=4,
+    )
+    with mock.patch("music_decoder.compose.api.render_wav", side_effect=_silent_render):
+        m = compose_with_options(Scale("C", "major"), _PROG8, out_dir=tmp_path, **asked).metadata
+    recorded = ("style", "sound", "seed", "rank_audio", "melody_model", "melody_engine")
+    assert {k: m[k] for k in (*recorded, "melody_pick")} == {
+        k: getattr(opts, k) for k in (*recorded, "melody_pick")
+    }
+    assert m["tuning"] == opts.tuning.name
+
+
+def test_the_take_files_are_named_by_the_manifest_module(tmp_path):
+    with mock.patch("music_decoder.compose.api.render_wav", side_effect=_silent_render):
+        r = compose_with_options(
+            Scale("C", "major"), _PROG8, style="strum", seed=4, out_dir=tmp_path
+        )
+    assert r.midi_path.name == take_manifest.MIDI_NAME == "composition.mid"
+    assert (r.midi_path.parent / take_manifest.MANIFEST_NAME).is_file()
+
+
 @pytest.mark.parametrize("style", ["fingerstyle", "strum"])
 def test_compose_records_the_seed_it_used_and_rebuilds_from_it(tmp_path, style):
     with mock.patch("music_decoder.compose.api.render_wav", side_effect=_silent_render):
@@ -499,6 +543,59 @@ def test_compose_records_the_seed_it_used_and_rebuilds_from_it(tmp_path, style):
         )
     assert again.melody_notes == drawn.melody_notes and again.ascii_tab == drawn.ascii_tab
     assert again.midi_path.read_bytes() == drawn.midi_path.read_bytes()
+
+
+_C = Scale("C", "major")
+_TIMING = {"bars_per_chord": 1, "tempo_bpm": 100.0}
+_ENTRY_POINTS = {
+    "compose": lambda out: compose(_C, None, seed=1, out_dir=out),
+    "compose_with_options": lambda out: compose_with_options(_C, None, seed=1, out_dir=out),
+    "compose_with_options strum": lambda out: compose_with_options(
+        _C, None, style="strum", seed=1, out_dir=out
+    ),
+    "arrange": lambda out: arrange(_C, None, seed=1),
+    "arrange strum": lambda out: arrange(_C, None, style="strum", seed=1),
+    "arrange_candidates": lambda out: compose_api.arrange_candidates(_C, None, seed=1),
+}
+_SCORING_ENTRY_POINTS = {
+    "score_arrangement tune": lambda arr: scoring.score_arrangement(
+        arr, None, tuning=STANDARD_EADGBE, scale=_C, melody_engine="tune", **_TIMING
+    ),
+    "phrase_surprise": lambda arr: scoring.phrase_surprise(
+        arr.melody, scale=_C, progression=None, **_TIMING
+    ),
+    "phrase_distances": lambda arr: scoring.phrase_distances(
+        [arr.melody], scale=_C, progression=None, **_TIMING
+    ),
+}
+
+
+@pytest.mark.parametrize("entry", _ENTRY_POINTS)
+def test_no_progression_is_an_invalid_progression_everywhere(tmp_path, entry):
+    with pytest.raises(InvalidProgressionError, match="at least one chord"):
+        _ENTRY_POINTS[entry](tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("entry", _SCORING_ENTRY_POINTS)
+def test_scoring_without_a_progression_is_a_type_error(entry):
+    # The scoring functions check no progression: None fails where it is first read.
+    arr = arrange(_C, _PROG8[:4], seed=1)
+    with pytest.raises(TypeError):
+        _SCORING_ENTRY_POINTS[entry](arr)
+
+
+@pytest.mark.parametrize("entry", ["phrase_surprise", "phrase_distances"])
+def test_the_phrase_model_loads_before_the_progression_is_read(monkeypatch, entry):
+    from music_decoder.compose import phrase_model
+
+    def missing(path=None):
+        raise phrase_model.PhraseModelError("no phrase model")
+
+    arr = arrange(_C, _PROG8[:4], seed=1)
+    monkeypatch.setattr(phrase_model, "load_phrase_model", missing)
+    with pytest.raises(phrase_model.PhraseModelError):
+        _SCORING_ENTRY_POINTS[entry](arr)
 
 
 def test_compose_validates_before_loading_any_model(tmp_path, monkeypatch):

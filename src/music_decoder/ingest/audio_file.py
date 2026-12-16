@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import scipy.io.wavfile as wavfile
 
+from music_decoder.errors import ClipTooShortError, CorruptAudioError, SilentAudioError
 from music_decoder.tabs.tuning import STANDARD_EADGBE
 from music_decoder.types import AudioSource, LoadedAudio
 
@@ -17,22 +18,6 @@ SR_STANDARD = 22050
 SR_HIGH = 44100
 MIN_DURATION_S = 1.0
 SILENCE_RMS_THRESHOLD = 1e-4
-
-
-class AudioIoError(Exception):
-    """Base."""
-
-
-class CorruptAudioError(AudioIoError):
-    pass
-
-
-class SilentAudioError(AudioIoError):
-    pass
-
-
-class ClipTooShortError(AudioIoError):
-    pass
 
 
 def _sha256(path: Path) -> str:

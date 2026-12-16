@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 
+from music_decoder.config.hyperparameters import BasicPitchParams, try_load_hyperparameters
 from music_decoder.dsp.tempwav import temp_wav
 from music_decoder.logging_setup import get_logger
 from music_decoder.types import Note, TranscribedNote
-
-if TYPE_CHECKING:
-    from music_decoder.config.hyperparameters import BasicPitchParams, HyperparameterSet
 
 _log = get_logger("transcription.adapter")
 
@@ -36,25 +34,13 @@ def _check_bounds(min_hz: float, max_hz: float) -> None:
         )
 
 
-def _load_hp() -> HyperparameterSet | None:
-    try:
-        from music_decoder.config.hyperparameters import load_hyperparameters
-
-        return load_hyperparameters()
-    except Exception as e:  # pragma: no cover - defensive
-        _log.warning("hyperparameters_load_failed", extra={"error": str(e)})
-        return None
-
-
 def resolve_params() -> BasicPitchParams:
     """basic-pitch decoding parameters from ``config/hyperparameters.yaml``.
 
     Falls back to basic-pitch's own thresholds with guitar-range frequency
     bounds when the YAML cannot be loaded.
     """
-    from music_decoder.config.hyperparameters import BasicPitchParams
-
-    hp = _load_hp()
+    hp = try_load_hyperparameters()
     if hp is None:
         return BasicPitchParams(
             onset_threshold=0.5,
@@ -72,7 +58,7 @@ def _post_process(notes: list[TranscribedNote]) -> list[TranscribedNote]:
     """Merge same-pitch fragments then drop very short notes, when enabled in YAML."""
     from music_decoder.transcription.post_processing import drop_short_notes, merge_same_pitch
 
-    hp = _load_hp()
+    hp = try_load_hyperparameters()
     if hp is None or not hp.post_processing.enabled:
         return notes
     pp = hp.post_processing

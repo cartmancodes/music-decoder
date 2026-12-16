@@ -11,7 +11,7 @@ from dataclasses import replace
 import pytest
 
 from music_decoder.compose.api import arrange
-from music_decoder.compose.scoring import candidate_seeds, score_arrangement
+from music_decoder.compose.scoring import candidate_seeds, score_arrangement, validate_pick
 from music_decoder.evaluation import compose_musicality as ev
 from music_decoder.tabs.tuning import STANDARD_EADGBE
 from music_decoder.types import ChordSymbol, Scale
@@ -107,3 +107,53 @@ def test_final_fallback_costs_three_points():
     fallback = score_arrangement(replace(arr, final_fallback=True), PROG8, **kwargs)
     assert plain - fallback == pytest.approx(3.0)
     assert arr.score == score_arrangement(arr, PROG8, **kwargs)
+
+
+def test_validate_pick_refuses_the_phrase_pick_without_the_tune_engine():
+    with pytest.raises(ValueError) as refused:
+        validate_pick("phrase", "rules")
+    assert str(refused.value) == 'melody_pick="phrase" needs melody_engine="tune"'
+    with pytest.raises(ValueError) as unknown:
+        validate_pick("best", "tune")
+    assert str(unknown.value) == "melody_pick must be 'bands' or 'phrase', got 'best'"
+    assert validate_pick("bands", "rules") is None
+    assert validate_pick("phrase", "tune") is None
+
+
+def test_score_arrangement_refuses_the_phrase_pick_without_the_tune_engine():
+    arr = arrange(Scale("C", "major"), PROG8, seed=4)
+    kwargs = {"bars_per_chord": 1, "tempo_bpm": 100.0, "tuning": STANDARD_EADGBE}
+    with pytest.raises(ValueError) as refused:
+        score_arrangement(arr, PROG8, melody_pick="phrase", **kwargs)
+    assert str(refused.value) == 'melody_pick="phrase" needs melody_engine="tune"'
+
+
+@pytest.mark.parametrize(
+    ("engine", "pick", "empty_melody", "error", "message"),
+    [
+        # The melody terms run first, so a melody on beat 1 fails looking up its chord.
+        ("rules", "bands", False, IndexError, "list index out of range"),
+        ("rules", "bands", True, ZeroDivisionError, "division by zero"),
+        ("tune", "bands", False, ZeroDivisionError, "float division by zero"),
+        ("tune", "bands", True, ZeroDivisionError, "float division by zero"),
+        ("tune", "phrase", False, ValueError, "n_bars must be >= 1, got 0"),
+        ("tune", "phrase", True, ZeroDivisionError, "division by zero"),
+    ],
+)
+def test_an_empty_progression_fails_as_it_always_has(engine, pick, empty_melody, error, message):
+    scale = Scale("C", "major")
+    arr = arrange(scale, PROG8[:4], seed=3, melody_engine=engine, melody_pick=pick)
+    if empty_melody:
+        arr = replace(arr, melody=())
+    with pytest.raises(error) as excinfo:
+        score_arrangement(
+            arr,
+            [],
+            bars_per_chord=1,
+            tempo_bpm=100.0,
+            tuning=STANDARD_EADGBE,
+            scale=scale,
+            melody_engine=engine,
+            melody_pick=pick,
+        )
+    assert type(excinfo.value) is error and str(excinfo.value) == message

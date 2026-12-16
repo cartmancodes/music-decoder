@@ -22,11 +22,12 @@ from typing import Literal
 import pretty_midi
 
 from music_decoder.compose.harmony import essential_pcs
+from music_decoder.compose.model import Style as Style
+from music_decoder.compose.voicings import voiced_pitches
 from music_decoder.tabs.tuning import STANDARD_EADGBE
 from music_decoder.types import Note, Tuning, VoicedChord
 
 GUITAR_PROGRAM = 25  # Steel Acoustic Guitar
-Style = Literal["strum", "arpeggio", "fingerstyle"]
 
 THIN_MARGIN_SEMITONES = 3  # accompaniment stays at least a minor third under the melody
 STRUM_STAGGER_S = 0.008  # per string, low -> high on a down stroke
@@ -44,10 +45,6 @@ UP_STROKE_STRINGS = 3
 FINGERSTYLE_NEEDS_ARRANGE = (
     "fingerstyle accompaniment is built with its melody by compose.fingerstyle; use arrange()"
 )
-
-
-def _voiced_pitches(voicing: VoicedChord, tuning: Tuning) -> list[int]:
-    return sorted(tuning.open_pitches[p.string] + p.fret for p in voicing.positions if p.fret >= 0)
 
 
 def _thin_below(
@@ -151,7 +148,7 @@ def _accompaniment_notes(
     out: list[pretty_midi.Note] = []
     for bar in range(n_bars):
         voicing = voicings[bar // bars_per_chord]
-        pitches = _voiced_pitches(voicing, tuning)
+        pitches = voiced_pitches(voicing, tuning)
         essential = essential_pcs(voicing.chord)
         t = bar * seconds_per_bar
         if not pitches:

@@ -4,7 +4,7 @@ from __future__ import annotations
 # CLI / compose / tabs modules all share one nominal type. (Historically
 # tabs/tuning.py defined its own structurally-identical Tuning, which made
 # mypy --strict flag every cross-module call site.)
-from music_decoder.types import Tuning
+from music_decoder.types import TabPosition, Tuning
 
 __all__ = [
     "DADGAD",
@@ -14,8 +14,11 @@ __all__ = [
     "EB_HALF_STEP_DOWN",
     "PRESETS",
     "STANDARD_EADGBE",
+    "TUNING_CHOICES",
     "Tuning",
     "get_preset",
+    "hashable_tuning",
+    "position_pitch",
 ]
 
 
@@ -37,7 +40,29 @@ DROP_C = PRESETS["Drop_C"]
 DADGAD = PRESETS["DADGAD"]
 
 
+# Display names for the CLI and the UI, in the order their pickers list them.
+TUNING_CHOICES: dict[str, Tuning] = {
+    "EADGBE": STANDARD_EADGBE,
+    "Drop D": DROP_D,
+    "Eb": EB_HALF_STEP_DOWN,
+    "D standard": D_STANDARD,
+    "Drop C": DROP_C,
+    "DADGAD": DADGAD,
+}
+
+
 def get_preset(name: str) -> Tuning:
     if name not in PRESETS:
         raise KeyError(f"Unknown tuning preset: {name!r}")
     return PRESETS[name]
+
+
+def position_pitch(tuning: Tuning, position: TabPosition) -> int:
+    """The MIDI pitch of ``position`` in ``tuning``: its string's open pitch plus its fret."""
+    return tuning.open_pitches[position.string] + position.fret
+
+
+def hashable_tuning(tuning: Tuning) -> Tuning:
+    """``tuning`` with its open pitches as a tuple: a Tuning built with a list
+    must still hash for the cached searches and compare equal to EADGBE."""
+    return Tuning(tuning.name, tuple(tuning.open_pitches))

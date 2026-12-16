@@ -10,8 +10,9 @@ from music_decoder.chords import voicings as canonical
 from music_decoder.compose import harmony
 from music_decoder.errors import InvalidProgressionError
 from music_decoder.tabs.tuning import STANDARD_EADGBE
+from music_decoder.tabs.tuning import hashable_tuning as hashable_tuning
+from music_decoder.tabs.tuning import position_pitch as position_pitch
 from music_decoder.types import (
-    VALID_TONICS,
     ChordSymbol,
     TabPosition,
     Tuning,
@@ -33,6 +34,18 @@ SEARCH_MIN_STRINGS = 4
 _MAX_FRET = 22
 
 
+def voiced_pitches(voicing: VoicedChord, tuning: Tuning) -> list[int]:
+    """The pitches ``voicing`` sounds in ``tuning``, lowest first."""
+    return sorted(position_pitch(tuning, p) for p in voicing.positions if p.fret >= 0)
+
+
+def voiced(chord: ChordSymbol, frets: Sequence[int]) -> VoicedChord:
+    """``chord`` held at ``frets``, one per string (``-1`` muted)."""
+    return VoicedChord(
+        chord=chord, positions=tuple(TabPosition(string=s, fret=f) for s, f in enumerate(frets))
+    )
+
+
 def shape_faults(frets: Sequence[int], tuning: Tuning, chord: ChordSymbol) -> tuple[str, ...]:
     """Spec 3.1 faithfulness defects of a shape, in a fixed order (empty = faithful).
 
@@ -44,13 +57,13 @@ def shape_faults(frets: Sequence[int], tuning: Tuning, chord: ChordSymbol) -> tu
     sounded = {p % 12 for p in pitches}
     required = set(pcs)
     if len(pcs) == 4:
-        required.discard((pcs[0] + _FIFTH) % 12)
+        required.discard((chord.root_pc + _FIFTH) % 12)
     faults: list[str] = []
     if len(pitches) < _MIN_STRINGS:
         faults.append(FAULT_TOO_FEW)
     if sounded - set(pcs):
         faults.append(FAULT_FOREIGN)
-    if pitches and min(pitches) % 12 != pcs[0]:
+    if pitches and min(pitches) % 12 != chord.root_pc:
         faults.append(FAULT_BASS)
     if required - sounded:
         faults.append(FAULT_MISSING)
@@ -78,16 +91,51 @@ def fingers_needed(frets: Sequence[int]) -> int:
     return total
 
 
+def _fits_the_hand(notes: Sequence[tuple[int, int]]) -> bool:
+    """The fretting hand can hold ``notes``, sounding ``(string, fret)`` pairs:
+    a fretted span of at most ``MAX_FRETTED_SPAN`` (open strings excluded) and
+    at most ``MAX_FINGERS`` fretting fingers for the per-string fret list (one
+    entry per string up to the highest used, ``-1`` = not sounding)."""
+    fretted = [f for _, f in notes if f > 0]
+    if fretted and max(fretted) - min(fretted) > MAX_FRETTED_SPAN:
+        return False
+    strings = [s for s, _ in notes]
+    # The list stops at the highest sounding string, so trailing muted strings
+    # are dropped. That gives the same count as the full per-string list only
+    # because fingers_needed treats every entry below 1 alike: it ends a run.
+    frets = [-1] * (max(strings) + 1 if strings else 0)
+    for s, f in notes:
+        frets[s] = f
+    return fingers_needed(frets) <= MAX_FINGERS
+
+
 def _is_playable(frets: Sequence[int]) -> bool:
-    """Spec 5.2 playability: a fretted span of at most ``MAX_FRETTED_SPAN``
-    (open strings excluded) and at most ``MAX_FINGERS`` fretting fingers."""
+    """Spec 5.2 playability: a shape sounding at least one string, none above
+    fret ``_MAX_FRET``, that :func:`_fits_the_hand`."""
     sounding = [f for f in frets if f >= 0]
     if not sounding or max(sounding) > _MAX_FRET:
         return False
-    fretted = [f for f in sounding if f > 0]
-    if fretted and max(fretted) - min(fretted) > MAX_FRETTED_SPAN:
+    return _fits_the_hand([(s, f) for s, f in enumerate(frets) if f >= 0])
+
+
+def moment_playable(positions: Sequence[TabPosition]) -> bool:
+    """Spec 5.1 for one moment: the hand can hold ``positions`` at once.
+
+    One note per string; a fretted span (frets > 0, open strings excluded) of
+    at most ``MAX_FRETTED_SPAN``; and ``fingers_needed`` of the per-string fret
+    list (one entry per string up to the highest used, ``-1`` = not sounding)
+    at most ``MAX_FINGERS``.
+
+    Spec 5.1 rule 4 (no open string under a barre) needs no separate check:
+    in ``fingers_needed`` an open or silent string ends a barre run, so a
+    barre split by an open string costs an extra finger and is caught by the
+    finger limit.
+    """
+    sounding = [p for p in positions if p.fret >= 0]
+    strings = [p.string for p in sounding]
+    if len(set(strings)) != len(strings):
         return False
-    return fingers_needed(frets) <= MAX_FINGERS
+    return _fits_the_hand([(p.string, p.fret) for p in sounding])
 
 
 def _retune(frets: Sequence[int], tuning: Tuning, chord: ChordSymbol) -> tuple[int, ...] | None:
@@ -108,7 +156,8 @@ def _retune(frets: Sequence[int], tuning: Tuning, chord: ChordSymbol) -> tuple[i
     if any(f < 0 for f, orig in zip(shifted, frets, strict=True) if orig >= 0):
         return None
     pcs = harmony.chord_pcs(chord)
-    out = [0 if f < 0 and opens[s] % 12 == pcs[0] else f for s, f in enumerate(shifted)]
+    root = chord.root_pc
+    out = [0 if f < 0 and opens[s] % 12 == root else f for s, f in enumerate(shifted)]
     lowest = min((opens[s] + f for s, f in enumerate(out) if f >= 0), default=None)
     if lowest is not None:
         for s, f in enumerate(out):
@@ -128,8 +177,8 @@ def ranked_shapes(chord: ChordSymbol, tuning: Tuning) -> tuple[tuple[int, ...], 
     sorted by (omitted tones, lowest fret, -strings, frets), without
     duplicates; empty when nothing qualifies.
     """
-    pcs = harmony.chord_pcs(chord)
-    tones = set(pcs)
+    tones = set(harmony.chord_pcs(chord))
+    root = chord.root_pc
     opens = tuning.open_pitches
     n = len(opens)
     keys: dict[tuple[int, ...], tuple[int, int, int, tuple[int, ...]]] = {}
@@ -137,7 +186,7 @@ def ranked_shapes(chord: ChordSymbol, tuning: Tuning) -> tuple[tuple[int, ...], 
         window = sorted({0, *range(max(base, 1), base + MAX_FRETTED_SPAN + 1)})
         options = [[f for f in window if (opens[s] + f) % 12 in tones] for s in range(n)]
         for bass in range(min(3, n)):
-            bass_frets = [f for f in options[bass] if (opens[bass] + f) % 12 == pcs[0]]
+            bass_frets = [f for f in options[bass] if (opens[bass] + f) % 12 == root]
             for top in range(bass + SEARCH_MIN_STRINGS - 1, n):
                 for combo in itertools.product(bass_frets, *options[bass + 1 : top + 1]):
                     frets = (-1,) * bass + combo + (-1,) * (n - top - 1)
@@ -165,7 +214,7 @@ def search_voicing(chord: ChordSymbol, tuning: Tuning) -> tuple[int, ...] | None
 
 def _root_fallback(chord: ChordSymbol, tuning: Tuning) -> VoicedChord:
     # v2 fallback: the root pitch class on every string that reaches it at frets 0-12.
-    root_pc = VALID_TONICS.index(chord.root)
+    root_pc = chord.root_pc
     root_midi = tuning.open_pitches[0] + ((root_pc - tuning.open_pitches[0]) % 12)
     return VoicedChord(
         chord=chord,
@@ -175,12 +224,6 @@ def _root_fallback(chord: ChordSymbol, tuning: Tuning) -> VoicedChord:
             else TabPosition(string=i, fret=-1)
             for i in range(len(tuning.open_pitches))
         ),
-    )
-
-
-def _voiced(chord: ChordSymbol, frets: Sequence[int]) -> VoicedChord:
-    return VoicedChord(
-        chord=chord, positions=tuple(TabPosition(string=s, fret=f) for s, f in enumerate(frets))
     )
 
 
@@ -194,14 +237,12 @@ def voicings_for(chord: ChordSymbol, tuning: Tuning) -> list[VoicedChord]:
     if not canonicals:
         raise InvalidProgressionError(f"No canonical voicing for {chord.to_label()}")
 
-    # A Tuning built with a list must still hash for the cached search and
-    # compare equal to EADGBE in _retune.
-    tuning = Tuning(tuning.name, tuple(tuning.open_pitches))
+    tuning = hashable_tuning(tuning)
     for c in canonicals:
         frets = _retune([p.fret for p in c.positions], tuning, chord)
         if frets is not None and _is_playable(frets) and not shape_faults(frets, tuning, chord):
-            return [_voiced(chord, frets)]
+            return [voiced(chord, frets)]
     searched = search_voicing(chord, tuning)
     if searched is not None:
-        return [_voiced(chord, searched)]
+        return [voiced(chord, searched)]
     return [_root_fallback(chord, tuning)]

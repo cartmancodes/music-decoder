@@ -7,7 +7,10 @@ from typing import Any
 
 import yaml
 
+from music_decoder.logging_setup import get_logger
 from music_decoder.paths import bundled_config
+
+_log = get_logger("config.hyperparameters")
 
 
 @dataclass(frozen=True)
@@ -23,15 +26,7 @@ class BasicPitchParams:
 
 
 @dataclass(frozen=True)
-class CrepeParams:
-    model_capacity: str
-    step_size_ms: int
-    viterbi: bool
-
-
-@dataclass(frozen=True)
 class PostProcessingParams:
-    median_filter_window: int
     min_note_duration_s: float
     same_pitch_merge_gap_s: float
     rhythmic_snap_confidence_threshold: float
@@ -41,10 +36,6 @@ class PostProcessingParams:
 
 @dataclass(frozen=True)
 class KeyDetectionParams:
-    hpss_margin: float
-    windowed_segment_length_s: float
-    windowed_hop_s: float
-    modulation_penalty: float
     # "profile" — Krumhansl-Kessler / Temperley consensus on mean chroma.
     # "cnn" — madmom CNNKeyRecognitionProcessor (falls back to "profile").
     backend: str = "profile"
@@ -52,9 +43,6 @@ class KeyDetectionParams:
 
 @dataclass(frozen=True)
 class BeatTrackingParams:
-    start_bpm: float
-    tightness: float
-    ts_min_confidence: float
     # "librosa" — onset-envelope dynamic programming; downbeats = beats[::4].
     # "madmom" — RNN + DBN joint beat/downbeat tracker (falls back to librosa).
     backend: str = "librosa"
@@ -80,28 +68,14 @@ class TabAssignmentParams:
 
 
 @dataclass(frozen=True)
-class UIParams:
-    confidence_thresholds: dict[str, float]
-
-
-@dataclass(frozen=True)
-class EvaluationParams:
-    thresholds: dict[str, float]
-    regression_tolerance: float
-
-
-@dataclass(frozen=True)
 class HyperparameterSet:
     id: str
     basic_pitch: BasicPitchParams
-    crepe: CrepeParams
     post_processing: PostProcessingParams
     key_detection: KeyDetectionParams
     beat_tracking: BeatTrackingParams
     chord_detection: ChordDetectionParams
     tab_assignment: TabAssignmentParams
-    ui: UIParams
-    evaluation: EvaluationParams
 
 
 def _section(raw: dict[str, Any], key: str) -> dict[str, Any]:
@@ -116,21 +90,9 @@ def _section(raw: dict[str, Any], key: str) -> dict[str, Any]:
 # `config/hyperparameters.yaml`. The defaults match what each adapter pins
 # in code today.
 _DEFAULTS: dict[str, dict[str, Any]] = {
-    "crepe": {"model_capacity": "full", "step_size_ms": 10, "viterbi": True},
-    "key_detection": {"modulation_penalty": 0.3},
-    "beat_tracking": {"ts_min_confidence": 0.5},
     "chord_detection": {
         "hmm_self_transition_prob": 0.9,
         "no_chord_threshold": 0.3,
-    },
-    "ui": {"confidence_thresholds": {"high": 0.8, "medium": 0.5}},
-    "evaluation": {
-        "thresholds": {
-            "note_f_measure": 0.65,
-            "key_mirex_score": 0.75,
-            "tab_string_accuracy": 0.55,
-        },
-        "regression_tolerance": 0.02,
     },
 }
 
@@ -164,26 +126,29 @@ def load_hyperparameters(path: Path | None = None) -> HyperparameterSet:
     return HyperparameterSet(
         id=str(raw["id"]),
         basic_pitch=_build(BasicPitchParams, _section(raw, "basic_pitch"), {}),
-        crepe=_build(CrepeParams, raw.get("crepe", {}) or {}, _DEFAULTS["crepe"]),
         post_processing=_build(PostProcessingParams, _section(raw, "post_processing"), {}),
-        key_detection=_build(
-            KeyDetectionParams,
-            _section(raw, "key_detection"),
-            _DEFAULTS["key_detection"],
-        ),
-        beat_tracking=_build(
-            BeatTrackingParams,
-            _section(raw, "beat_tracking"),
-            _DEFAULTS["beat_tracking"],
-        ),
+        key_detection=_build(KeyDetectionParams, _section(raw, "key_detection"), {}),
+        beat_tracking=_build(BeatTrackingParams, _section(raw, "beat_tracking"), {}),
         chord_detection=_build(
             ChordDetectionParams,
             _section(raw, "chord_detection"),
             _DEFAULTS["chord_detection"],
         ),
         tab_assignment=_build(TabAssignmentParams, _section(raw, "tab_assignment"), {}),
-        ui=_build(UIParams, raw.get("ui", {}) or {}, _DEFAULTS["ui"]),
-        evaluation=_build(
-            EvaluationParams, raw.get("evaluation", {}) or {}, _DEFAULTS["evaluation"]
-        ),
     )
+
+
+def try_load_hyperparameters(*, quiet: bool = False) -> HyperparameterSet | None:
+    """``load_hyperparameters()`` for call sites with their own fallback.
+
+    Logs ``hyperparameters_load_failed`` and returns ``None`` on any error;
+    ``quiet=True`` skips the log, for the call sites that have always failed
+    silently (the tab weights and the analysis result's set id).
+    Not cached: the file is chosen per call (``$MUSIC_DECODER_HYPERPARAMETERS``).
+    """
+    try:
+        return load_hyperparameters()
+    except Exception as e:
+        if not quiet:
+            _log.warning("hyperparameters_load_failed", extra={"error": str(e)})
+        return None

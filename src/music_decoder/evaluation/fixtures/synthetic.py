@@ -24,9 +24,10 @@ from typing import Any
 
 import numpy as np
 import pretty_midi
-import scipy.io.wavfile as wavfile
 
+from music_decoder.dsp.tempwav import write_wav_pcm16
 from music_decoder.logging_setup import get_logger
+from music_decoder.paths import project_root
 from music_decoder.types import ChordSegment, KeyEstimate, TabbedNote
 
 from .base import Fixture, GroundTruth
@@ -93,9 +94,7 @@ class SyntheticFixtures:
 
         pm = pretty_midi.PrettyMIDI(str(midi_path))
         audio = self._synthesize(pm)
-        peak = float(np.max(np.abs(audio)) or 1.0)
-        audio = (audio / peak * 0.9).astype(np.float32)
-        wavfile.write(str(wav_path), _SR, (audio * 32767).astype(np.int16))
+        write_wav_pcm16(wav_path, audio, _SR, peak=0.9)
         cache_marker.write_text(current_marker)
         return wav_path
 
@@ -210,7 +209,7 @@ _SYNTHETIC_GT: dict[str, SyntheticGroundTruth] = {
 
 def _default_root() -> Path:
     """Default fixture root: ``tests/fixtures/synthetic`` under the repo."""
-    return Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "synthetic"
+    return project_root() / "tests" / "fixtures" / "synthetic"
 
 
 def iter_synthetic_fixtures(

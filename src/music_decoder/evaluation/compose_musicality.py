@@ -41,11 +41,12 @@ from functools import partial
 from typing import Literal, cast
 
 from music_decoder.compose import metrics
-from music_decoder.compose.api import Arrangement, accompany, arrange
+from music_decoder.compose.api import accompany, arrange
+from music_decoder.compose.model import Arrangement, Style
+from music_decoder.compose.rules import FIFTH
 from music_decoder.tabs.tuning import PRESETS, STANDARD_EADGBE, Tuning
 from music_decoder.types import VALID_TONICS, ChordSymbol, Note, Scale, TabbedNote
 
-Style = Literal["arpeggio", "strum", "fingerstyle"]
 STYLES: tuple[Style, ...] = ("arpeggio", "strum", "fingerstyle")
 TEMPO_BPM = 120.0
 VALIDATION_SEEDS = tuple(range(1000, 1005))
@@ -188,12 +189,7 @@ def validation_inputs() -> list[Inputs]:
 
 
 def edge_inputs() -> list[Inputs]:
-    out: list[Inputs] = []
-    for key, mode, labels in EDGE_PROGRESSIONS:
-        scale = Scale(key, cast(Literal["major", "minor"], mode))
-        progression = tuple(ChordSymbol.parse(c) for c in labels)
-        out.extend((scale, progression, 1, seed) for seed in EDGE_SEEDS)
-    return out
+    return _progression_inputs(EDGE_PROGRESSIONS, EDGE_SEEDS)
 
 
 def _progression_inputs(
@@ -257,11 +253,22 @@ def build_cases(inputs: Iterable[Inputs], tuning: Tuning = STANDARD_EADGBE) -> l
 
 
 Value = float | int | bool | None
-_LARGE_LEAP = 7  # L0 counts intervals larger than a fifth
 
 
 # spec §5.4 / controller ruling R6, R8: accompaniment-only identity may miss only on these.
 SEVENTH_QUALITIES = frozenset({"maj7", "min7", "7"})
+
+
+def triad_bars(
+    identity: Sequence[bool], progression: Sequence[ChordSymbol], bars_per_chord: int
+) -> list[bool]:
+    """The entries of a per-bar ``identity`` whose bar's chord is of the triad
+    family, the only bars that must meet identity (spec §5.4 / controller ruling R6, R8)."""
+    return [
+        met
+        for bar, met in enumerate(identity)
+        if progression[bar // bars_per_chord].quality not in SEVENTH_QUALITIES
+    ]
 
 
 def _melody_metrics(
@@ -271,7 +278,7 @@ def _melody_metrics(
     prog, bars, tempo = case.progression, case.bars_per_chord, TEMPO_BPM
     frets = [tn.position.fret for tn in melody_tab]
     ivs = metrics.intervals(melody)
-    large = [abs(i) > _LARGE_LEAP for i in ivs]
+    large = [abs(i) > FIFTH for i in ivs]  # L0 counts intervals larger than a fifth
     moves = metrics.chord_change_moves(melody, prog, bars, tempo)
     leaps, recovered = metrics.leap_recovery_counts(melody)
     big_leaps, big_recovered = metrics.large_leap_recovery_counts(melody)
@@ -320,12 +327,7 @@ def _fingerstyle_part_metrics(case: Case) -> dict[str, Value]:
     fs, prog, bars = case.fingerstyle, case.progression, case.bars_per_chord
     identity = metrics.bar_identity(fs.accompaniment, prog, bars, TEMPO_BPM)
     with_melody = metrics.bar_identity((*fs.accompaniment, *fs.melody), prog, bars, TEMPO_BPM)
-    # spec §5.4 / controller ruling R6, R8: only triad-family bars must meet identity
-    triad = [
-        met
-        for bar, met in enumerate(identity)
-        if prog[bar // bars].quality not in SEVENTH_QUALITIES
-    ]
+    triad = triad_bars(identity, prog, bars)
     return {
         "P1": metrics.playable_moment_ratio((*fs.melody_tab, *fs.accompaniment_tab)),
         "P2": metrics.melody_onset_on_top_ratio(fs.melody, fs.accompaniment),

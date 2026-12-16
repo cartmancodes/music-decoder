@@ -1,7 +1,7 @@
 """Shared FluidSynth command-line rendering: soundfont lookup, argv and note rendering.
 
-Used by the strings (which render a whole song's part) and by the guitar lead
-(which renders a list of notes with :func:`render_notes`).
+Used by the strings (the song's strings part) and by the guitar lead, each through
+:func:`render_notes`.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import numpy as np
 import pretty_midi
 import soundfile as sf
 
+from music_decoder.productionize import dsp
 from music_decoder.productionize.dsp import Audio
 from music_decoder.productionize.samples import resample
 from music_decoder.productionize.song import NoteEvent, ProductionError
@@ -62,6 +63,21 @@ def fluidsynth_command(gain: float, soundfont: Path, midi: Path, wav: Path, sr: 
     ]
 
 
+def write_midi(
+    notes: Sequence[NoteEvent], program: int, tempo_bpm: float, path: Path, name: str
+) -> Path:
+    """``notes`` as one General MIDI instrument named ``name``, written to ``path``."""
+    pm = pretty_midi.PrettyMIDI(initial_tempo=tempo_bpm, resolution=_MIDI_RESOLUTION)
+    inst = pretty_midi.Instrument(program=program, name=name)
+    inst.notes.extend(
+        pretty_midi.Note(velocity=n.velocity, pitch=n.pitch, start=n.start_s, end=n.end_s)
+        for n in notes
+    )
+    pm.instruments.append(inst)
+    pm.write(str(path))
+    return path
+
+
 def render_notes(
     notes: Sequence[NoteEvent],
     program: int,
@@ -75,15 +91,7 @@ def render_notes(
 ) -> Audio:
     """The notes on one General MIDI program, as stereo zero-padded or cut to ``n_samples``."""
     work_dir.mkdir(parents=True, exist_ok=True)
-    pm = pretty_midi.PrettyMIDI(initial_tempo=tempo_bpm, resolution=_MIDI_RESOLUTION)
-    inst = pretty_midi.Instrument(program=program, name=stem)
-    inst.notes.extend(
-        pretty_midi.Note(velocity=n.velocity, pitch=n.pitch, start=n.start_s, end=n.end_s)
-        for n in notes
-    )
-    pm.instruments.append(inst)
-    midi = work_dir / f"{stem}.mid"
-    pm.write(str(midi))
+    midi = write_midi(notes, program, tempo_bpm, work_dir / f"{stem}.mid", stem)
     wav = work_dir / f"{stem}.wav"
     result = subprocess.run(
         fluidsynth_command(gain, soundfont, midi, wav, sr), capture_output=True, text=True
@@ -91,9 +99,7 @@ def render_notes(
     if result.returncode != 0 or not wav.exists():
         raise ProductionError(f"fluidsynth failed to render the {stem}: {result.stderr.strip()}")
     audio, rate = sf.read(str(wav), dtype="float64", always_2d=True)
-    if audio.shape[1] == 1:
-        audio = np.repeat(audio, 2, axis=1)
-    audio = resample(audio, rate, sr)
+    audio = resample(dsp.as_stereo(audio), rate, sr)
     out = np.zeros((n_samples, 2))
     length = min(len(audio), n_samples)
     out[:length] = audio[:length, :2]

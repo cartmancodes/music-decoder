@@ -1269,10 +1269,7 @@ muted (not played).
 
 ```yaml
 data_dir: ~/.music-decoder
-log_level: INFO
-ffmpeg_path: ffmpeg
 fluidsynth_soundfont: GeneralUser-GS.sf2
-sample_rate_hz: 22050
 youtube_cache_dir: ${data_dir}/yt_cache
 composition_out_dir: ${data_dir}/compositions
 ```
@@ -1281,7 +1278,6 @@ Override any key via environment variable:
 
 ```bash
 export MUSIC_DECODER_DATA_DIR=/tmp/md-test
-export MUSIC_DECODER_LOG_LEVEL=DEBUG
 export MUSIC_DECODER_YOUTUBE_CACHE_DIR=/var/cache/md/yt
 music-decoder analyze song.mp3
 ```
@@ -1298,13 +1294,16 @@ so you can correlate a result with its config.
 
 Most adapter functions read their hyperparameters from this YAML at
 call time — notably `chord_detection.backend` (used by
-`recognize_chords`) and the `basic_pitch.minimum_frequency_hz` /
-`maximum_frequency_hz` bounds (used by `transcribe`). Some sub-keys
-remain hard-coded in the adapter modules: the `tab_assignment.weights`
-block and `post_processing.median_filter_window` are not currently
-overridable from the YAML. Those defaults are intentional for v2 and
-are listed in the technical doc §4.x; we track the gap as future work
-in the v2 design spec §14.
+`recognize_chords`), the `basic_pitch.minimum_frequency_hz` /
+`maximum_frequency_hz` bounds (used by `transcribe`) and the
+`tab_assignment.weights` and `max_fret` (used by the tab search; a weight
+you leave out keeps its built-in default). Some values remain hard-coded
+in the adapter modules, such as the chord detector's no-chord threshold
+and self-transition probability for the `template_hmm` backend. Only keys
+that some code reads are in the file: the sections and fields nothing
+read (`crepe`, `ui`, `evaluation`, and the key-detection, beat-tracking
+and median-filter tuning values) were removed, so a copy of an older file
+that still has them loads without complaint but they do nothing.
 
 ### Eval thresholds
 
@@ -1326,9 +1325,8 @@ Consumed by `pytest -m regression` only.
 
 Source: ingest layer can't find ffmpeg. Confirm with `which ffmpeg`.
 On macOS: `brew install ffmpeg`. On Ubuntu: `sudo apt install ffmpeg`.
-If you need a non-default location, point to it via
-`MUSIC_DECODER_FFMPEG_PATH=/full/path/to/ffmpeg` or by editing
-`config/runtime.yaml`.
+The binary is found through `PATH` only, so for a non-default location
+add its directory to `PATH`.
 
 ### `fluidsynth: FAIL` from doctor
 
@@ -1422,6 +1420,16 @@ source .venv/bin/activate
 # Or, if you really want to remove the stale global install:
 /opt/homebrew/opt/python@3.11/bin/python3.11 -m pip uninstall music-decoder
 ```
+
+### `Error: ...` and exit status 1 from `analyze`
+
+`music-decoder analyze` on a missing, corrupt, silent or too-short file
+prints one line, `Error: <reason>`, and exits with status 1. It no
+longer prints a Python traceback. The reason names the cause: the
+`CorruptAudioError`, `SilentAudioError` or `ClipTooShortError` below (a
+missing file is reported as `CorruptAudioError`: `file does not exist:
+<path>`). Library callers get the same classes
+from `music_decoder.errors`.
 
 ### `CorruptAudioError` on a file you know plays
 

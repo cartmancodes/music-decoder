@@ -9,7 +9,7 @@ import yaml
 
 from music_decoder.paths import bundled_config
 
-_REQUIRED = ("youtube_cache_dir", "composition_out_dir", "log_level")
+_REQUIRED = ("youtube_cache_dir", "composition_out_dir")
 _ENV_PREFIX = "MUSIC_DECODER_"
 _DEFAULT_CONFIG_PATH = bundled_config("runtime.yaml")
 _INTERP_RE = re.compile(r"\$\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
@@ -19,19 +19,8 @@ _INTERP_RE = re.compile(r"\$\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 class RuntimeConfig:
     youtube_cache_dir: Path
     composition_out_dir: Path
-    log_level: str
-    ffmpeg_path: Path | None
-    model_cache_dir: Path | None
-    fixture_dir: Path | None
     data_dir: Path
     fluidsynth_soundfont: str
-    sample_rate_hz: int
-
-
-def _coerce_path(value: object | None) -> Path | None:
-    if value is None or value == "":
-        return None
-    return Path(str(value))
 
 
 def _interpolate(raw: dict[str, object]) -> dict[str, object]:
@@ -73,11 +62,6 @@ def load_runtime_config(path: Path | None = None) -> RuntimeConfig:
     return RuntimeConfig(
         youtube_cache_dir=Path(str(raw["youtube_cache_dir"])),
         composition_out_dir=Path(str(raw["composition_out_dir"])),
-        log_level=str(raw["log_level"]).upper(),
-        ffmpeg_path=_coerce_path(raw.get("ffmpeg_path")),
-        model_cache_dir=_coerce_path(raw.get("model_cache_dir")),
-        fixture_dir=_coerce_path(raw.get("fixture_dir")),
         data_dir=Path(str(data_dir_raw)),
         fluidsynth_soundfont=str(raw.get("fluidsynth_soundfont", "GeneralUser-GS.sf2")),
-        sample_rate_hz=int(str(raw.get("sample_rate_hz", 22050))),
     )

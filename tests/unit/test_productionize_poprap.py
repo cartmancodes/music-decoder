@@ -5,8 +5,14 @@ import pytest
 
 from music_decoder.compose.api import arrange
 from music_decoder.compose.arrangement import build_midi
-from music_decoder.productionize.config import PopRapConfig, PopRapFormConfig, TrapDrumsConfig
+from music_decoder.productionize.config import (
+    PopRapConfig,
+    PopRapFormConfig,
+    TrapDrumsConfig,
+    beat_config,
+)
 from music_decoder.productionize.poprap import (
+    PopRapSection,
     drum_hits,
     hook_bars,
     lead_notes,
@@ -83,6 +89,18 @@ def test_form_of_an_8_bar_pass():
     ]
     assert [s.start_bar for s in form] == [0, 8, 24, 40, 56]
     assert [s.role for s in form] == ["intro", "hook", "verse", "hook", "outro"]
+
+
+@pytest.mark.parametrize(("beat", "intro", "hats"), [("trap", 8, 4), ("boom-bap", 4, 2)])
+def test_form_sections_of_each_beat(beat, intro, hats):
+    form = poprap_form(4, beat_config(PopRapConfig(beat=beat)).form)
+    assert form == (
+        PopRapSection("Intro", "intro", 0, intro, "none", "none", hats_from_bar=hats, riser=True),
+        PopRapSection("Hook 1", "hook", intro, 16, "full", "melody", crash=True),
+        PopRapSection("Verse", "verse", intro + 16, 16, "drop", "none", rolls=True, crash=True),
+        PopRapSection("Hook 2", "hook", intro + 32, 16, "full", "melody_double", crash=True),
+        PopRapSection("Outro", "outro", intro + 48, 4, "none", "tail"),
+    )
 
 
 def test_form_of_a_32_bar_pass():

@@ -13,6 +13,7 @@ from typing import Literal
 
 from music_decoder.chords import recognize_chords
 from music_decoder.compose.api import compose as _compose
+from music_decoder.config.hyperparameters import try_load_hyperparameters
 from music_decoder.dsp import compute_chroma, track_beats
 from music_decoder.errors import SeparationError
 from music_decoder.ingest import load as ingest_load
@@ -61,7 +62,7 @@ def analyze(
     cb("chroma", 1.0)
 
     cb("chords", 0.0)
-    chord_segments = recognize_chords(samples, sr, beat_grid=beat_grid)
+    chord_segments = recognize_chords(samples, sr, beat_grid=beat_grid, chroma=chroma)
     cb("chords", 1.0)
 
     # Key runs after chords: the fusion backend uses the progression as a cue.
@@ -93,12 +94,8 @@ def analyze(
 
 def _hp_id() -> str:
     """Best-effort hyperparameter-set id; ``"unknown"`` if config not present."""
-    try:
-        from music_decoder.config.hyperparameters import load_hyperparameters
-
-        return load_hyperparameters().id
-    except Exception:
-        return "unknown"
+    hp = try_load_hyperparameters(quiet=True)
+    return hp.id if hp is not None else "unknown"
 
 
 # Re-export compose so callers can `from music_decoder.api import analyze, compose`.

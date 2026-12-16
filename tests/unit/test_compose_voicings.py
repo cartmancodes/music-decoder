@@ -2,13 +2,17 @@ import pytest
 
 from music_decoder.chords.templates import QUALITIES, ROOTS, chord_label
 from music_decoder.chords.voicings import VOICINGS
+from music_decoder.compose import metrics, voicings
 from music_decoder.compose.voicings import (
     _is_playable,
     _retune,
     fingers_needed,
+    position_pitch,
     ranked_shapes,
     search_voicing,
     shape_faults,
+    voiced,
+    voiced_pitches,
     voicings_for,
 )
 from music_decoder.tabs.tuning import (
@@ -20,7 +24,7 @@ from music_decoder.tabs.tuning import (
     PRESETS,
     STANDARD_EADGBE,
 )
-from music_decoder.types import ChordSymbol, Tuning
+from music_decoder.types import ChordSymbol, TabPosition, Tuning
 
 
 def test_c_major_voicing_in_eadgbe():
@@ -179,3 +183,18 @@ def test_ranked_shapes_start_with_the_searched_voicing(tuning):
         ranked = ranked_shapes(chord, tuning)
         assert (ranked[0] if ranked else None) == search_voicing(chord, tuning)
         assert all(_is_playable(s) and not shape_faults(s, tuning, chord) for s in ranked)
+
+
+def test_position_pitch_is_the_open_string_plus_the_fret():
+    assert position_pitch(STANDARD_EADGBE, TabPosition(string=0, fret=3)) == 43  # G2
+    assert position_pitch(DROP_D, TabPosition(string=0, fret=0)) == 38  # D2
+
+
+def test_voiced_pitches_are_the_sounding_pitches_lowest_first():
+    # The A string's 10th fret (G3) sounds above the D string's 2nd fret (E3).
+    shape = voiced(ChordSymbol.parse("C"), (-1, 10, 2, 0, 1, -1))
+    assert voiced_pitches(shape, STANDARD_EADGBE) == [52, 55, 55, 60]
+
+
+def test_moment_playable_has_one_home():
+    assert metrics.moment_playable is voicings.moment_playable

@@ -25,20 +25,9 @@ from typing import Any
 
 import numpy as np
 
-ROOTS: tuple[str, ...] = (
-    "C",
-    "C#",
-    "D",
-    "D#",
-    "E",
-    "F",
-    "F#",
-    "G",
-    "G#",
-    "A",
-    "A#",
-    "B",
-)
+from music_decoder.types import CHORD_INTERVALS, VALID_TONICS
+
+ROOTS = VALID_TONICS
 QUALITIES: tuple[str, ...] = (
     "maj",
     "min",
@@ -51,31 +40,19 @@ QUALITIES: tuple[str, ...] = (
 )
 NO_CHORD = "N"
 
-# Pitch-class offsets (relative to root) for each quality.
-_QUALITY_INTERVALS: dict[str, tuple[int, ...]] = {
-    "maj": (0, 4, 7),
-    "min": (0, 3, 7),
-    "7": (0, 4, 7, 10),
-    "maj7": (0, 4, 7, 11),
-    "min7": (0, 3, 7, 10),
-    "dim": (0, 3, 6),
-    "sus4": (0, 5, 7),
-    "aug": (0, 4, 8),
-}
-
 _ROOT_INDEX: dict[str, int] = {r: i for i, r in enumerate(ROOTS)}
 
 
 def template_for(root: str, quality: str) -> np.ndarray[Any, np.dtype[np.float64]]:
     if root == NO_CHORD:
         return np.full(12, 1.0 / 12.0, dtype=float)
-    if quality not in _QUALITY_INTERVALS:
+    if quality not in CHORD_INTERVALS:
         raise KeyError(f"unknown chord quality: {quality!r}")
     if root not in _ROOT_INDEX:
         raise KeyError(f"unknown chord root: {root!r}")
     template = np.zeros(12, dtype=float)
     base = _ROOT_INDEX[root]
-    for offset in _QUALITY_INTERVALS[quality]:
+    for offset in CHORD_INTERVALS[quality]:
         template[(base + offset) % 12] = 1.0
     return template
 

@@ -19,10 +19,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
-import scipy.io.wavfile as wavfile
 from numpy.typing import NDArray
 from scipy.signal import lfilter
 
+from music_decoder.dsp.tempwav import write_wav_pcm16
+from music_decoder.tabs.tuning import position_pitch
 from music_decoder.types import Note, TabbedNote, TabPosition, Tuning
 
 PLUCK_POSITION = 0.18  # pluck-position comb delay, as a fraction of the period
@@ -144,7 +145,7 @@ def render_plucked(
     mix = np.zeros(total)
     mute = 0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, round(MUTE_S * sr))))
     for i, t in enumerate(notes):
-        pitch = tuning.open_pitches[t.position.string] + t.position.fret
+        pitch = position_pitch(tuning, t.position)
         f0 = 440.0 * 2.0 ** ((pitch - 69) / 12.0)
         start = round(t.note.start_s * sr)
         stop = max(start + 1, round(t.note.end_s * sr))
@@ -168,8 +169,6 @@ def render_plucked(
         b, a = _bandpass(f, q, sr)
         body += gain * np.asarray(lfilter(b, a, mix))
     audio = (mix + body).astype(np.float32)
-    peak = float(np.max(np.abs(audio)) or 1.0)
-    audio = (audio / peak * PEAK).astype(np.float32)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    wavfile.write(str(out_path), sr, (audio * 32767).astype(np.int16))
+    write_wav_pcm16(out_path, audio, sr, peak=PEAK)
     return out_path

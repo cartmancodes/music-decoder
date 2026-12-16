@@ -5,39 +5,37 @@ Two sources:
 - :func:`song_from_midi` / :func:`song_from_composition` take what the
   composer wrote (one pass over the progression: a ``melody`` and an
   ``accompaniment`` track) and lay it out over the production form.
-- :func:`hisaab_song` is the reference song the recipe was tuned on. Its
-  notes come from the final note file when one is given, else they are
-  rebuilt from the written description of that file.
+- :func:`hisaab_song` is the reference song the recipe was tuned on (see
+  :mod:`music_decoder.productionize.hisaab`, re-exported here).
 """
 
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pretty_midi
 
 from music_decoder.compose.manifest import MANIFEST_VERSION
 from music_decoder.errors import MusicDecoderError
 from music_decoder.productionize.config import (
-    HISAAB_BAR_ROOTS,
-    HISAAB_GRID,
-    HISAAB_SECTIONS,
-    HISAAB_V3_REFERENCE,
+    ChordVoicing,
     ComposerArrangeConfig,
     Grid,
     QcReference,
     SectionSpec,
     composer_sections,
 )
+from music_decoder.productionize.take import parse_key_tag as parse_key_tag
+from music_decoder.productionize.take import read_take
+from music_decoder.productionize.take import scale_title as scale_title
 from music_decoder.productionize.verse import (
     BarHarmony,
     bar_harmonies,
+    fold_up,
     guide_lines,
     left_hand,
     resolve_voicing,
@@ -154,35 +152,12 @@ def read_note_file(path: Path) -> tuple[tuple[NoteEvent, ...], tuple[NoteEvent, 
 
 # ---- Composer output -------------------------------------------------------
 
-
-def _fold(pitch_class: int, low: int) -> int:
-    """The lowest pitch with ``pitch_class`` at or above ``low``."""
-    return low + (pitch_class - low) % 12
+DEFAULT_TITLE = "Composition (Instrumental)"  # when the caller gives no title
 
 
-def _key_label(scale: str) -> str:
-    """``"A:minor"`` -> ``"Am"``; ``"C:major"`` -> ``"C"``."""
-    tonic, _, mode = scale.partition(":")
-    return tonic + ("m" if mode == "minor" else "")
-
-
-_FLAT_TO_SHARP = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
-
-
-def parse_key_tag(key: str) -> Scale | None:
-    """The scale a key tag such as ``"F#m"`` or ``"Bb"`` names (flats map to
-    sharps; an ``m``, ``min`` or ``minor`` suffix makes it minor), or ``None``
-    when the tag does not parse (``"C major"``, ``"Cmaj"``, ``""``)."""
-    match = re.fullmatch(r"([A-G][#b]?)(m|min|minor)?", key.strip()) if key else None
-    if not match:
-        return None
-    tonic = _FLAT_TO_SHARP.get(match.group(1), match.group(1))
-    return Scale(tonic, "minor" if match.group(2) is not None else "major")
-
-
-def scale_title(scale: Scale) -> str:
-    """The title a take in ``scale`` gets: ``"Composition in A minor"``."""
-    return f"Composition in {scale.tonic} {scale.mode}"
+def composer_source(midi_path: Path) -> str:
+    """How a song laid out from a composer file says where it came from."""
+    return f"composer file {midi_path.name}"
 
 
 def _tonic(scale: Scale | None, key: str, first_root_pc: int) -> tuple[int, bool]:
@@ -235,6 +210,11 @@ class ComposerParts:
     def bar_of(self, note: NoteEvent) -> int:
         """The bar ``note`` starts in (with the 1/64-bar snap)."""
         return _bar_of(note, self.beat_s, self.n_bars)
+
+    @property
+    def grid(self) -> Grid:
+        """The grid one pass is read on: a section is one pass."""
+        return Grid(beat_s=self.beat_s, bars_per_section=self.n_bars)
 
 
 def read_composer_parts(
@@ -293,10 +273,10 @@ def read_composer_parts(
                 f"{len(progression)} chords do not divide the file's {n_bars} bars evenly"
             )
         per_chord = n_bars // len(progression)
-        root_pcs = [VALID_TONICS.index(progression[b // per_chord].root) for b in range(n_bars)]
+        root_pcs = [progression[b // per_chord].root_pc for b in range(n_bars)]
     else:
         root_pcs = [chord[0] % 12 for chord in chords]
-    bar_roots = tuple(_fold(pc, cfg.bass_low) for pc in root_pcs)
+    bar_roots = tuple(fold_up(pc, cfg.bass_low) for pc in root_pcs)
     if any(r > cfg.bass_high for r in bar_roots):
         raise ProductionError("bass range must span an octave (bass_high >= bass_low + 11)")
 
@@ -353,13 +333,146 @@ def retime_parts(parts: ComposerParts, tempo_bpm: float) -> ComposerParts:
     )
 
 
+@dataclass(frozen=True)
+class _VerseMaterial:
+    """What the verse textures are built from, worked out once for every section."""
+
+    chords: tuple[tuple[int, ...], ...]  # per bar: the composer's own chord
+    piano_chords: tuple[list[int], ...]  # per bar: voice-led voicing plus left hand
+    skeleton_chords: tuple[list[int], ...]  # per bar: voiced a minor third under the skeleton
+    lines: Mapping[ChordVoicing, tuple[int, ...]]  # one guide-line pitch a bar, per voicing
+    skeleton: tuple[tuple[int, float, int], ...]  # (bar, step, pitch)
+    velocity_at: Mapping[tuple[int, int], int]  # the melody's velocity by (bar, pitch)
+
+
+def _verse_material(parts: ComposerParts, cfg: ComposerArrangeConfig) -> _VerseMaterial:
+    melody = list(parts.melody)
+    n_bars, beat = parts.n_bars, parts.beat_s
+    bar = 4.0 * beat
+    chords = parts.chords
+    harmonies, voicings = list(parts.harmonies), list(parts.voicings)
+    bar_of = parts.bar_of
+
+    def with_left_hand(rhs: Sequence[tuple[int, ...]]) -> list[list[int]]:
+        return [sorted({*left_hand(h, cfg), *rh}) for h, rh in zip(harmonies, rhs, strict=True)]
+
+    piano_chords = with_left_hand(voicings)
+    hook_top = max((n.pitch for n in melody), default=max(chords[0]) + 12)
+    hook_pcs = [frozenset(n.pitch % 12 for n in melody if bar_of(n) == b) for b in range(n_bars)]
+
+    def line_for(tops: Sequence[int]) -> tuple[int, ...]:
+        floors = [top + cfg.line_min_gap for top in tops]
+        return guide_lines(harmonies, floors, hook_top, hook_pcs, limit=1)[0].pitches
+
+    lines: dict[ChordVoicing, tuple[int, ...]] = {
+        "shapes": line_for([max(c) for c in chords]),
+        "voice_led": line_for([max(rh) for rh in voicings]),
+    }
+    skeleton = skeleton_pitches(
+        [(n.start_s, n.end_s, n.pitch) for n in melody], bar, n_bars, cfg.skeleton_steps
+    )
+    # Under the skeleton the chord stays a minor third below the tune, as the
+    # composer's own accompaniment does.
+    skeleton_low = [
+        min((p for sb, _, p in skeleton if sb == b), default=None) for b in range(n_bars)
+    ]
+    skeleton_chords = with_left_hand(
+        voice_led_voicings(
+            harmonies,
+            cfg,
+            [None if low is None else low - cfg.line_min_gap for low in skeleton_low],
+        )
+    )
+    velocity_at = {(bar_of(n), n.pitch): n.velocity for n in melody}
+    return _VerseMaterial(
+        chords=parts.chords,
+        piano_chords=tuple(piano_chords),
+        skeleton_chords=tuple(skeleton_chords),
+        lines=lines,
+        skeleton=tuple(skeleton),
+        velocity_at=velocity_at,
+    )
+
+
+def _section_piano(
+    section: SectionSpec,
+    t0: float,
+    parts: ComposerParts,
+    material: _VerseMaterial,
+    cfg: ComposerArrangeConfig,
+) -> list[NoteEvent]:
+    """The piano part of one section starting at ``t0``, in the texture it names."""
+    melody, accompaniment = parts.melody, parts.accompaniment
+    n_bars, beat = parts.n_bars, parts.beat_s
+    bar = 4.0 * beat
+    grid = parts.grid
+    last_bar_start = (n_bars - 1) * bar - bar / 64.0
+    piano: list[NoteEvent] = []
+
+    def place(notes: Sequence[NoteEvent], offset: int) -> list[NoteEvent]:
+        return [
+            NoteEvent(n.start_s + t0, n.end_s + t0, n.pitch, _clamp_velocity(n.velocity + offset))
+            for n in notes
+        ]
+
+    offset = section.piano_velocity_offset
+    if section.piano_texture == "held_chords":
+        voice_led = section.chord_voicing == "voice_led"
+        bar_chords: Sequence[Sequence[int]]
+        if not voice_led:
+            bar_chords = material.chords
+        elif section.verse_melody == "skeleton":
+            bar_chords = material.skeleton_chords
+        else:
+            bar_chords = material.piano_chords
+        # Shapes keep the composer's own ringing chord in the last bar.
+        for b in range(n_bars if voice_led else n_bars - 1):
+            piano.extend(
+                _roll(
+                    bar_chords[b],
+                    t0 + b * bar,
+                    cfg.roll_steps * grid.step_s,
+                    cfg.held_chord_beats * beat,
+                    _clamp_velocity(cfg.held_chord_velocity + offset),
+                )
+            )
+        if not voice_led:
+            piano.extend(place([n for n in accompaniment if n.start_s >= last_bar_start], offset))
+        if section.verse_melody == "guide_line":
+            for b, pitch in enumerate(material.lines[section.chord_voicing]):
+                start = t0 + b * bar + cfg.line_step * grid.step_s
+                piano.append(
+                    NoteEvent(
+                        start,
+                        start + cfg.line_beats * beat,
+                        pitch,
+                        _clamp_velocity(cfg.line_velocity + offset),
+                    )
+                )
+        elif section.verse_melody == "skeleton":
+            for b, step, pitch in material.skeleton:
+                start = t0 + b * bar + step * grid.step_s
+                velocity = material.velocity_at.get((b, pitch), cfg.line_velocity)
+                piano.append(
+                    NoteEvent(start, start + 2 * beat, pitch, _clamp_velocity(velocity + offset))
+                )
+        else:
+            piano.extend(place(melody, offset))
+    elif section.piano_texture == "accompaniment_only":
+        piano.extend(place(accompaniment, offset))
+    else:
+        piano.extend(place(accompaniment, offset))
+        piano.extend(place(melody, offset))
+    return piano
+
+
 def song_from_midi(
     midi_path: Path,
     *,
     tempo_bpm: float | None = None,
     progression: Sequence[ChordSymbol] | None = None,
     scale: Scale | None = None,
-    title: str = "Composition (Instrumental)",
+    title: str = DEFAULT_TITLE,
     key: str = "",
     sections: tuple[SectionSpec, ...] | None = None,
     arrange: ComposerArrangeConfig | None = None,
@@ -381,111 +494,17 @@ def song_from_midi(
         key=key,
         arrange=cfg,
     )
-    melody, accompaniment = list(parts.melody), list(parts.accompaniment)
+    material = _verse_material(parts, cfg)
     n_bars, beat = parts.n_bars, parts.beat_s
     bar = 4.0 * beat
-    chords = [list(c) for c in parts.chords]
-    bar_roots, harmonies, voicings = parts.bar_roots, list(parts.harmonies), list(parts.voicings)
-    bar_of = parts.bar_of
-    grid = Grid(beat_s=beat, bars_per_section=n_bars)
-    last_bar_start = (n_bars - 1) * bar - bar / 64.0
-
-    def with_left_hand(rhs: Sequence[tuple[int, ...]]) -> list[list[int]]:
-        return [sorted({*left_hand(h, cfg), *rh}) for h, rh in zip(harmonies, rhs, strict=True)]
-
-    piano_chords = with_left_hand(voicings)
-    hook_top = max((n.pitch for n in melody), default=max(chords[0]) + 12)
-    hook_pcs = [frozenset(n.pitch % 12 for n in melody if bar_of(n) == b) for b in range(n_bars)]
-
-    def line_for(tops: Sequence[int]) -> tuple[int, ...]:
-        floors = [top + cfg.line_min_gap for top in tops]
-        return guide_lines(harmonies, floors, hook_top, hook_pcs, limit=1)[0].pitches
-
-    lines = {
-        "shapes": line_for([max(c) for c in chords]),
-        "voice_led": line_for([max(rh) for rh in voicings]),
-    }
-    skeleton = skeleton_pitches(
-        [(n.start_s, n.end_s, n.pitch) for n in melody], bar, n_bars, cfg.skeleton_steps
-    )
-    # Under the skeleton the chord stays a minor third below the tune, as the
-    # composer's own accompaniment does.
-    skeleton_low = [
-        min((p for sb, _, p in skeleton if sb == b), default=None) for b in range(n_bars)
-    ]
-    skeleton_chords = with_left_hand(
-        voice_led_voicings(
-            harmonies,
-            cfg,
-            [None if low is None else low - cfg.line_min_gap for low in skeleton_low],
-        )
-    )
-    velocity_at = {(bar_of(n), n.pitch): n.velocity for n in melody}
+    chords = material.chords
+    grid = parts.grid
 
     piano: list[NoteEvent] = []
     strings: list[NoteEvent] = []
     for index, section in enumerate(sections):
         t0 = grid.time(index)
-
-        def place(notes: Sequence[NoteEvent], offset: int, t0: float = t0) -> list[NoteEvent]:
-            return [
-                NoteEvent(
-                    n.start_s + t0, n.end_s + t0, n.pitch, _clamp_velocity(n.velocity + offset)
-                )
-                for n in notes
-            ]
-
-        offset = section.piano_velocity_offset
-        if section.piano_texture == "held_chords":
-            voice_led = section.chord_voicing == "voice_led"
-            if not voice_led:
-                bar_chords = chords
-            elif section.verse_melody == "skeleton":
-                bar_chords = skeleton_chords
-            else:
-                bar_chords = piano_chords
-            # Shapes keep the composer's own ringing chord in the last bar.
-            for b in range(n_bars if voice_led else n_bars - 1):
-                piano.extend(
-                    _roll(
-                        bar_chords[b],
-                        t0 + b * bar,
-                        cfg.roll_steps * grid.step_s,
-                        cfg.held_chord_beats * beat,
-                        _clamp_velocity(cfg.held_chord_velocity + offset),
-                    )
-                )
-            if not voice_led:
-                piano.extend(
-                    place([n for n in accompaniment if n.start_s >= last_bar_start], offset)
-                )
-            if section.verse_melody == "guide_line":
-                for b, pitch in enumerate(lines[section.chord_voicing]):
-                    start = t0 + b * bar + cfg.line_step * grid.step_s
-                    piano.append(
-                        NoteEvent(
-                            start,
-                            start + cfg.line_beats * beat,
-                            pitch,
-                            _clamp_velocity(cfg.line_velocity + offset),
-                        )
-                    )
-            elif section.verse_melody == "skeleton":
-                for b, step, pitch in skeleton:
-                    start = t0 + b * bar + step * grid.step_s
-                    velocity = velocity_at.get((b, pitch), cfg.line_velocity)
-                    piano.append(
-                        NoteEvent(
-                            start, start + 2 * beat, pitch, _clamp_velocity(velocity + offset)
-                        )
-                    )
-            else:
-                piano.extend(place(melody, offset))
-        elif section.piano_texture == "accompaniment_only":
-            piano.extend(place(accompaniment, offset))
-        else:
-            piano.extend(place(accompaniment, offset))
-            piano.extend(place(melody, offset))
+        piano.extend(_section_piano(section, t0, parts, material, cfg))
         if section.strings:
             for b in range(n_bars):
                 start = t0 + b * bar
@@ -518,10 +537,10 @@ def song_from_midi(
         key=key,
         grid=grid,
         sections=sections,
-        bar_roots=bar_roots,
+        bar_roots=parts.bar_roots,
         piano=tuple(sorted(piano, key=_onset_order)),
         strings=tuple(sorted(strings, key=_onset_order)),
-        source=f"composer file {midi_path.name}",
+        source=composer_source(midi_path),
     )
 
 
@@ -551,16 +570,7 @@ def read_manifest(midi_path: Path) -> dict[str, Any] | None:
 
 def manifest_kwargs(metadata: Mapping[str, Any]) -> dict[str, Any]:
     """The tempo, progression, scale, title and key a take's metadata records."""
-    labels = metadata.get("progression") or []
-    scale = str(metadata.get("scale", ""))
-    tempo = metadata.get("tempo_bpm")
-    return {
-        "tempo_bpm": float(tempo) if tempo is not None else None,
-        "progression": [ChordSymbol.parse(str(label)) for label in labels] or None,
-        "scale": Scale.parse(scale) if scale else None,
-        "title": f"Composition in {scale.replace(':', ' ')}" if scale else "Composition",
-        "key": _key_label(scale) if scale else "",
-    }
+    return read_take(metadata).as_kwargs()
 
 
 def composition_kwargs(composition: Composition) -> dict[str, Any]:
@@ -580,130 +590,6 @@ def song_from_composition(
     )
 
 
-# ---- The reference song ----------------------------------------------------
-
-# MIDI pitches: F#1=30, B1=35, C#2=37, F#2=42, B2=47, C#3=49, F#3=54, G#3=56,
-# A3=57, B3=59, C#4=61, D4=62, F4=65, F#4=66, G#4=68, A4=69, B4=71, C#5=73,
-# D5=74, F5=77, F#5=78.
-_HIT_CHORD = (30, 42, 49, 57, 61, 66, 69, 73)  # the rolled F#m of bar 4 and the tail
-_INTRO_LEFT = ((42, 49), (47, 54), (49, 56))
-_INTRO_RIGHT = ((69, 73, 78), (71, 74, 78), (71, 73, 77))
-_HOOK_LEFT = ((30, 42), (35, 47), (37, 49))
-_HOOK_RIGHT = (
-    (57, 61, 66, 69, 66, 61, 57),
-    (59, 62, 66, 71, 66, 62, 59),
-    (61, 65, 68, 73, 68, 65, 61),
-)
-_VERSE_CHORDS = ((30, 42, 57, 61, 66), (35, 47, 59, 62, 66), (37, 49, 59, 61, 65, 68))
-_VERSE_MELODY = (73, 74, 77)
-_STRING_CHORDS = ((42, 57, 61, 66), (47, 59, 62, 66), (49, 59, 65), (42, 57, 61, 66))
-
-
-def _hisaab_notes() -> tuple[tuple[NoteEvent, ...], tuple[NoteEvent, ...]]:
-    """The final piano (263 notes) and strings (34 notes) parts, rebuilt from
-    the written description of the note file. Velocities are drawn from the
-    documented ranges with a fixed seed; pitches and rhythm are as described.
-    """
-    g = HISAAB_GRID
-    beat, step = g.beat_s, g.step_s
-    rng = np.random.default_rng(1)
-    piano: list[NoteEvent] = []
-    strings: list[NoteEvent] = []
-
-    def vel(low: int, high: int) -> int:
-        return int(rng.integers(low, high + 1))
-
-    def hit(section: int, low: int, high: int) -> None:
-        start = g.time(section, 3)
-        for k, pitch in enumerate(_HIT_CHORD):
-            piano.append(
-                NoteEvent(
-                    start + step * k / len(_HIT_CHORD), start + 3.8 * beat, pitch, vel(low, high)
-                )
-            )
-
-    def held_bars(section: int, low: int, high: int) -> None:
-        for bar, chord in enumerate(_VERSE_CHORDS):
-            start = g.time(section, bar)
-            for k, pitch in enumerate(chord):
-                piano.append(
-                    NoteEvent(
-                        start + step * k / len(chord), start + 3.9 * beat, pitch, vel(low, high)
-                    )
-                )
-            melody_start = g.time(section, bar, 10)
-            piano.append(
-                NoteEvent(
-                    melody_start, melody_start + 1.4 * beat, _VERSE_MELODY[bar], vel(low, high)
-                )
-            )
-
-    def broken_bars(section: int, low: int, high: int) -> None:
-        for bar in range(3):
-            for beat_step in (0, 8):  # the octave on beat 1, again on beat 3
-                start = g.time(section, bar, beat_step)
-                for pitch in _HOOK_LEFT[bar]:
-                    piano.append(NoteEvent(start, start + 1.9 * beat, pitch, vel(low, high)))
-            for k, pitch in enumerate(_HOOK_RIGHT[bar]):
-                start = g.time(section, bar, 2 * (k + 1))
-                piano.append(NoteEvent(start, start + 2 * step, pitch, vel(low, high)))
-
-    # Intro: arpeggio over a held left hand.
-    for bar in range(3):
-        start = g.time(0, bar)
-        for pitch in _INTRO_LEFT[bar]:
-            piano.append(NoteEvent(start, start + 3.8 * beat, pitch, vel(38, 54)))
-        tones = _INTRO_RIGHT[bar]
-        for k, index in enumerate((0, 1, 2, 1, 0, 1, 2, 1)):
-            start = g.time(0, bar, 2 * k)
-            piano.append(NoteEvent(start, start + 2 * step, tones[index], vel(38, 54)))
-    hit(0, 76, 92)
-
-    broken_bars(1, 58, 76)
-    hit(1, 88, 105)
-    for section in (2, 3, 4, 5):
-        held_bars(section, 56, 67)
-        hit(section, 95, 102)
-    broken_bars(6, 62, 80)
-    hit(6, 88, 105)
-    held_bars(7, 44, 55)
-    hit(7, 80, 94)
-
-    tail = g.time(8)
-    for k, pitch in enumerate(_HIT_CHORD):
-        piano.append(
-            NoteEvent(tail + 1.5 * step * k / len(_HIT_CHORD), tail + 8 * beat, pitch, vel(70, 84))
-        )
-
-    for section in (6, 7):
-        for bar, chord in enumerate(_STRING_CHORDS):
-            start = g.time(section, bar)
-            strings.extend(NoteEvent(start, start + 4 * beat, p, vel(46, 66)) for p in chord)
-    strings.extend(NoteEvent(tail, tail + 8 * beat, p, vel(46, 66)) for p in _STRING_CHORDS[0])
-
-    return tuple(sorted(piano, key=_onset_order)), tuple(sorted(strings, key=_onset_order))
-
-
-def hisaab_song(notes_midi: Path | None = None) -> Song:
-    """ "Hisaab": 1:43 boom-bap instrumental in F# minor at 80.1 BPM.
-
-    Pass the final note file (``hisaab_final_notes.mid``) to play it as is;
-    without it the notes are the rebuild from its description.
-    """
-    if notes_midi is not None:
-        piano, strings = read_note_file(notes_midi)
-        source = f"note file {notes_midi.name}"
-    else:
-        piano, strings = _hisaab_notes()
-        source = "notes rebuilt from the build spec"
-    return Song(
-        title="Hisaab (Instrumental)",
-        key="F#m",
-        grid=HISAAB_GRID,
-        sections=HISAAB_SECTIONS,
-        bar_roots=HISAAB_BAR_ROOTS,
-        piano=piano,
-        strings=strings,
-        reference=HISAAB_V3_REFERENCE,
-        source=source,
-    )
+# At the bottom because hisaab.py builds its song from the types above: by the time
+# it imports this module, they are defined.
+from music_decoder.productionize.hisaab import hisaab_song as hisaab_song  # noqa: E402
