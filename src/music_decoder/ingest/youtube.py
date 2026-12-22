@@ -17,7 +17,9 @@ import yt_dlp  # type: ignore[import-untyped]
 
 from music_decoder.errors import YouTubeError
 
-_BOT_CHECK_PHRASES = ("not a bot", "Sign in to confirm")
+# "Sign in to confirm you're not a bot"; never bare "Sign in to confirm", which also opens
+# "Sign in to confirm your age", the verdict on one age-restricted video
+_BOT_CHECK_PHRASES = ("not a bot", "Sign in to confirm you're", "Sign in to confirm you\u2019re")
 
 
 class BotBlocked(YouTubeError):

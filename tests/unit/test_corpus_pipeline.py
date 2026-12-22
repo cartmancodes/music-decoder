@@ -339,6 +339,27 @@ def test_run_settles_a_song_killed_twice_before_anything_else(tmp_path: Path) ->
     assert fakes.downloads == ["b"]
 
 
+def test_an_age_restricted_song_fails_and_revives_its_duplicate(tmp_path: Path) -> None:
+    """R33: it used to raise BotBlocked (exit 3) with its attempt given back, so every rerun
+    stopped on the same song."""
+    st, lay = _setup(tmp_path)
+    _add(st, "adult", key="song", views=900_000)
+    _add(st, "other", key="song", views=500_000)
+    fakes = _Fakes()
+
+    def age_check(video_id: str, dest: Path, *, cookies: object = None) -> Path:
+        if video_id == "adult":
+            raise YouTubeError(
+                "YouTube download failed: ERROR: [youtube] adult: Sign in to confirm your age."
+            )
+        return fakes.download(video_id, dest)
+
+    assert _fetch_all(st, lay, age_check) == {"passed": 1, "download_failed": 1, "analyzed": 1}
+    assert st.get("adult").status is Status.DOWNLOAD_FAILED
+    assert "confirm your age" in (st.get("adult").reason or "")
+    assert st.get("other").status is Status.ANALYZED
+
+
 def test_failures_in_a_row_stop_fetching_and_give_their_attempts_back(tmp_path: Path) -> None:
     """I1: an outage or a broken yt-dlp must not fail the queue for good."""
     st, lay = _setup(tmp_path)
@@ -389,6 +410,10 @@ def test_a_success_clears_the_failure_streak(tmp_path: Path) -> None:
         DurationOutOfRange("x lasts 61 s, outside 120-420 s"),
         YouTubeError("YouTube download failed: ERROR: [youtube] x: Video unavailable"),
         YouTubeError("YouTube download failed: ERROR: [youtube] x: Private video"),
+        YouTubeError(  # R33: an age check is the video's verdict
+            "YouTube download failed: ERROR: [youtube] x: Sign in to confirm your age."
+            " This video may be inappropriate for some users."
+        ),
     ],
 )
 def test_a_video_s_own_verdict_does_not_count_toward_the_streak(

@@ -102,6 +102,7 @@ def test_fetch_audio_uses_browser_cookies_only_when_asked(tmp_path):
     "message",
     [
         "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you're not a bot. Use --cookies",
+        "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you\u2019re not a bot.",
         "ERROR: please confirm you are not a bot",
     ],
 )
@@ -125,3 +126,20 @@ def test_bot_blocked_is_a_youtube_error_and_other_failures_are_not_bot_blocked(t
         with pytest.raises(YouTubeError) as info:
             fetch_audio("https://youtu.be/dQw4w9WgXcQ", cache_dir=tmp_path / "yt_cache")
     assert not isinstance(info.value, BotBlocked)
+
+
+def test_an_age_check_is_not_a_bot_block(tmp_path):
+    """R33: "Sign in to confirm your age" is the video's verdict, not a block of the client."""
+    import yt_dlp
+
+    message = (
+        "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm your age. This video may be"
+        " inappropriate for some users."
+    )
+    with mock.patch("yt_dlp.YoutubeDL") as ydl_cls:
+        instance = ydl_cls.return_value.__enter__.return_value
+        instance.download.side_effect = yt_dlp.utils.DownloadError(message)
+        with pytest.raises(YouTubeError) as info:
+            fetch_audio("https://youtu.be/dQw4w9WgXcQ", cache_dir=tmp_path / "yt_cache")
+    assert not isinstance(info.value, BotBlocked)
+    assert "confirm your age" in str(info.value)

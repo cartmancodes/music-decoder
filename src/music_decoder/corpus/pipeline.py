@@ -57,7 +57,12 @@ MIN_GAP_S, MAX_GAP_S = 5.0, 30.0  # random wait between two downloads
 SOFT_BLOCK_SEARCHES = 10
 FAILURE_STREAK = 5  # 5 songs in a row failing to fetch: the network, yt-dlp or the disk
 # yt-dlp's words for a video YouTube withholds: the video's verdict, not the client's
-PER_VIDEO_PHRASES = ("Video unavailable", "Private video", "This video has been removed")
+PER_VIDEO_PHRASES = (
+    "Video unavailable",
+    "Private video",
+    "This video has been removed",
+    "confirm your age",  # age-restricted (R33)
+)
 IDLE_S = 900.0  # wait when every step waits on a daily cap or a rate limit
 DEFAULT_METHOD: NoteMethod = "contour"
 
