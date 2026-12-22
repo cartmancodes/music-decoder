@@ -466,6 +466,48 @@ def test_extract_all_rewrites_records_after_a_method_change(tmp_path: Path) -> N
     assert list(lay.songs.iterdir()) == []
 
 
+def _upload(st: State, lay: Layout, vid: str, *, views: int) -> None:
+    """An analysed upload of the song ``song``."""
+    _add(st, vid, key="song", views=views, status=Status.ANALYZED)
+    save_analysis(_analysis(vid), lay.analysis / f"{vid}.npz")
+
+
+def test_a_revival_then_a_looser_extract_all_keeps_one_record_per_song(tmp_path: Path) -> None:
+    """T8 #15: the gated-out upload passing a looser re-extraction used to give two records."""
+    st, lay = _setup(tmp_path)
+    _upload(st, lay, "best", views=900_000)
+    _add(st, "next", key="song", views=500_000, status=Status.DUPLICATE)
+    strict = GateConfig(min_coverage=1.01)
+    pipeline.extract_all(st, lay, method="contour", gates=strict, only_new=True)
+    assert st.get("best").status is Status.GATED_OUT
+    assert st.get("next").status is Status.PASSED  # revived, then fetched
+    st.mark("next", Status.ANALYZED)
+    save_analysis(_analysis("next"), lay.analysis / "next.npz")
+    pipeline.extract_all(st, lay, method="contour", gates=DEFAULT_GATES, only_new=True)
+    assert st.get("next").status is Status.EXTRACTED
+
+    counts = pipeline.extract_all(st, lay, method="contour", gates=DEFAULT_GATES, only_new=False)
+    assert counts["extracted"] == 1
+    assert st.get("best").status is Status.EXTRACTED
+    assert (st.get("next").status, st.get("next").reason) == (Status.DUPLICATE, "duplicate of best")
+    assert [p.name for p in lay.songs.iterdir()] == ["yt-best.json"]
+
+
+@pytest.mark.parametrize("views", [(900_000, 500_000), (500_000, 900_000)])
+def test_two_uploads_of_one_song_extract_to_the_more_viewed_one(
+    tmp_path: Path, views: tuple[int, int]
+) -> None:
+    st, lay = _setup(tmp_path)
+    _upload(st, lay, "a", views=views[0])
+    _upload(st, lay, "b", views=views[1])
+    keep, drop = ("a", "b") if views[0] > views[1] else ("b", "a")
+    counts = pipeline.extract_all(st, lay, method="contour", gates=DEFAULT_GATES, only_new=True)
+    assert (counts["extracted"], counts["duplicate"]) == (1, 1)
+    assert st.get(keep).status is Status.EXTRACTED
+    assert st.get(drop).status is Status.DUPLICATE
+    assert [p.name for p in lay.songs.iterdir()] == [f"yt-{keep}.json"]
+
+
 def test_a_gated_out_song_revives_its_duplicate(tmp_path: Path) -> None:
     st, lay = _setup(tmp_path)
     _analyzed(st, lay, "waltz", meter=3)

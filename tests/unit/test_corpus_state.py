@@ -186,3 +186,15 @@ def test_passed_and_tried_lists_passed_videos_fetched_before(tmp_path: Path) -> 
     st.bump_attempts("done")
     st.mark("done", Status.ANALYZED)
     assert st.passed_and_tried() == [("once", 1), ("twice", 2)]
+
+
+def test_siblings_are_other_uploads_of_the_song_in_a_status(tmp_path: Path) -> None:
+    st = State.open(tmp_path / "s.sqlite")
+    for vid, key in (("a", "song"), ("b", "song"), ("c", "song"), ("d", "other"), ("e", "")):
+        _passed(st, vid, 10, norm_key=key)
+    _passed(st, "f", 10, norm_key="")
+    for vid in "bcdf":
+        st.mark(vid, Status.EXTRACTED)
+    st.mark("c", Status.GATED_OUT)
+    assert [r.video_id for r in st.siblings("a", Status.EXTRACTED)] == ["b"]
+    assert st.siblings("e", Status.EXTRACTED) == []  # an empty key never groups

@@ -41,7 +41,7 @@ from music_decoder.corpus.gates import GateConfig, check
 from music_decoder.corpus.phrases import label_phrases
 from music_decoder.corpus.rating import DAILY_LOOKUPS, new_session, rate
 from music_decoder.corpus.record import write_record
-from music_decoder.corpus.state import MAX_ATTEMPTS, Layout, State, Status
+from music_decoder.corpus.state import MAX_ATTEMPTS, Layout, Row, State, Status
 from music_decoder.errors import YouTubeError
 from music_decoder.ingest.youtube import BotBlocked
 
@@ -398,13 +398,21 @@ def fetch_some(
 # --- extract -----------------------------------------------------------------------------
 
 
+def _more_viewed(row: Row) -> tuple[int, str]:
+    """Sort key: the most viewed upload first, then by id (as ``State.next_to_fetch``)."""
+    return -(row.views or 0), row.video_id
+
+
 def _extract_one(
     state: State, layout: Layout, video_id: str, method: NoteMethod, gates: GateConfig
 ) -> tuple[Status, tuple[str, ...]]:
     """Extract one song. An unreadable analysis fails the song (ANALYSIS_FAILED); a failure
-    after that leaves it ANALYZED, with the exception as the reason, for a later retry.
+    after that leaves it ANALYZED, with the exception as the reason, for a later retry. One
+    record per song: when another upload of the song is EXTRACTED, the more viewed one is
+    kept and the other becomes a DUPLICATE without a record.
     """
     record = layout.songs / f"yt-{video_id}.json"
+    rivals: list[Row] = []
     try:
         a = load_analysis(layout.analysis / f"{video_id}.npz")
     except Exception as e:
@@ -417,6 +425,12 @@ def _extract_one(
         result = check(song, a, gates)
         if result.passed:
             row = state.get(video_id)
+            rivals = state.siblings(video_id, Status.EXTRACTED)
+            kept = min([row, *rivals], key=_more_viewed)
+            if kept is not row:
+                record.unlink(missing_ok=True)
+                state.mark(video_id, Status.DUPLICATE, f"duplicate of {kept.video_id}")
+                return Status.DUPLICATE, ()
             extra = {
                 "bucket": row.bucket,
                 "views": row.views,
@@ -436,6 +450,9 @@ def _extract_one(
         _settle(state, video_id, Status.GATED_OUT, ",".join(result.reasons))
         return Status.GATED_OUT, result.reasons
     state.mark(video_id, Status.EXTRACTED)
+    for rival in rivals:
+        (layout.songs / f"yt-{rival.video_id}.json").unlink(missing_ok=True)
+        state.mark(rival.video_id, Status.DUPLICATE, f"duplicate of {video_id}")
     return Status.EXTRACTED, ()
 
 
@@ -443,19 +460,25 @@ def extract_all(
     state: State, layout: Layout, *, method: NoteMethod, gates: GateConfig, only_new: bool
 ) -> dict[str, int]:
     """Extract the ANALYZED songs, or with ``only_new=False`` every song with an analysis
-    (ANALYZED, EXTRACTED, GATED_OUT) again. Returns how many were ``extracted``,
-    ``gated_out`` and ``failed`` (left ANALYZED or ANALYSIS_FAILED), and ``gate:<reason>``
-    per gate failed.
+    (ANALYZED, EXTRACTED, GATED_OUT) again. Returns how many ended ``extracted``,
+    ``gated_out``, ``duplicate`` (another upload of the song kept) and ``failed`` (left
+    ANALYZED or ANALYSIS_FAILED), and ``gate:<reason>`` per gate failed.
     """
     wanted = [Status.ANALYZED]
     if not only_new:
         wanted += [Status.EXTRACTED, Status.GATED_OUT]
     out: Counter[str] = Counter(extracted=0, gated_out=0, failed=0)
+    done: list[str] = []
     for video_id in state.ids_with_status(wanted):
-        status, reasons = _extract_one(state, layout, video_id, method, gates)
+        if state.get(video_id).status not in wanted:
+            continue  # made a duplicate by an upload of its song extracted before it
+        _, reasons = _extract_one(state, layout, video_id, method, gates)
+        done.append(video_id)
+        out.update(f"gate:{r}" for r in reasons)
+    for video_id in done:  # counted at the end: a later upload may have made it a duplicate
+        status = state.get(video_id).status
         failed = status in (Status.ANALYZED, Status.ANALYSIS_FAILED)
         out["failed" if failed else status.value] += 1
-        out.update(f"gate:{r}" for r in reasons)
     return dict(out)
 
 

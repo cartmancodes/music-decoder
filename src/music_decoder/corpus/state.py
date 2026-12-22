@@ -291,6 +291,18 @@ class State:
         self.mark(row[0], Status.PASSED)
         return str(row[0])
 
+    def siblings(self, video_id: str, status: Status) -> list[Row]:
+        """The other uploads of the video's song (same non-empty ``norm_key``) in ``status``."""
+        key = self.get(video_id).norm_key
+        if not key:
+            return []
+        cur = self._conn.execute(
+            "SELECT video_id FROM videos WHERE norm_key = ? AND status = ? AND video_id != ?"
+            " ORDER BY video_id",
+            (key, status.value, video_id),
+        )
+        return [self.get(r[0]) for r in cur.fetchall()]
+
     def ids_with_status(self, statuses: Iterable[Status], bucket: str | None = None) -> list[str]:
         """Videos in any of ``statuses`` (of one bucket when given), sorted by id."""
         wanted = [s.value for s in statuses]
