@@ -10,7 +10,9 @@ eval-reference scores each note method on Hooktheory sections and writes the bes
 method.json when its mean F reaches 0.5.
 Every subcommand takes --root (default ~/.music-decoder/datasets/youtube-good/) and starts by
 clearing the root's tmp/ folder of what a killed run left behind. Exit code 3: YouTube asked
-to sign in; rerun with --cookies-from-browser once the browser and account are chosen.
+to sign in; rerun with --cookies-from-browser once the browser and account are chosen. Exit
+code 4: fetches keep failing for reasons not the songs' own (the network, yt-dlp, the disk);
+fix that and rerun.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from music_decoder.corpus.state import DEFAULT_ROOT, Layout, State, Status, layo
 from music_decoder.ingest.youtube import BotBlocked
 
 EXIT_BLOCKED = 3
+EXIT_FAILING = 4
 LISTEN_BARS = 16
 LISTEN_SEED = 0
 
@@ -50,6 +53,16 @@ def _blocked(e: BaseException) -> int:
         file=sys.stderr,
     )
     return EXIT_BLOCKED
+
+
+def _failing(message: str) -> int:
+    print(
+        f"stopped: {message}\nThe network, yt-dlp or the disk looks broken, not the songs."
+        " Check the connection, upgrade yt-dlp (pip install -U yt-dlp), check the browser"
+        " given to --cookies-from-browser and the free disk space, then rerun.",
+        file=sys.stderr,
+    )
+    return EXIT_FAILING
 
 
 def _lock(root: Path) -> IO[str] | None:
@@ -127,6 +140,8 @@ def _start(args: argparse.Namespace, lay: Layout, *, busy: bool) -> int:
         return _command(args, state, lay)
     except BotBlocked as e:
         return _blocked(e)
+    except pipeline.KeepsFailing as e:
+        return _failing(str(e))
     finally:
         state.close()
 
@@ -153,6 +168,8 @@ def _command(args: argparse.Namespace, state: State, lay: Layout) -> int:
         print(report)
         if report.stopped_for == "blocked":
             return _blocked(BotBlocked(report.message))
+        if report.stopped_for == "failing":
+            return _failing(report.message)
     elif args.command == "status":
         print(pipeline.status_text(state))
     elif args.command == "listen":

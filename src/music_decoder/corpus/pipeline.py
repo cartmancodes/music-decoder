@@ -5,7 +5,9 @@ stopped. A fetch counts an attempt before it starts, so a song whose run was kil
 once more and no song is tried more than ``MAX_ATTEMPTS`` times; a failed song's best-viewed
 duplicate upload takes its place. ``BotBlocked`` from YouTube, or ``SOFT_BLOCK_SEARCHES``
 searches in a row that find nothing, stop the run; the script exits 3 and asks which browser
-and account to use.
+and account to use. ``FAILURE_STREAK`` fetches in a row that fail for reasons not the songs'
+own (the network, yt-dlp, the disk) give their attempts back and stop the run with
+``KeepsFailing``; the script exits 4.
 """
 
 from __future__ import annotations
@@ -26,7 +28,13 @@ import requests
 
 from music_decoder.corpus import candidates
 from music_decoder.corpus.analysis import Analysis, analyze, load_analysis, save_analysis
-from music_decoder.corpus.download import DAILY_DOWNLOADS, Cookies, download, song_tmp
+from music_decoder.corpus.download import (
+    DAILY_DOWNLOADS,
+    Cookies,
+    DurationOutOfRange,
+    download,
+    song_tmp,
+)
 from music_decoder.corpus.extract import NoteMethod, extract
 from music_decoder.corpus.gates import GateConfig, check
 from music_decoder.corpus.phrases import label_phrases
@@ -46,6 +54,9 @@ COLLECT_SLICE = 5  # queries per search step of the run
 RATE_SLICE = 500  # lookups per rating step of the run
 MIN_GAP_S, MAX_GAP_S = 5.0, 30.0  # random wait between two downloads
 SOFT_BLOCK_SEARCHES = 10
+FAILURE_STREAK = 5  # 5 failed fetches in a row: the network, yt-dlp or the disk, not 5 bad songs
+# yt-dlp's words for a video YouTube withholds: the video's verdict, not the client's
+PER_VIDEO_PHRASES = ("Video unavailable", "Private video", "This video has been removed")
 IDLE_S = 900.0  # wait when every step waits on a daily cap or a rate limit
 DEFAULT_METHOD: NoteMethod = "contour"
 
@@ -53,6 +64,11 @@ Download = Callable[..., Path]  # (video_id, dest, *, cookies) -> audio file
 Analyze = Callable[..., Analysis]  # (audio, video_id, *, tmp_dir) -> Analysis
 Clock = Callable[[], datetime]
 Sleep = Callable[[float], None]
+Stop = Literal["target", "exhausted", "blocked", "failing"]
+
+
+class KeepsFailing(RuntimeError):
+    """Fetches keep failing for reasons that are not the songs' own."""
 
 
 @dataclass(frozen=True)
@@ -61,7 +77,7 @@ class RunReport:
     collected: int  # new candidates found by this run
     rated: int  # videos rated by this run
     fetched: int  # downloads this run tried
-    stopped_for: Literal["target", "exhausted", "blocked"]
+    stopped_for: Stop
     message: str = ""
 
 
@@ -157,6 +173,43 @@ def search(
 # --- fetch -------------------------------------------------------------------------------
 
 
+def _per_video(e: Exception) -> bool:
+    """Whether the failure is the video's own verdict: its length, or YouTube withholding it."""
+    return isinstance(e, DurationOutOfRange) or any(p in str(e) for p in PER_VIDEO_PHRASES)
+
+
+class FailureStreak:
+    """Fetches failed in a row. The ``FAILURE_STREAK``-th gives every one of them its attempt
+    back, leaves the songs PASSED and raises ``KeepsFailing``. A success clears the streak; a
+    video's own verdict (``_per_video``) neither counts nor clears it.
+    """
+
+    def __init__(self, state: State) -> None:
+        self._state = state
+        self._ids: list[str] = []
+
+    def succeeded(self) -> None:
+        self._ids = []
+
+    def failed(self, video_id: str, e: Exception) -> None:
+        if _per_video(e):
+            return
+        self._ids.append(video_id)
+        if len(self._ids) < FAILURE_STREAK:
+            return
+        ids, self._ids = self._ids, []
+        for vid in ids:
+            self._state.drop_attempt(vid)
+        for vid in dict.fromkeys(ids):
+            row = self._state.get(vid)
+            if row.status is not Status.PASSED:  # failed for good on its second try
+                self._state.mark(vid, Status.PASSED, row.reason)
+        raise KeepsFailing(
+            f"{FAILURE_STREAK} fetches in a row failed, the last with {type(e).__name__}: {e};"
+            " their songs got their attempts back"
+        )
+
+
 def fetch_one(
     state: State,
     layout: Layout,
@@ -165,12 +218,14 @@ def fetch_one(
     cookies: Cookies | None,
     download: Download = download,
     analyze: Analyze = analyze,
+    streak: FailureStreak | None = None,
 ) -> Status:
     """Download the song into its ``tmp/`` folder, analyse it and keep only the analysis.
 
     Returns ANALYZED; on a failure PASSED (left to be tried again) while attempts remain,
     else DOWNLOAD_FAILED or ANALYSIS_FAILED, with the exception as the reason. ``BotBlocked``
-    propagates without using up an attempt. The download counts against the day's cap.
+    propagates without using up an attempt. The download counts against the day's cap. With
+    a ``streak``, the failure is counted there, which may raise ``KeepsFailing``.
     """
     attempts = state.bump_attempts(video_id)
     state.log_today("download")
@@ -189,11 +244,15 @@ def fetch_one(
         log.warning("%s: %s (attempt %d)", video_id, reason, attempts)
         status = Status.PASSED if attempts < MAX_ATTEMPTS else failed
         _settle(state, video_id, status, reason)
+        if streak is not None:
+            streak.failed(video_id, e)
         return status
     finally:
         if (layout.tmp / video_id).exists():
             log.warning("%s: could not remove %s", video_id, layout.tmp / video_id)
     state.mark(video_id, Status.ANALYZED)
+    if streak is not None:
+        streak.succeeded()
     return Status.ANALYZED
 
 
@@ -265,12 +324,21 @@ def fetch_some(
     download: Download = download,
     analyze: Analyze = analyze,
 ) -> dict[str, int]:
-    """Fetch up to ``limit`` songs (attempts); returns how many ended in each status."""
+    """Fetch up to ``limit`` songs (attempts); returns how many ended in each status.
+    Raises ``KeepsFailing`` after ``FAILURE_STREAK`` failures in a row.
+    """
     pacer = _Pacer(sleep, rng or random.Random())
+    streak = FailureStreak(state)
     out: Counter[str] = Counter()
     while limit is None or out.total() < limit:
         done = _fetch_next(
-            state, layout, pacer, cookies=cookies, download=download, analyze=analyze
+            state,
+            layout,
+            pacer,
+            cookies=cookies,
+            download=download,
+            analyze=analyze,
+            streak=streak,
         )
         if done is None:
             break
@@ -369,7 +437,8 @@ def run(
     analyze: Analyze = analyze,
 ) -> RunReport:
     """Search, rate, fetch and extract in turn until ``target`` songs are EXTRACTED, every
-    query is run and nothing is left to rate or fetch, or YouTube blocks the client.
+    query is run and nothing is left to rate or fetch, YouTube blocks the client, or fetches
+    keep failing (``KeepsFailing``).
 
     Search runs while fewer than ``COLLECT_AHEAD`` candidates wait, from the bucket
     ``pick_bucket`` names (the other when that one's queries are all run). When every step
@@ -378,11 +447,12 @@ def run(
     again before the run stops for want of work.
     """
     searches = _Searches(state, runner)
+    streak = FailureStreak(state)
     session = session or new_session()
     pacer = _Pacer(sleep, rng or random.Random())
     collected = rated = fetched = 0
 
-    def report(why: Literal["target", "exhausted", "blocked"], message: str = "") -> RunReport:
+    def report(why: Stop, message: str = "") -> RunReport:
         extracted = _n(state.counts(), Status.EXTRACTED)
         return RunReport(extracted, collected, rated, fetched, why, message)
 
@@ -412,9 +482,19 @@ def run(
             looked_up = rate(state, limit=RATE_SLICE, session=session, sleep=sleep).looked_up
             rated += looked_up
             progressed |= looked_up > 0
-            done = _fetch_next(
-                state, layout, pacer, cookies=cookies, download=download, analyze=analyze
-            )
+            try:
+                done = _fetch_next(
+                    state,
+                    layout,
+                    pacer,
+                    cookies=cookies,
+                    download=download,
+                    analyze=analyze,
+                    streak=streak,
+                )
+            except KeepsFailing:
+                fetched += 1
+                raise
             if done is not None:
                 fetched += 1
                 progressed = True
@@ -430,6 +510,8 @@ def run(
             sleep(min(IDLE_S, _to_next_day(clock())))
     except BotBlocked as e:
         return report("blocked", str(e))
+    except KeepsFailing as e:
+        return report("failing", str(e))
 
 
 # --- status ------------------------------------------------------------------------------
