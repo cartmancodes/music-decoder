@@ -90,3 +90,20 @@ songs the default gates keep; 43 passages).
 Reading: with this extraction, S measured on the corpus would mostly reflect extraction noise, and few or no
 corpus windows would count toward the picker's target (the trainer then falls back to all held-out songs).
 Caveats: 43 passages, a model trained on POP909 only, cold-start scoring of short passages.
+
+### Spike: can the extraction be rescued? (2026-12-23, no product code changed)
+
+Snapping both note sets to an eighth-note grid (41 passages, v8 model):
+
+| Grid | S pipeline | S hand | Difference | Correlation | Slot and pitch-class F |
+|---|---|---|---|---|---|
+| Sixteenth | 36.0 | 27.6 | +8.4 | 0.10 | 0.38 |
+| Eighth | 25.4 | 21.9 | +3.6 | 0.22 | 0.44 |
+
+A coarser grid halves the excess surprise but the pipeline's S still does not follow the hand transcription's.
+
+Survey of other transcription tools (web research, nothing installed or run): the published models that clearly
+beat this pipeline have non-commercial weights or training data (SheetSage2 CC BY-NC 4.0, Sheet Sage v1
+CC BY-NC-SA 3.0, SOME/GAME CC BY-NC-SA 4.0; YourMT3+ weights unlicensed). Their published scores use a
+different metric and do not convert to the figures above. Notes and sources: `eval/o1-diagnosis/` in the data
+folder.
