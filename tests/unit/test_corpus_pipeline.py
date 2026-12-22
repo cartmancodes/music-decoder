@@ -709,17 +709,98 @@ def test_the_search_subcommand_un_records_a_soft_blocked_streak(tmp_path: Path) 
 
 
 @pytest.mark.usefixtures("few_queries")
-def test_a_failing_search_is_skipped(tmp_path: Path) -> None:
+def test_a_failed_search_is_run_again(tmp_path: Path) -> None:
+    """M2: a search that fails (not one that finds nothing) is not recorded as run."""
     st, lay = _setup(tmp_path)
+    failures = ["hindi songs 2001"]
 
     def answer(query: str) -> list[dict[str, Any]]:
-        if query == "hindi songs 2001":
+        if query in failures:
+            failures.remove(query)
             raise YouTubeError("search failed")
         return [{"id": query[-4:] + query[0], "title": query, "channel": "L", "duration": 200}]
 
-    report, _ = _run(st, lay, _Searcher(answer=answer), _Fakes(), target=100)
+    searcher = _Searcher(answer=answer)
+    report, _ = _run(st, lay, searcher, _Fakes(), target=100)
     assert report.stopped_for == "exhausted"
-    assert report.extracted == 4
+    assert searcher.queries.count("hindi songs 2001") == 2
+    assert "hindi songs 2001" in st.queries_run("hindi")
+    assert report.extracted == 5
+
+
+@pytest.mark.usefixtures("few_queries")
+def test_the_search_subcommand_leaves_a_failed_search_unrecorded(tmp_path: Path) -> None:
+    st, _ = _setup(tmp_path)
+
+    def answer(query: str) -> list[dict[str, Any]]:
+        if query == "world songs 2001":
+            raise YouTubeError("search failed")
+        return [{"id": "w2002", "title": query, "channel": "L", "duration": 200}]
+
+    assert pipeline.search(st, "world", runner=_Searcher(answer=answer)) == 1
+    assert st.queries_run("world") == {"world songs 2002"}
+
+
+def _offline(query: str) -> list[dict[str, Any]]:
+    raise YouTubeError("search failed: Temporary failure in name resolution")
+
+
+def test_searches_failing_in_a_row_stop_as_failing_not_blocked(tmp_path: Path) -> None:
+    """A network outage is not a sign-in request: it stops with KeepsFailing, not BotBlocked."""
+    st, lay = _setup(tmp_path)
+    searcher = _Searcher(answer=_offline)
+    with pytest.raises(pipeline.KeepsFailing, match="searches in a row failed"):
+        pipeline.search(st, "world", runner=searcher)
+    assert len(searcher.queries) == pipeline.SOFT_BLOCK_SEARCHES
+    assert st.queries_run("world") == set()
+
+    report, _ = _run(st, lay, _Searcher(answer=_offline), _Fakes())
+    assert report.stopped_for == "failing"
+    assert "name resolution" in report.message
+    assert st.queries_run("hindi") == set() and st.queries_run("world") == set()
+
+
+@pytest.mark.usefixtures("few_queries")
+def test_a_failing_streak_across_search_steps_stops_as_failing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    st, lay = _setup(tmp_path)
+    monkeypatch.setattr(pipeline, "SOFT_BLOCK_SEARCHES", 3)
+    searcher = _Searcher(answer=_offline)
+    report, _ = _run(st, lay, searcher, _Fakes())
+    assert searcher.queries == ["hindi songs 2001", "hindi songs 2002", "hindi songs 2001"]
+    assert report.stopped_for == "failing"
+
+
+def test_a_streak_of_failed_and_empty_searches_is_still_a_soft_block(tmp_path: Path) -> None:
+    """R11 holds: a streak with any empty search stops as a block (exit 3)."""
+    st, _ = _setup(tmp_path)
+    seen: list[str] = []
+
+    def answer(query: str) -> list[dict[str, Any]]:
+        seen.append(query)
+        if len(seen) % 2:
+            raise YouTubeError("search failed")
+        return []
+
+    with pytest.raises(BotBlocked):
+        pipeline.search(st, "world", runner=_Searcher(answer=answer))
+    assert st.queries_run("world") == set()
+
+
+def test_the_search_subcommand_exits_4_when_searches_keep_failing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lay = layout(tmp_path / "root")
+    real = pipeline.search
+
+    def offline_search(state: State, bucket: str, *, broaden: bool = False) -> int:
+        return real(state, bucket, broaden=broaden, runner=_Searcher(answer=_offline))
+
+    monkeypatch.setattr(pipeline, "search", offline_search)
+    assert _script().main(["search", "--root", str(lay.root), "--bucket", "world"]) == 4
+    err = capsys.readouterr().err
+    assert "name resolution" in err and "network" in err and "signed-in" not in err
 
 
 # --- the script ----------------------------------------------------------------------------

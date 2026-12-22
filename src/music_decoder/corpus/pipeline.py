@@ -7,7 +7,8 @@ duplicate upload takes its place. ``BotBlocked`` from YouTube, or ``SOFT_BLOCK_S
 searches in a row that find nothing, stop the run; the script exits 3 and asks which browser
 and account to use. ``FAILURE_STREAK`` fetches in a row that fail for reasons not the songs'
 own (the network, yt-dlp, the disk) give their attempts back and stop the run with
-``KeepsFailing``; the script exits 4.
+``KeepsFailing``, as do ``SOFT_BLOCK_SEARCHES`` searches in a row that all fail; the script
+exits 4. A failed search is never recorded as run, so it runs again.
 """
 
 from __future__ import annotations
@@ -110,34 +111,63 @@ def _order(first: str) -> tuple[str, str]:
 
 
 class _Searches:
-    """Wraps a search runner: a failing search counts as finding nothing, and
-    ``SOFT_BLOCK_SEARCHES`` searches in a row that find nothing raise ``BotBlocked`` after
-    un-recording them, so a later run tries them again.
+    """Runs ``candidates.collect`` over a search runner. A failing search counts as finding
+    nothing but is left unrecorded, so a later call runs it again. ``SOFT_BLOCK_SEARCHES``
+    searches in a row that fail or find nothing are un-recorded and stop the search:
+    ``KeepsFailing`` when every one of them failed (the network or yt-dlp), else
+    ``BotBlocked`` (YouTube may be blocking this client).
     """
 
     def __init__(self, state: State, runner: candidates.SearchRunner) -> None:
         self._state, self._runner = state, runner
-        self._streak: list[tuple[str, str]] = []  # (bucket, query) found nothing, in a row
+        self._streak: list[tuple[str, str, bool]] = []  # (bucket, query, failed) in a row
+        self._failed: list[tuple[str, str]] = []  # (bucket, query) failed, not to stay recorded
+        self._last_error: YouTubeError | None = None
 
-    def runner(self, bucket: str) -> candidates.SearchRunner:
+    def collect(self, bucket: str, *, broaden: bool, max_queries: int | None) -> int:
+        try:
+            return candidates.collect(
+                self._state,
+                bucket,
+                broaden=broaden,
+                max_queries=max_queries,
+                runner=self._bucket_runner(bucket),
+            )
+        finally:
+            self._state.forget_queries(self._failed)
+            self._failed = []
+
+    def _bucket_runner(self, bucket: str) -> candidates.SearchRunner:
         def search_bucket(query: str, n: int) -> list[dict[str, Any]]:
+            failed = False
             try:
                 results = self._runner(query, n)
             except BotBlocked:
                 raise
             except YouTubeError as e:
-                log.warning("search %r failed, skipped: %s", query, e)
-                results = []
-            self._streak = [] if results else [*self._streak, (bucket, query)]
+                log.warning("search %r failed, left to run again: %s", query, e)
+                self._failed.append((bucket, query))
+                self._last_error = e
+                results, failed = [], True
+            self._streak = [] if results else [*self._streak, (bucket, query, failed)]
             if len(self._streak) >= SOFT_BLOCK_SEARCHES:
-                self._state.forget_queries(self._streak)
-                raise BotBlocked(
-                    f"{SOFT_BLOCK_SEARCHES} searches in a row failed or found nothing;"
-                    " YouTube may be blocking this client"
-                )
+                self._stop()
             return results
 
         return search_bucket
+
+    def _stop(self) -> None:
+        streak, self._streak = self._streak, []
+        self._state.forget_queries((bucket, query) for bucket, query, _ in streak)
+        if all(failed for _, _, failed in streak):
+            raise KeepsFailing(
+                f"{SOFT_BLOCK_SEARCHES} searches in a row failed, the last with"
+                f" {type(self._last_error).__name__}: {self._last_error}"
+            )
+        raise BotBlocked(
+            f"{SOFT_BLOCK_SEARCHES} searches in a row failed or found nothing;"
+            " YouTube may be blocking this client"
+        )
 
 
 def _broaden(state: State, bucket: str) -> bool | None:
@@ -160,14 +190,10 @@ def search(
     max_queries: int | None = None,
     runner: candidates.SearchRunner = candidates.ytdlp_flat_search,
 ) -> int:
-    """Run the bucket's queries not yet run; returns the new candidates."""
-    return candidates.collect(
-        state,
-        bucket,
-        broaden=broaden,
-        max_queries=max_queries,
-        runner=_Searches(state, runner).runner(bucket),
-    )
+    """Run the bucket's queries not yet run; returns the new candidates. A failed search
+    stays unrecorded; a streak of them raises ``KeepsFailing`` or ``BotBlocked``.
+    """
+    return _Searches(state, runner).collect(bucket, broaden=broaden, max_queries=max_queries)
 
 
 # --- fetch -------------------------------------------------------------------------------
@@ -471,13 +497,7 @@ def run(
             progressed = False
             if plans and _n(counts, Status.CANDIDATE) < COLLECT_AHEAD:
                 bucket, broaden = plans[0]
-                collected += candidates.collect(
-                    state,
-                    bucket,
-                    broaden=broaden,
-                    max_queries=COLLECT_SLICE,
-                    runner=searches.runner(bucket),
-                )
+                collected += searches.collect(bucket, broaden=broaden, max_queries=COLLECT_SLICE)
                 progressed = True
             looked_up = rate(state, limit=RATE_SLICE, session=session, sleep=sleep).looked_up
             rated += looked_up

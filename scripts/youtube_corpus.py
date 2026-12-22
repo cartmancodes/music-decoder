@@ -11,8 +11,8 @@ method.json when its mean F reaches 0.5.
 Every subcommand takes --root (default ~/.music-decoder/datasets/youtube-good/) and starts by
 clearing the root's tmp/ folder of what a killed run left behind. Exit code 3: YouTube asked
 to sign in; rerun with --cookies-from-browser once the browser and account are chosen. Exit
-code 4: fetches keep failing for reasons not the songs' own (the network, yt-dlp, the disk);
-fix that and rerun.
+code 4: fetches or searches keep failing for reasons not the songs' own (the network, yt-dlp,
+the disk); fix that and rerun.
 """
 
 from __future__ import annotations
