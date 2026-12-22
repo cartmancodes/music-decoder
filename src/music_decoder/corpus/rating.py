@@ -2,10 +2,11 @@
 
 A video passes when ``views >= 50_000`` and ``likes >= 100 * max(dislikes, 1)``. Every call to
 the service counts against a cap of ``DAILY_LOOKUPS`` per UTC day, kept in the state store so
-it holds across runs. A video the service does not know (404) or reports as deleted is marked
-UNAVAILABLE for good; a 429 or a network failure backs off and leaves the video unrated, and
-the run stops after ``MAX_TRIES`` failures in a row. Requests carry a generic User-Agent and
-nothing else about who sends them.
+it holds across runs. A video the service does not know (404), refuses with another 4xx,
+reports as deleted or answers without usable counts for is marked UNAVAILABLE for good, with
+the reason, so it never blocks the queue; a 429, a 5xx or a network failure backs off and leaves
+the video unrated, and the run stops after ``MAX_TRIES`` failures in a row. Requests carry a
+generic User-Agent and nothing else about who sends them.
 """
 
 from __future__ import annotations
@@ -70,10 +71,20 @@ def new_session() -> requests.Session:
 
 
 def fetch_votes(video_id: str, *, session: requests.Session) -> Votes | None:
-    """The video's vote counts; ``None`` when the service does not know it or it is deleted.
+    """The video's vote counts; ``None`` when the video is unavailable: the service does not
+    know it (404), reports it deleted, refuses it with another 4xx or answers without usable
+    counts.
 
     Raises ``RateLimited`` on a 429 and ``requests.RequestException`` on a timeout, a lost
-    connection or any other error answer.
+    connection or a 5xx.
+    """
+    answer = _lookup(video_id, session)
+    return answer if isinstance(answer, Votes) else None
+
+
+def _lookup(video_id: str, session: requests.Session) -> Votes | str:
+    """The video's vote counts, or why it is unavailable: ``http-<code>`` for a 4xx other
+    than 429, ``deleted``, or ``bad-response`` when a count is missing or not an integer.
     """
     resp = session.get(
         VOTES_URL,
@@ -81,17 +92,25 @@ def fetch_votes(video_id: str, *, session: requests.Session) -> Votes | None:
         headers={"User-Agent": USER_AGENT},
         timeout=TIMEOUT_S,
     )
-    if resp.status_code == 404:
-        return None
     if resp.status_code == 429:
         raise RateLimited(f"rating service rate-limited the lookup of {video_id}")
+    if 400 <= resp.status_code < 500:
+        return f"http-{resp.status_code}"
     resp.raise_for_status()
     body = resp.json()
+    if not isinstance(body, dict):
+        return "bad-response"
     if body.get("deleted"):
-        return None
-    return Votes(
-        views=int(body["viewCount"]), likes=int(body["likes"]), dislikes=int(body["dislikes"])
-    )
+        return "deleted"
+    counts: list[int] = []
+    for key in ("viewCount", "likes", "dislikes"):
+        n = body.get(key)
+        # bool is an int subclass; a count of True is no count
+        if not isinstance(n, int) or isinstance(n, bool):
+            return "bad-response"
+        counts.append(n)
+    views, likes, dislikes = counts
+    return Votes(views=views, likes=likes, dislikes=dislikes)
 
 
 def backoff_s(failures: int) -> float:
@@ -131,7 +150,7 @@ def rate(
                 first_call = just_backed_off = False
                 state.log_today("rating")
                 try:
-                    votes = fetch_votes(video_id, session=session)
+                    answer = _lookup(video_id, session)
                 except (RateLimited, requests.RequestException) as exc:
                     failures += 1
                     if failures >= MAX_TRIES:
@@ -144,13 +163,13 @@ def rate(
                     continue
                 break
             looked_up += 1
-            if votes is None:
-                state.mark(video_id, Status.UNAVAILABLE, "not found or deleted")
-                unavailable += 1
-            else:
-                ok = passes(votes.views, votes.likes, votes.dislikes)
-                state.record_rating(video_id, votes.views, votes.likes, votes.dislikes, ok)
+            if isinstance(answer, Votes):
+                ok = passes(answer.views, answer.likes, answer.dislikes)
+                state.record_rating(video_id, answer.views, answer.likes, answer.dislikes, ok)
                 passed += ok
+            else:
+                state.mark(video_id, Status.UNAVAILABLE, answer)
+                unavailable += 1
             if done():
                 break
     return RateReport(looked_up, passed, unavailable, None)

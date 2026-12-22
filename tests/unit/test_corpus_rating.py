@@ -215,3 +215,68 @@ def test_default_session_carries_generic_user_agent() -> None:
     session = rating.new_session()
     assert session.headers["User-Agent"] == "music-decoder-corpus/0.1"
     assert not session.cookies
+
+
+@pytest.mark.parametrize("code", [400, 403, 410, 422])
+def test_other_4xx_marks_unavailable_and_continues(tmp_path: Path, code: int) -> None:
+    st = _state(tmp_path, "bad", "next")
+    session = _Session([_Resp(code), _votes()])
+    sleeps: list[float] = []
+    report = rate(st, session=session, sleep=sleeps.append)  # type: ignore[arg-type]
+    assert report == rating.RateReport(looked_up=2, passed=1, unavailable=1, stopped_for=None)
+    bad = st.get("bad")
+    assert bad.status == Status.UNAVAILABLE and bad.reason == f"http-{code}"
+    assert st.get("next").status == Status.PASSED
+    assert sleeps == [rating.MIN_GAP_S]  # no backoff
+
+
+def test_5xx_backs_off_like_a_network_failure(tmp_path: Path) -> None:
+    st = _state(tmp_path, "a")
+    session = _Session([_Resp(503), _votes()])
+    sleeps: list[float] = []
+    rate(st, session=session, sleep=sleeps.append)  # type: ignore[arg-type]
+    assert sleeps == [60] and st.get("a").status == Status.PASSED
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"viewCount": None},
+        {"likes": "12"},
+        {"dislikes": 1.5},
+        {"likes": True},
+    ],
+)
+def test_bad_response_marks_unavailable_and_continues(
+    tmp_path: Path, fields: dict[str, Any]
+) -> None:
+    st = _state(tmp_path, "bad", "next")
+    session = _Session([_votes(**fields), _votes()])
+    report = rate(st, session=session, sleep=lambda s: None)  # type: ignore[arg-type]
+    assert report == rating.RateReport(looked_up=2, passed=1, unavailable=1, stopped_for=None)
+    bad = st.get("bad")
+    assert bad.status == Status.UNAVAILABLE and bad.reason == "bad-response"
+    assert bad.views is None
+    assert st.get("next").status == Status.PASSED
+
+
+def test_missing_field_marks_unavailable(tmp_path: Path) -> None:
+    st = _state(tmp_path, "bad")
+    session = _Session([_Resp(200, {"id": "x", "likes": 1, "dislikes": 0, "deleted": False})])
+    report = rate(st, session=session, sleep=lambda s: None)  # type: ignore[arg-type]
+    assert report.unavailable == 1
+    assert st.get("bad").reason == "bad-response"
+
+
+def test_404_and_deleted_reasons(tmp_path: Path) -> None:
+    st = _state(tmp_path, "gone", "deleted")
+    session = _Session([_Resp(404), _votes(deleted=True)])
+    rate(st, session=session, sleep=lambda s: None)  # type: ignore[arg-type]
+    assert st.get("gone").reason == "http-404"
+    assert st.get("deleted").reason == "deleted"
+
+
+def test_fetch_votes_none_for_other_4xx_and_bad_response() -> None:
+    session = _Session([_Resp(400), _votes(likes=None)])
+    assert fetch_votes("a", session=session) is None  # type: ignore[arg-type]
+    assert fetch_votes("b", session=session) is None  # type: ignore[arg-type]
