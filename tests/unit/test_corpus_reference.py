@@ -193,15 +193,17 @@ def test_score_folds_the_reference_to_the_estimates_octave(shift: int) -> None:
     assert score(_ref(_PITCHES), _est(_PITCHES, shift=shift), _grid()) == pytest.approx(1.0)
 
 
-def test_score_ignores_estimates_more_than_a_second_outside_the_reference() -> None:
+def test_score_ignores_estimates_more_than_half_a_beat_outside_the_reference() -> None:
     inside = [(80 + 4 * i, 4, p) for i, p in enumerate(_PITCHES)]
-    # The reference spans 10-14 s; 8.5 s and 15.5 s are just over a second outside.
-    outside = [(4, 4, 40), (20, 4, 90), (68, 4, 61), (124, 4, 61), (300, 4, 90)]
+    # The reference spans 10-14 s at 0.5 s a beat, so estimates count from 9.75 s to 14.25 s;
+    # 9.625 s (77) and 14.375 s (115) are just outside, and so is the singing around them.
+    outside = [(4, 4, 40), (20, 4, 90), (72, 4, 61), (77, 3, 61), (115, 5, 61), (120, 4, 90)]
     song = _song(sorted(outside + inside))
     assert score(_ref(_PITCHES), song, _grid()) == pytest.approx(1.0)
-    # within the second, a stray note costs precision
-    near = _song(sorted([*inside, (74, 2, 61)]))  # 9.25 s
-    assert score(_ref(_PITCHES), near, _grid()) == pytest.approx(2 * 8 / 9 * 1 / (8 / 9 + 1))
+    # within half a beat, a stray note costs precision
+    for stray in (79, 113):  # 9.875 s and 14.125 s
+        near = _song(sorted([*inside, (stray, 1, 61)]))
+        assert score(_ref(_PITCHES), near, _grid()) == pytest.approx(2 * (8 / 9) / (8 / 9 + 1))
 
 
 def test_score_allows_onsets_off_by_less_than_a_sixteenth() -> None:
@@ -296,9 +298,10 @@ def _sections(tmp_path: Path, entries: dict[str, dict[str, Any]]) -> list[RefSec
 
 def _f(beats: int) -> float:
     """Contour F of a section of ``beats`` sung beats: the voice goes on around the section,
-    and the beats within a second of it (two before, three from its end) are false positives.
+    and the one beat within half a beat of it (the note starting where it ends) is a false
+    positive.
     """
-    return 2 * beats / (2 * beats + 5)
+    return 2 * beats / (2 * beats + 1)
 
 
 _CONTOUR_F = (_f(16) + _f(16) + _f(24)) / 3

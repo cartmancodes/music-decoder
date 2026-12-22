@@ -42,7 +42,7 @@ REQUIRED_TAGS = frozenset({"MELODY", "AUDIO_AVAILABLE", "REFINED_ALIGNMENT"})
 EXCLUDED_TAGS = frozenset({"TEMPO_CHANGES", "METER_CHANGES", "KEY_CHANGES"})
 BEATS_PER_BAR = 4
 PITCH_TOLERANCE_CENTS = 50.0
-SPAN_MARGIN_S = 1.0  # estimates count from a second before the reference to a second after
+SPAN_MARGIN_BEATS = 0.5  # estimates count from half a beat before the reference to half after
 MIN_F = 0.5  # the best method is written to method.json only from this mean F up
 
 Note = tuple[float, float, int]  # onset_s, offset_s, MIDI
@@ -157,12 +157,13 @@ def _estimated_notes(est: Song, grid: Grid) -> list[Note]:
 def score(ref: RefSection, est: Song, grid: Grid) -> float:
     """Note F-measure of ``est`` against the reference section (``mir_eval`` onset matching:
     onsets within one sixteenth at the section's tempo, pitch within 50 cents, offsets
-    ignored). Only estimated notes starting within a second of the reference's span count, and
-    the reference is moved by the whole number of octaves that brings its median pitch nearest
-    the estimate's.
+    ignored). Only estimated notes starting within half a beat of the reference's span count,
+    so singing just outside the annotated section is no false positive. The reference is moved
+    by the whole number of octaves that brings its median pitch nearest the estimate's.
     """
-    lo = ref.notes_s[0][0] - SPAN_MARGIN_S
-    hi = max(off for _, off, _ in ref.notes_s) + SPAN_MARGIN_S
+    margin = SPAN_MARGIN_BEATS * ref.beat_s
+    lo = ref.notes_s[0][0] - margin
+    hi = max(off for _, off, _ in ref.notes_s) + margin
     notes = [n for n in _estimated_notes(est, grid) if lo <= n[0] <= hi]
     if not notes:
         return 0.0
