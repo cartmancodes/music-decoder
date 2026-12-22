@@ -2,7 +2,8 @@
 
 Audio is downloaded as 'bestaudio', extracted to WAV via the ffmpeg
 post-processor, and cached under <cache_dir>/<video_id>.wav. Cache hits
-short-circuit the download.
+short-circuit the download. Browser cookies are sent only when the caller
+names a browser; a "confirm you're not a bot" refusal raises BotBlocked.
 """
 
 from __future__ import annotations
@@ -10,10 +11,18 @@ from __future__ import annotations
 import re
 import shutil
 from pathlib import Path
+from typing import Any
 
 import yt_dlp  # type: ignore[import-untyped]
 
 from music_decoder.errors import YouTubeError
+
+_BOT_CHECK_PHRASES = ("not a bot", "Sign in to confirm")
+
+
+class BotBlocked(YouTubeError):
+    """YouTube asked to sign in to prove the client is not a bot."""
+
 
 _YT_RE = re.compile(r"^https?://(?:www\.)?(?:youtube\.com/watch\?v=|youtu\.be/)([\w-]{11})")
 
@@ -29,15 +38,24 @@ def extract_video_id(url: str) -> str:
     return m.group(1)
 
 
-def fetch_audio(url: str, *, cache_dir: Path) -> Path:
-    """Download (or read from cache) the audio of `url` as WAV. Returns the path."""
+def fetch_audio(
+    url: str,
+    *,
+    cache_dir: Path,
+    cookies_from_browser: tuple[str, str | None] | None = None,
+) -> Path:
+    """Download (or read from cache) the audio of `url` as WAV. Returns the path.
+
+    `cookies_from_browser` is `(browser, profile)`; when given, yt-dlp reads that
+    browser profile's cookies. Without it no cookies are sent.
+    """
     cache_dir.mkdir(parents=True, exist_ok=True)
     video_id = extract_video_id(url)
     out_path = cache_dir / f"{video_id}.wav"
     if out_path.exists() and out_path.stat().st_size > 0:
         return out_path
 
-    ydl_opts = {
+    ydl_opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
         "format": "bestaudio/best",
@@ -53,6 +71,9 @@ def fetch_audio(url: str, *, cache_dir: Path) -> Path:
             }
         ],
     }
+    if cookies_from_browser is not None:
+        browser, profile = cookies_from_browser
+        ydl_opts["cookiesfrombrowser"] = (browser, profile, None, None)
     # YouTube now requires JavaScript challenge solving for many audio
     # formats. yt-dlp delegates that to a local JS runtime plus its EJS
     # challenge solver, which it fetches from GitHub on demand. Keep this
@@ -65,6 +86,8 @@ def fetch_audio(url: str, *, cache_dir: Path) -> Path:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             ydl.download([url])
     except yt_dlp.utils.DownloadError as e:
+        if any(phrase in str(e) for phrase in _BOT_CHECK_PHRASES):
+            raise BotBlocked(f"YouTube asked to confirm this is not a bot: {e}") from e
         raise YouTubeError(f"YouTube download failed: {e}") from e
     if not out_path.exists():
         raise YouTubeError(f"yt-dlp did not produce {out_path}")
