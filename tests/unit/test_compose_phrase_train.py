@@ -231,6 +231,11 @@ def test_build_tune_stats_refuses_to_write_corpus_stats_into_the_package(tmp_pat
         songs_dir / "yt-aaaaaaaaaaa.json", _song("yt-aaaaaaaaaaa", minor=False, every=4), {}
     )
     script = _script("build_tune_stats")
+
+    def never(*_a, **_k):
+        raise AssertionError("built stats bound for the package")
+
+    monkeypatch.setattr(script, "build_stats", never)  # a regressed guard must not write
     before = script.SHIPPED.read_bytes()
     argv = ["build_tune_stats", "--pop909", str(MINI), "--out", str(script.SHIPPED)]
     monkeypatch.setattr("sys.argv", [*argv, "--youtube", str(songs_dir)])
