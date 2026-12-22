@@ -1,0 +1,17 @@
+# Titles that mark a version other than the song itself. One regular expression per line,
+# matched case-insensitively anywhere in the title; blank lines and lines starting with # skipped.
+\blive\b
+\bremix(?:es|ed)?\b
+\bslowed\b
+\breverb\b
+\bsped[\s-]*up\b
+\bnightcore\b
+\b8d\b
+\blo[\s-]?fi\b
+\bkaraoke\b
+\binstrumental\b
+\bjukebox\b
+\bmash[\s-]?ups?\b
+\bnon[\s-]?stop\b
+\bfull album\b
+\bhours?\s+long\b

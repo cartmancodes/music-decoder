@@ -1,7 +1,8 @@
 """The corpus state store: one SQLite file that lets every run resume where the last one stopped.
 
 ``videos`` holds one row per YouTube video found by search, keyed by ``video_id``, with its
-rating, its status in the pipeline and how often it was fetched. ``daily`` counts the rating
+rating, its status in the pipeline and how often it was fetched. ``queries`` records each search
+query already run, per bucket, so a search is never repeated. ``daily`` counts the rating
 lookups and downloads made on each UTC day, for the daily caps. Every write commits at once,
 so a killed process loses at most the step it was in.
 """
@@ -114,6 +115,14 @@ CREATE TABLE IF NOT EXISTS videos (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS videos_status ON videos (status);
+CREATE TABLE IF NOT EXISTS queries (
+    bucket TEXT NOT NULL,
+    query TEXT NOT NULL,
+    results INTEGER NOT NULL,
+    added INTEGER NOT NULL,
+    ran_at TEXT NOT NULL,
+    PRIMARY KEY (bucket, query)
+);
 CREATE TABLE IF NOT EXISTS daily (
     kind TEXT NOT NULL,
     day TEXT NOT NULL,
@@ -166,6 +175,20 @@ class State:
                 )
                 added += cur.rowcount
         return added
+
+    def queries_run(self, bucket: str) -> set[str]:
+        """The bucket's search queries already run."""
+        cur = self._conn.execute("SELECT query FROM queries WHERE bucket = ?", (bucket,))
+        return {r[0] for r in cur}
+
+    def record_query(self, bucket: str, query: str, *, results: int, added: int) -> None:
+        """Mark a search query as run, with how many results it gave and how many were new."""
+        with self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO queries (bucket, query, results, added, ran_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (bucket, query, results, added, _now().isoformat()),
+            )
 
     def next_unrated(self, limit: int) -> list[str]:
         """Candidates not yet rated, in the order they were found."""

@@ -1,0 +1,52 @@
+{
+  "hindi": {
+    "templates": [
+      "bollywood songs {year}",
+      "hindi film songs {year}",
+      "bollywood {genre} songs {year}",
+      "{label} songs {year}",
+      "hindi pop songs {year}",
+      "hindi indie songs {year}",
+      "hindi indie {genre} songs",
+      "{label} {genre} songs"
+    ],
+    "fills": {
+      "genre": ["romantic", "sad", "party", "dance", "love", "sufi", "wedding", "breakup"],
+      "label": [
+        "T-Series", "Zee Music Company", "Sony Music India", "Saregama Music", "Tips Official",
+        "YRF", "Times Music", "Eros Now Music", "Venus Worldwide", "Universal Music India",
+        "Junglee Music", "Shemaroo Filmi Gaane", "Desi Music Factory", "VYRL Originals"
+      ]
+    },
+    "years": [
+      2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014,
+      2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026
+    ],
+    "broaden_years": [1990, 1991, 1992, 1993, 1994, 1995, 1996, 1997, 1998, 1999]
+  },
+  "world": {
+    "templates": [
+      "{genre} songs {year}",
+      "top {genre} hits {year}",
+      "{label} songs {year}",
+      "billboard hot 100 {year}",
+      "uk top hits {year}",
+      "australian top hits {year}",
+      "canadian top hits {year}",
+      "european top hits {year}"
+    ],
+    "fills": {
+      "genre": ["pop", "rock", "r&b", "rap", "indie", "acoustic", "country", "latin", "k-pop"],
+      "label": [
+        "Atlantic Records", "Republic Records", "Interscope Records", "Columbia Records",
+        "RCA Records", "Capitol Records", "Island Records", "Def Jam", "Big Machine Records",
+        "HYBE LABELS", "SMTOWN", "Sony Music Latin"
+      ]
+    },
+    "years": [
+      2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014,
+      2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026
+    ],
+    "broaden_years": []
+  }
+}

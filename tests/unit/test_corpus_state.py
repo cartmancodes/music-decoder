@@ -141,3 +141,16 @@ def test_layout_creates_folders(tmp_path: Path) -> None:
     for folder in (lay.root, lay.analysis, lay.songs, lay.eval, lay.tmp):
         assert folder.is_dir()
     assert state_mod.DEFAULT_ROOT == Path.home() / ".music-decoder" / "datasets" / "youtube-good"
+
+
+def test_queries_run_are_kept_per_bucket(tmp_path: Path) -> None:
+    path = tmp_path / "s.sqlite"
+    st = State.open(path)
+    assert st.queries_run("hindi") == set()
+    st.record_query("hindi", "bollywood songs 2020", results=100, added=37)
+    st.record_query("world", "pop songs 2020", results=90, added=40)
+    st.record_query("hindi", "bollywood songs 2020", results=100, added=0)  # a rerun
+    st.close()
+    again = State.open(path)
+    assert again.queries_run("hindi") == {"bollywood songs 2020"}
+    assert again.queries_run("world") == {"pop songs 2020"}
