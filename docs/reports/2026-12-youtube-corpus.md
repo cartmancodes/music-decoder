@@ -56,3 +56,14 @@ Readings:
   music, a choir, rap); the pipeline extracts sung melody only.
 - The default gates keep some of those songs: accuracy on kept songs is 0.457, still under 0.5.
 - The contour method finds about a quarter of the notes and passes the gates on 9 of 102 songs.
+
+### Two candidate fixes tested and rejected (2026-12-23)
+
+| Candidate | Evidence | Verdict |
+|---|---|---|
+| A "has singing" gate on the song's voiced share | Kept-section F by threshold: 0.05 → 0.426, 0.10 → 0.448, 0.15 → 0.457, 0.20 → 0.452, 0.25 → 0.491 (24 sections), 0.30 → 0.454. Correlation of voiced share with F: 0.34 | Does not reach 0.5 at any threshold; only removes near-silent stems (under 0.05: F 0.174, 19 sections) |
+| The half-speed grid | 13 of the 15 half- or double-speed cases have a reference tempo of 143–248 bpm; they score low with onsets alone (0.06–0.65) and with an eighth of tolerance | Not a cause; the fold to 60–160 bpm stays |
+
+The extraction method (Demucs vocals, then basic-pitch) scores about 0.46–0.50 on sung songs. Nine paired
+renderings (pipeline against hand transcription) were made for a listening check: `eval/listen-o1/` in the
+data folder.
