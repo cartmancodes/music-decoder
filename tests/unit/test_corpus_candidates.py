@@ -46,12 +46,34 @@ def test_norm_key_drops_tags_and_featuring() -> None:
         assert norm_key(title, "Sony Music India") == plain, title
 
 
-def test_norm_key_channel_and_empty_title() -> None:
-    assert norm_key("Song", "Channel A") != norm_key("Song", "Channel B")
-    assert norm_key("Taylor Swift - Song", "TaylorSwiftVEVO") == norm_key(
-        "Taylor Swift - Song", "Taylor Swift - Topic"
-    )
+def test_norm_key_one_part_title_adds_the_channel() -> None:
+    # different artists' songs of one name must not collide
+    assert norm_key("Hello", "Adele") != norm_key("Hello", "Lionel Richie")
+    assert norm_key("Hello", "AdeleVEVO") == norm_key("Hello (Official Video)", "Adele - Topic")
     assert norm_key("(Official Video)", "T-Series") == ""  # never groups videos
+
+
+def test_norm_key_two_part_title_ignores_the_channel() -> None:
+    # one song uploaded by two labels shares one key
+    assert norm_key("Tum Hi Ho | Aashiqui 2", "T-Series") == norm_key(
+        "Aashiqui 2 - Tum Hi Ho", "Zee Music Company"
+    )
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Song - Official Music Video",
+        "Song (Official Video) | Music Video",
+        "Song | Lyric Video",
+        "Song - Lyrical Video",
+        "Song Video Song",
+        "Song | Full Video",
+        "Song - Audio Song",
+    ],
+)
+def test_norm_key_drops_video_tag_phrases(title: str) -> None:
+    assert norm_key(title, "C") == norm_key("Song | Official Video", "C") == norm_key("Song", "C")
 
 
 def test_norm_key_keeps_in_word_hyphens() -> None:
@@ -285,6 +307,20 @@ def test_collect_filters_duration_and_skips_run_queries(
     assert collect(st, "hindi", broaden=True, runner=_runner(calls)) == 2
     assert calls == ["q 2001", "q 2002", "q 1999"]
     assert st.queries_run("hindi") == {"q 2001", "q 2002", "q 1999"}
+
+
+def test_collect_runs_at_most_max_queries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = {"hindi": {**_TINY["hindi"], "years": [2001, 2002, 2003]}}
+    monkeypatch.setattr(cand_mod, "load_queries", lambda: spec)
+    st = State.open(tmp_path / "s.sqlite")
+    calls: list[str] = []
+    assert collect(st, "hindi", max_queries=2, runner=_runner(calls)) == 4
+    assert calls == ["q 2001", "q 2002"]
+    assert collect(st, "hindi", max_queries=2, runner=_runner(calls)) == 2
+    assert calls == ["q 2001", "q 2002", "q 2003"]
+    assert collect(st, "hindi", max_queries=0, broaden=True, runner=_runner(calls)) == 0
+    assert collect(st, "hindi", max_queries=None, broaden=True, runner=_runner(calls)) == 2
+    assert calls == ["q 2001", "q 2002", "q 2003", "q 1999"]
 
 
 def test_collect_leaves_failed_query_to_retry(

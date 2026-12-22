@@ -38,6 +38,12 @@ _SLOTS = ("year", "genre", "label")
 _BRACKETS = re.compile(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}")
 _SEPARATORS = re.compile(r"\||\s[-\u2013\u2014]|[-\u2013\u2014]\s")  # -, en and em dash
 _FEATURING = re.compile(r"\b(?:ft|feat)\b\.?.*")
+# Upload tags of more than one word, removed before the title splits so a tag never stays
+# behind as a part of its own; the longest alternatives first.
+_TAG_PHRASES = re.compile(
+    r"\b(?:official music video|music video|lyrical video|lyric video|video song|full video"
+    r"|audio song)\b"
+)
 _TAG_WORDS = re.compile(r"\b(?:official|video|audio|lyrical|lyrics|full song|hd|4k)\b")
 _CHANNEL_SUFFIX = re.compile(r"(?:\s*-\s*topic|vevo)$")
 
@@ -94,11 +100,15 @@ def _expand(templates: Sequence[str], fills: Mapping[str, Sequence[Any]]) -> lis
 
 
 def norm_key(title: str, channel: str) -> str:
-    """One key for the same song across its uploads: the normalised title plus the channel.
+    """One key for the same song across its uploads.
 
-    Returns ``""`` when nothing of the title is left, so the video groups with no other.
+    A title of two or more parts (song plus film or artist) is the key by itself, so one song
+    uploaded by several labels shares a key; a one-part title adds the channel, so songs of one
+    name by different artists stay apart. Returns ``""`` when nothing of the title is left, so
+    the video groups with no other.
     """
     text = _BRACKETS.sub(" ", unicodedata.normalize("NFKC", title).lower())
+    text = _TAG_PHRASES.sub(" ", text)
     parts = []
     for raw in _SEPARATORS.split(text):
         part = _letters(_TAG_WORDS.sub(" ", _FEATURING.sub("", raw)))
@@ -106,8 +116,10 @@ def norm_key(title: str, channel: str) -> str:
             parts.append(part)
     if not parts:
         return ""
+    if len(parts) > 1:
+        return "|".join(sorted(parts))
     artist = _CHANNEL_SUFFIX.sub("", unicodedata.normalize("NFKC", channel).lower().strip())
-    return "|".join(sorted(parts)) + "@" + _letters(artist).replace(" ", "")
+    return parts[0] + "@" + _letters(artist).replace(" ", "")
 
 
 def _letters(text: str) -> str:
@@ -169,19 +181,20 @@ def collect(
     *,
     per_query: int = 100,
     broaden: bool = False,
+    max_queries: int | None = None,
     runner: SearchRunner = ytdlp_flat_search,
 ) -> int:
     """Run the bucket's queries not yet run and store what passes; returns the new candidates.
 
-    A query counts as run once its results are stored; a failing search raises and leaves its
+    At most ``max_queries`` queries run per call (all of them when ``None``), in list order. A
+    query counts as run once its results are stored; a failing search raises and leaves its
     query to the next call.
     """
     drops = load_drops()
     done = state.queries_run(bucket)
+    todo = [q for q in expand_queries(load_queries(), bucket, broaden=broaden) if q not in done]
     added = 0
-    for query in expand_queries(load_queries(), bucket, broaden=broaden):
-        if query in done:
-            continue
+    for query in todo if max_queries is None else todo[:max_queries]:
         results = search(query, per_query, runner=runner)
         new = state.add_candidates(
             Candidate(
