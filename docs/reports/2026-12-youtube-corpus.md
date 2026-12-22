@@ -67,3 +67,26 @@ Readings:
 The extraction method (Demucs vocals, then basic-pitch) scores about 0.46–0.50 on sung songs. Nine paired
 renderings (pipeline against hand transcription) were made for a listening check: `eval/listen-o1/` in the
 data folder.
+
+### Does the extraction noise reach the picker? (2026-12-23)
+
+The shipped v8 phrase model scored the same passages twice: once with the pipeline's notes, once with the hand
+transcription placed on the pipeline's grid (same chords, key and phrase labels; passages of 4–8 bars from
+songs the default gates keep; 43 passages).
+
+| | Pipeline's notes | Hand transcription |
+|---|---|---|
+| Surprise S, bits per bar: mean | 36.6 | 28.2 |
+| S quartiles | 32.4 / 37.7 / 42.3 | 19.2 / 26.0 / 36.6 |
+| Passages with no onset on an odd sixteenth | 0 of 43 | 14 of 43 |
+| Notes per bar | 5.3 | 5.4 |
+
+- The pipeline's notes score higher in 35 of 43 passages; mean difference +8.4 bits per bar (the model's
+  typical spread, its IQR, is 7.4–9.1).
+- Correlation between the two S values across passages: 0.17.
+- The trainer measures its surprise target only on 8-bar windows with no onset on an odd sixteenth
+  (`phrase_train._windows`). None of the 43 extracted passages qualifies.
+
+Reading: with this extraction, S measured on the corpus would mostly reflect extraction noise, and few or no
+corpus windows would count toward the picker's target (the trainer then falls back to all held-out songs).
+Caveats: 43 passages, a model trained on POP909 only, cold-start scoring of short passages.
