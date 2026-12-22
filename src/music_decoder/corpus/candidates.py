@@ -24,6 +24,7 @@ import yt_dlp  # type: ignore[import-untyped]
 
 from music_decoder.corpus.state import Candidate, State
 from music_decoder.errors import YouTubeError
+from music_decoder.ingest.youtube import BotBlocked, is_block
 
 SearchRunner = Callable[[str, int], list[dict[str, Any]]]
 
@@ -133,12 +134,21 @@ def keep_title(title: str, drops: Sequence[re.Pattern[str]]) -> bool:
     return not any(p.search(title) for p in drops)
 
 
+_SEARCH_REFUSED = ("HTTP Error 403", "HTTP Error 429")  # a search refused, not a lost network
+
+
 def ytdlp_flat_search(query: str, n: int) -> list[dict[str, Any]]:
-    """The first ``n`` YouTube search results for ``query``, without downloading anything."""
+    """The first ``n`` YouTube search results for ``query``, without downloading anything.
+
+    Raises ``BotBlocked`` when YouTube refuses the search (HTTP 403 or 429, a bot check, the
+    rate limit), else ``YouTubeError``.
+    """
     try:
         with yt_dlp.YoutubeDL({"extract_flat": True, "quiet": True}) as ydl:
             info = ydl.extract_info(f"ytsearch{n}:{query}", download=False)
     except yt_dlp.utils.DownloadError as e:
+        if is_block(str(e)) or any(code in str(e) for code in _SEARCH_REFUSED):
+            raise BotBlocked(f"YouTube refused the search for {query!r}: {e}") from e
         raise YouTubeError(f"YouTube search failed for {query!r}: {e}") from e
     return [
         {

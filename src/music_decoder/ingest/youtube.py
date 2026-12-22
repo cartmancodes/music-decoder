@@ -3,7 +3,8 @@
 Audio is downloaded as 'bestaudio', extracted to WAV via the ffmpeg
 post-processor, and cached under <cache_dir>/<video_id>.wav. Cache hits
 short-circuit the download. Browser cookies are sent only when the caller
-names a browser; a "confirm you're not a bot" refusal raises BotBlocked.
+names a browser; a "confirm you're not a bot" refusal or YouTube's session rate limit
+raises BotBlocked.
 """
 
 from __future__ import annotations
@@ -20,10 +21,21 @@ from music_decoder.errors import YouTubeError
 # "Sign in to confirm you're not a bot"; never bare "Sign in to confirm", which also opens
 # "Sign in to confirm your age", the verdict on one age-restricted video
 _BOT_CHECK_PHRASES = ("not a bot", "Sign in to confirm you're", "Sign in to confirm you\u2019re")
+# yt-dlp's words for YouTube's session rate limit: "Video unavailable. This content isn't
+# available, try again later. The current session has been rate-limited by YouTube ..."
+_RATE_LIMIT_PHRASES = ("try again later", "rate-limited by YouTube")
 
 
 class BotBlocked(YouTubeError):
-    """YouTube asked to sign in to prove the client is not a bot."""
+    """YouTube refused this client: it asked to sign in to prove it is not a bot, or it
+    rate-limited the session."""
+
+
+def is_block(message: str) -> bool:
+    """Whether a yt-dlp error is YouTube refusing this client (a bot check or the session rate
+    limit) rather than one video; the rate limit starts "Video unavailable", so callers check
+    this before any per-video wording."""
+    return any(p in message for p in (*_BOT_CHECK_PHRASES, *_RATE_LIMIT_PHRASES))
 
 
 _YT_RE = re.compile(r"^https?://(?:www\.)?(?:youtube\.com/watch\?v=|youtu\.be/)([\w-]{11})")
@@ -88,8 +100,8 @@ def fetch_audio(
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             ydl.download([url])
     except yt_dlp.utils.DownloadError as e:
-        if any(phrase in str(e) for phrase in _BOT_CHECK_PHRASES):
-            raise BotBlocked(f"YouTube asked to confirm this is not a bot: {e}") from e
+        if is_block(str(e)):
+            raise BotBlocked(f"YouTube refused this client (bot check or rate limit): {e}") from e
         raise YouTubeError(f"YouTube download failed: {e}") from e
     if not out_path.exists():
         raise YouTubeError(f"yt-dlp did not produce {out_path}")

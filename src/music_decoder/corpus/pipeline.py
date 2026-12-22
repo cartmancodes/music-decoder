@@ -5,10 +5,11 @@ stopped. A fetch counts an attempt before it starts, so a song whose run was kil
 once more and no song is tried more than ``MAX_ATTEMPTS`` times; a failed song's best-viewed
 duplicate upload takes its place. ``BotBlocked`` from YouTube, or ``SOFT_BLOCK_SEARCHES``
 searches in a row that find nothing, stop the run; the script exits 3 and asks which browser
-and account to use. ``FAILURE_STREAK`` fetches in a row that fail for reasons not the songs'
-own (the network, yt-dlp, the disk) give their attempts back and stop the run with
-``KeepsFailing``, as do ``SOFT_BLOCK_SEARCHES`` searches in a row that all fail; the script
-exits 4. A failed search is never recorded as run, so it runs again.
+and account to use; so do ``SOFT_BLOCK_SEARCHES`` searches in a row that all fail, as a
+refused search can look like any failure, with a message that names the network too.
+``FAILURE_STREAK`` songs in a row that fail to fetch for reasons not their own (the network,
+yt-dlp, the disk) give their attempts back and stop the run with ``KeepsFailing``; the
+script exits 4. A failed search is never recorded as run, so it runs again.
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ from music_decoder.corpus.rating import DAILY_LOOKUPS, new_session, rate
 from music_decoder.corpus.record import write_record
 from music_decoder.corpus.state import MAX_ATTEMPTS, Layout, Row, State, Status
 from music_decoder.errors import YouTubeError
-from music_decoder.ingest.youtube import BotBlocked
+from music_decoder.ingest.youtube import BotBlocked, is_block
 
 log = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ Stop = Literal["target", "exhausted", "blocked", "failing"]
 
 
 class KeepsFailing(RuntimeError):
-    """Fetches or searches keep failing for reasons that are not the songs' own."""
+    """Fetches keep failing for reasons that are not the songs' own."""
 
 
 @dataclass(frozen=True)
@@ -118,9 +119,9 @@ def _order(first: str) -> tuple[str, str]:
 class _Searches:
     """Runs ``candidates.collect`` over a search runner. A failing search counts as finding
     nothing but is left unrecorded, so a later call runs it again. ``SOFT_BLOCK_SEARCHES``
-    searches in a row that fail or find nothing are un-recorded and stop the search:
-    ``KeepsFailing`` when every one of them failed (the network or yt-dlp), else
-    ``BotBlocked`` (YouTube may be blocking this client).
+    searches in a row that fail or find nothing are un-recorded and stop the search with
+    ``BotBlocked``; when every one of them failed, its message names a network fault too, as
+    a refused search and a lost network look alike here.
     """
 
     def __init__(self, state: State, runner: candidates.SearchRunner) -> None:
@@ -165,9 +166,10 @@ class _Searches:
         streak, self._streak = self._streak, []
         self._state.forget_queries((bucket, query) for bucket, query, _ in streak)
         if all(failed for _, _, failed in streak):
-            raise KeepsFailing(
+            raise BotBlocked(
                 f"{SOFT_BLOCK_SEARCHES} searches in a row failed, the last with"
-                f" {type(self._last_error).__name__}: {self._last_error}"
+                f" {type(self._last_error).__name__}: {self._last_error}. YouTube may be"
+                " blocking this client, or the network is down: check the network first"
             )
         raise BotBlocked(
             f"{SOFT_BLOCK_SEARCHES} searches in a row failed or found nothing;"
@@ -196,7 +198,7 @@ def search(
     runner: candidates.SearchRunner = candidates.ytdlp_flat_search,
 ) -> int:
     """Run the bucket's queries not yet run; returns the new candidates. A failed search
-    stays unrecorded; a streak of them raises ``KeepsFailing`` or ``BotBlocked``.
+    stays unrecorded; a streak of them raises ``BotBlocked``.
     """
     return _Searches(state, runner).collect(bucket, broaden=broaden, max_queries=max_queries)
 
@@ -205,7 +207,10 @@ def search(
 
 
 def _per_video(e: Exception) -> bool:
-    """Whether the failure is the video's own verdict: its length, or YouTube withholding it."""
+    """Whether the failure is the video's own verdict: its length, or YouTube withholding it.
+    YouTube refusing the client is never one, though its rate limit reads "Video unavailable"."""
+    if is_block(str(e)):
+        return False
     return isinstance(e, DurationOutOfRange) or any(p in str(e) for p in PER_VIDEO_PHRASES)
 
 

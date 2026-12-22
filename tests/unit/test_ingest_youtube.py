@@ -7,6 +7,7 @@ from music_decoder.ingest.youtube import (
     BotBlocked,
     extract_video_id,
     fetch_audio,
+    is_block,
     is_youtube_url,
 )
 
@@ -143,3 +144,35 @@ def test_an_age_check_is_not_a_bot_block(tmp_path):
             fetch_audio("https://youtu.be/dQw4w9WgXcQ", cache_dir=tmp_path / "yt_cache")
     assert not isinstance(info.value, BotBlocked)
     assert "confirm your age" in str(info.value)
+
+
+RATE_LIMITED = (
+    "ERROR: [youtube] dQw4w9WgXcQ: Video unavailable. This content isn't available, try again"
+    " later. The current session has been rate-limited by YouTube for up to an hour. It is"
+    " recommended to use `-t sleep` to add a delay between video requests"
+)  # yt-dlp 2026.08.19, extractor/youtube/_video.py
+
+
+def test_the_session_rate_limit_is_a_block(tmp_path):
+    """N1: the rate limit starts "Video unavailable" but is YouTube refusing the client."""
+    import yt_dlp
+
+    with mock.patch("yt_dlp.YoutubeDL") as ydl_cls:
+        instance = ydl_cls.return_value.__enter__.return_value
+        instance.download.side_effect = yt_dlp.utils.DownloadError(RATE_LIMITED)
+        with pytest.raises(BotBlocked, match="rate-limited"):
+            fetch_audio("https://youtu.be/dQw4w9WgXcQ", cache_dir=tmp_path / "yt_cache")
+
+
+@pytest.mark.parametrize(
+    ("message", "blocked"),
+    [
+        (RATE_LIMITED, True),
+        ("ERROR: [youtube] x: Sign in to confirm you're not a bot.", True),
+        ("ERROR: [youtube] x: Video unavailable", False),
+        ("ERROR: [youtube] x: Video unavailable. This video is private", False),
+        ("ERROR: [youtube] x: Sign in to confirm your age.", False),
+    ],
+)
+def test_is_block_tells_a_refused_client_from_a_refused_video(message, blocked):
+    assert is_block(message) is blocked

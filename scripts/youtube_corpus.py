@@ -10,9 +10,10 @@ eval-reference scores each note method on Hooktheory sections and writes the bes
 method.json when its mean F reaches 0.5.
 Every subcommand takes --root (default ~/.music-decoder/datasets/youtube-good/) and starts by
 clearing the root's tmp/ folder of what a killed run left behind. Exit code 3: YouTube asked
-to sign in; rerun with --cookies-from-browser once the browser and account are chosen. Exit
-code 4: fetches or searches keep failing for reasons not the songs' own (the network, yt-dlp,
-the disk); fix that and rerun.
+to sign in or rate-limited the client (or every search in a row failed: check the network
+first); rerun with --cookies-from-browser once the browser and account are chosen. Exit
+code 4: fetches keep failing for reasons not the songs' own (the network, yt-dlp, the disk);
+fix that and rerun.
 """
 
 from __future__ import annotations
@@ -48,8 +49,9 @@ log = logging.getLogger("youtube_corpus")
 
 def _blocked(e: BaseException) -> int:
     print(
-        f"stopped: {e}\nYouTube wants a signed-in browser. Say which browser and account to"
-        " use, then rerun with --cookies-from-browser BROWSER[:PROFILE].",
+        f"stopped: {e}\nYouTube wants a signed-in browser (or, if only searches failed, the"
+        " network may be down: check it first). Say which browser and account to use, then"
+        " rerun with --cookies-from-browser BROWSER[:PROFILE].",
         file=sys.stderr,
     )
     return EXIT_BLOCKED

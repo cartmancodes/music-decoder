@@ -360,6 +360,48 @@ def test_an_age_restricted_song_fails_and_revives_its_duplicate(tmp_path: Path) 
     assert st.get("other").status is Status.ANALYZED
 
 
+RATE_LIMITED = (
+    "ERROR: [youtube] x: Video unavailable. This content isn't available, try again later."
+    " The current session has been rate-limited by YouTube for up to an hour."
+)  # yt-dlp 2026.08.19, extractor/youtube/_video.py
+
+
+@pytest.mark.usefixtures("few_queries")
+def test_the_session_rate_limit_stops_the_run_as_a_block(tmp_path: Path) -> None:
+    """N1: through the real download path, the rate limit is a block: the run stops (exit 3)
+    at the first song, whose attempt is given back (R24), instead of failing songs for good."""
+    from unittest import mock
+
+    import yt_dlp
+
+    from music_decoder.corpus import download as corpus_download
+
+    st, lay = _setup(tmp_path)
+    vid = "dQw4w9WgXcQ"  # fetch_audio needs a real-looking id
+    _add(st, vid, views=900_000)
+    fakes = _Fakes()
+
+    def real_download(video_id: str, dest: Path, *, cookies: object = None) -> Path:
+        return corpus_download.download(video_id, dest, cookies=None)
+
+    fakes.download = real_download  # type: ignore[method-assign]
+    with mock.patch("yt_dlp.YoutubeDL") as ydl_cls:
+        ydl = ydl_cls.return_value.__enter__.return_value
+        ydl.download.side_effect = yt_dlp.utils.DownloadError(RATE_LIMITED)
+        report, _ = _run(st, lay, _Searcher(), fakes)
+    assert report.stopped_for == "blocked"
+    assert "rate-limited" in report.message
+    assert report.fetched == 0
+    assert (st.get(vid).status, st.get(vid).attempts) == (Status.PASSED, 0)
+    assert not st.ids_with_status([Status.DOWNLOAD_FAILED, Status.ANALYSIS_FAILED])
+
+
+def test_the_rate_limit_text_is_never_a_video_s_verdict() -> None:
+    """Should it ever arrive as a plain YouTubeError, it counts toward the failure streak."""
+    assert not pipeline._per_video(YouTubeError(f"YouTube download failed: {RATE_LIMITED}"))
+    assert pipeline._per_video(YouTubeError("YouTube download failed: ERROR: x: Video unavailable"))
+
+
 def test_failures_in_a_row_stop_fetching_and_give_their_attempts_back(tmp_path: Path) -> None:
     """I1: an outage or a broken yt-dlp must not fail the queue for good."""
     st, lay = _setup(tmp_path)
@@ -866,23 +908,27 @@ def _offline(query: str) -> list[dict[str, Any]]:
     raise YouTubeError("search failed: Temporary failure in name resolution")
 
 
-def test_searches_failing_in_a_row_stop_as_failing_not_blocked(tmp_path: Path) -> None:
-    """A network outage is not a sign-in request: it stops with KeepsFailing, not BotBlocked."""
+def test_searches_failing_in_a_row_stop_as_a_block_naming_the_network_too(
+    tmp_path: Path,
+) -> None:
+    """N2: a refused search may look like any failure, so an all-failed streak is a block
+    (exit 3), whose message also names a network fault."""
     st, lay = _setup(tmp_path)
     searcher = _Searcher(answer=_offline)
-    with pytest.raises(pipeline.KeepsFailing, match="searches in a row failed"):
+    with pytest.raises(BotBlocked, match="searches in a row failed") as info:
         pipeline.search(st, "world", runner=searcher)
+    assert "network" in str(info.value) and "blocking" in str(info.value)
     assert len(searcher.queries) == pipeline.SOFT_BLOCK_SEARCHES
     assert st.queries_run("world") == set()
 
     report, _ = _run(st, lay, _Searcher(answer=_offline), _Fakes())
-    assert report.stopped_for == "failing"
-    assert "name resolution" in report.message
+    assert report.stopped_for == "blocked"
+    assert "name resolution" in report.message and "network" in report.message
     assert st.queries_run("hindi") == set() and st.queries_run("world") == set()
 
 
 @pytest.mark.usefixtures("few_queries")
-def test_a_failing_streak_across_search_steps_stops_as_failing(
+def test_a_failing_streak_across_search_steps_stops_as_a_block(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     st, lay = _setup(tmp_path)
@@ -890,7 +936,8 @@ def test_a_failing_streak_across_search_steps_stops_as_failing(
     searcher = _Searcher(answer=_offline)
     report, _ = _run(st, lay, searcher, _Fakes())
     assert searcher.queries == ["hindi songs 2001", "hindi songs 2002", "hindi songs 2001"]
-    assert report.stopped_for == "failing"
+    assert report.stopped_for == "blocked"
+    assert st.queries_run("hindi") == set()
 
 
 def test_a_streak_of_failed_and_empty_searches_is_still_a_soft_block(tmp_path: Path) -> None:
@@ -909,7 +956,7 @@ def test_a_streak_of_failed_and_empty_searches_is_still_a_soft_block(tmp_path: P
     assert st.queries_run("world") == set()
 
 
-def test_the_search_subcommand_exits_4_when_searches_keep_failing(
+def test_the_search_subcommand_exits_3_when_searches_keep_failing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     lay = layout(tmp_path / "root")
@@ -919,9 +966,9 @@ def test_the_search_subcommand_exits_4_when_searches_keep_failing(
         return real(state, bucket, broaden=broaden, runner=_Searcher(answer=_offline))
 
     monkeypatch.setattr(pipeline, "search", offline_search)
-    assert _script().main(["search", "--root", str(lay.root), "--bucket", "world"]) == 4
+    assert _script().main(["search", "--root", str(lay.root), "--bucket", "world"]) == 3
     err = capsys.readouterr().err
-    assert "name resolution" in err and "network" in err and "signed-in" not in err
+    assert "name resolution" in err and "network" in err and "--cookies-from-browser" in err
 
 
 # --- the script ----------------------------------------------------------------------------

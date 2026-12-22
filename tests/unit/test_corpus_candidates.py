@@ -20,6 +20,7 @@ from music_decoder.corpus.candidates import (
 )
 from music_decoder.corpus.state import State, Status
 from music_decoder.errors import YouTubeError
+from music_decoder.ingest.youtube import BotBlocked
 
 # ---- norm_key ----
 
@@ -240,6 +241,33 @@ def test_ytdlp_flat_search_wraps_errors(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(cand_mod.yt_dlp, "YoutubeDL", fake)
     with pytest.raises(YouTubeError, match="blocked"):
         ytdlp_flat_search("q", 5)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "ERROR: Unable to download API page: HTTP Error 429: Too Many Requests",
+        "ERROR: Unable to download API page: HTTP Error 403: Forbidden",
+        "ERROR: [youtube] x: Sign in to confirm you're not a bot.",
+        "ERROR: [youtube:search] x: This content isn't available, try again later.",
+    ],
+)
+def test_ytdlp_flat_search_raises_bot_blocked_when_youtube_refuses(
+    monkeypatch: pytest.MonkeyPatch, message: str
+) -> None:
+    """N2: a refused search is a block (exit 3), not a network failure."""
+    fake = _FakeYDL({}, error=cand_mod.yt_dlp.utils.DownloadError(message))
+    monkeypatch.setattr(cand_mod.yt_dlp, "YoutubeDL", fake)
+    with pytest.raises(BotBlocked):
+        ytdlp_flat_search("q", 5)
+
+
+def test_ytdlp_flat_search_leaves_other_failures_unblocked(monkeypatch: pytest.MonkeyPatch) -> None:
+    error = cand_mod.yt_dlp.utils.DownloadError("Unable to download API page: <urlopen error>")
+    monkeypatch.setattr(cand_mod.yt_dlp, "YoutubeDL", _FakeYDL({}, error=error))
+    with pytest.raises(YouTubeError) as info:
+        ytdlp_flat_search("q", 5)
+    assert not isinstance(info.value, BotBlocked)
 
 
 def test_search_cleans_runner_entries() -> None:
