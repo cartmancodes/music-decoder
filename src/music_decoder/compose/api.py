@@ -40,6 +40,7 @@ from music_decoder.compose.scoring import candidate_seeds, phrase_distances, sco
 from music_decoder.compose.shapes import choose_bar_shapes, repair_identity
 from music_decoder.compose.tabtext import render_composition_tab, render_fingerstyle_tab
 from music_decoder.compose.tune import generate_tune
+from music_decoder.compose.tune_stats import load_tune_stats
 from music_decoder.compose.voicings import voiced_pitches, voicings_for
 from music_decoder.errors import CompositionError, InvalidProgressionError, InvalidScaleError
 from music_decoder.synth import render_wav
@@ -787,6 +788,8 @@ def _metadata(
         "melody_engine": opts.melody_engine,
         "melody_pick": opts.melody_pick,
         "phrase_model": phrase_hash,
+        # the tune statistics in use, shipped or MUSIC_DECODER_TUNE_STATS; not in the take hash
+        "tune_stats": dict(load_tune_stats().source),
     }
 
 

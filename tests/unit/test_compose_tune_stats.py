@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from importlib import resources
 
@@ -66,5 +67,17 @@ def test_the_environment_variable_picks_another_stats_file(tmp_path, monkeypatch
     load_tune_stats.cache_clear()
     try:
         assert load_tune_stats().meta["songs"] == 7
+        assert load_tune_stats().source == {
+            "file": str(other.resolve()),
+            "sha256": hashlib.sha256(other.read_bytes()).hexdigest()[:12],
+        }
     finally:
         load_tune_stats.cache_clear()
+
+
+def test_the_shipped_stats_name_their_source():
+    raw = (resources.files("music_decoder.compose") / "data" / "tune_stats.json").read_bytes()
+    assert load_tune_stats().source == {
+        "file": "shipped",
+        "sha256": hashlib.sha256(raw).hexdigest()[:12],
+    }

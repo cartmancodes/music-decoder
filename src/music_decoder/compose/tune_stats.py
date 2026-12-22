@@ -8,10 +8,12 @@ tuples and ints.
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 from importlib import resources
 from pathlib import Path
@@ -52,6 +54,8 @@ class TuneStats:
     notes_per_second: Band
     bands: Mapping[Mode, Mapping[str, Band]]
     meta: Mapping[str, Any]
+    # the file read, for the take record: {"file": "shipped" or its path, "sha256": 12 hex}
+    source: Mapping[str, str] = field(default_factory=dict, compare=False)
 
 
 def pattern_key(pattern: Pattern) -> str:
@@ -106,9 +110,11 @@ def load_tune_stats() -> TuneStats:
     environment variable is set, else the shipped ``compose/data/tune_stats.json``."""
     override = os.environ.get(STATS_ENV)
     if override:
-        text = Path(override).expanduser().read_text(encoding="utf-8")
+        path = Path(override).expanduser().resolve()
+        file, data = str(path), path.read_bytes()
     else:
-        path = resources.files("music_decoder.compose") / "data" / "tune_stats.json"
-        text = path.read_text(encoding="utf-8")
-    raw = cast(dict[str, Any], json.loads(text))
-    return tune_stats_from_dict(raw)
+        shipped = resources.files("music_decoder.compose") / "data" / "tune_stats.json"
+        file, data = "shipped", shipped.read_bytes()
+    raw = cast(dict[str, Any], json.loads(data.decode("utf-8")))
+    source = {"file": file, "sha256": hashlib.sha256(data).hexdigest()[:12]}
+    return dataclasses.replace(tune_stats_from_dict(raw), source=source)
