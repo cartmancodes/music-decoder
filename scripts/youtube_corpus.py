@@ -96,7 +96,15 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     lay = layout(args.root.expanduser())
     lock = _lock(lay.root)
-    if lock is None:
+    try:
+        return _start(args, lay, busy=lock is None)
+    finally:
+        if lock is not None:
+            lock.close()
+
+
+def _start(args: argparse.Namespace, lay: Layout, *, busy: bool) -> int:
+    if busy:
         if args.command in ("fetch", "run", "eval-reference"):
             print(f"another process is working in {lay.root}", file=sys.stderr)
             return 1
@@ -115,8 +123,6 @@ def main(argv: list[str] | None = None) -> int:
         return _blocked(e)
     finally:
         state.close()
-        if lock is not None:
-            lock.close()
 
 
 def _command(args: argparse.Namespace, state: State, lay: Layout) -> int:
