@@ -284,30 +284,40 @@ def fetch_some(
 def _extract_one(
     state: State, layout: Layout, video_id: str, method: NoteMethod, gates: GateConfig
 ) -> tuple[Status, tuple[str, ...]]:
+    """Extract one song. An unreadable analysis fails the song (ANALYSIS_FAILED); a failure
+    after that leaves it ANALYZED, with the exception as the reason, for a later retry.
+    """
     record = layout.songs / f"yt-{video_id}.json"
     try:
         a = load_analysis(layout.analysis / f"{video_id}.npz")
-        song = label_phrases(extract(a, method))
-        result = check(song, a, gates)
     except Exception as e:
-        log.warning("%s: extraction failed: %s: %s", video_id, type(e).__name__, e)
+        log.warning("%s: unreadable analysis: %s: %s", video_id, type(e).__name__, e)
         record.unlink(missing_ok=True)
         _settle(state, video_id, Status.ANALYSIS_FAILED, f"{type(e).__name__}: {e}")
         return Status.ANALYSIS_FAILED, ()
+    try:
+        song = label_phrases(extract(a, method))
+        result = check(song, a, gates)
+        if result.passed:
+            row = state.get(video_id)
+            extra = {
+                "bucket": row.bucket,
+                "views": row.views,
+                "likes": row.likes,
+                "dislikes": row.dislikes,
+                "method": method,
+                "gates": {"measures": result.measures, "config": dataclasses.asdict(gates)},
+            }
+            write_record(record, song, extra)
+    except Exception as e:
+        log.warning("%s: extraction failed: %s: %s", video_id, type(e).__name__, e)
+        record.unlink(missing_ok=True)
+        state.mark(video_id, Status.ANALYZED, f"{type(e).__name__}: {e}")
+        return Status.ANALYZED, ()
     if not result.passed:
         record.unlink(missing_ok=True)
         _settle(state, video_id, Status.GATED_OUT, ",".join(result.reasons))
         return Status.GATED_OUT, result.reasons
-    row = state.get(video_id)
-    extra = {
-        "bucket": row.bucket,
-        "views": row.views,
-        "likes": row.likes,
-        "dislikes": row.dislikes,
-        "method": method,
-        "gates": {"measures": result.measures, "config": dataclasses.asdict(gates)},
-    }
-    write_record(record, song, extra)
     state.mark(video_id, Status.EXTRACTED)
     return Status.EXTRACTED, ()
 
@@ -317,7 +327,8 @@ def extract_all(
 ) -> dict[str, int]:
     """Extract the ANALYZED songs, or with ``only_new=False`` every song with an analysis
     (ANALYZED, EXTRACTED, GATED_OUT) again. Returns how many were ``extracted``,
-    ``gated_out`` and ``failed``, and ``gate:<reason>`` per gate failed.
+    ``gated_out`` and ``failed`` (left ANALYZED or ANALYSIS_FAILED), and ``gate:<reason>``
+    per gate failed.
     """
     wanted = [Status.ANALYZED]
     if not only_new:
@@ -325,7 +336,8 @@ def extract_all(
     out: Counter[str] = Counter(extracted=0, gated_out=0, failed=0)
     for video_id in state.ids_with_status(wanted):
         status, reasons = _extract_one(state, layout, video_id, method, gates)
-        out["failed" if status is Status.ANALYSIS_FAILED else status.value] += 1
+        failed = status in (Status.ANALYZED, Status.ANALYSIS_FAILED)
+        out["failed" if failed else status.value] += 1
         out.update(f"gate:{r}" for r in reasons)
     return dict(out)
 
@@ -361,7 +373,9 @@ def run(
 
     Search runs while fewer than ``COLLECT_AHEAD`` candidates wait, from the bucket
     ``pick_bucket`` names (the other when that one's queries are all run). When every step
-    waits on a daily cap or a rate limit the run sleeps, at most ``IDLE_S`` at a time.
+    waits on a daily cap or a rate limit the run sleeps, at most ``IDLE_S`` at a time. Songs
+    left ANALYZED (by a killed run or a failed extraction) are extracted at the start and
+    again before the run stops for want of work.
     """
     searches = _Searches(state, runner)
     session = session or new_session()
@@ -372,6 +386,11 @@ def run(
         extracted = _n(state.counts(), Status.EXTRACTED)
         return RunReport(extracted, collected, rated, fetched, why, message)
 
+    def extract_left() -> int:
+        """Extract songs an earlier run or a failed extraction left ANALYZED."""
+        return extract_all(state, layout, method=method, gates=gates, only_new=True)["extracted"]
+
+    extract_left()
     try:
         while True:
             counts = state.counts()
@@ -405,6 +424,8 @@ def run(
                 continue
             if not plans and _n(state.counts(), Status.CANDIDATE) == 0:
                 if not any(state.next_to_fetch(b, 1) for b in BUCKETS):
+                    if extract_left():
+                        continue
                     return report("exhausted")
             sleep(min(IDLE_S, _to_next_day(clock())))
     except BotBlocked as e:

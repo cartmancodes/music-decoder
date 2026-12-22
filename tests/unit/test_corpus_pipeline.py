@@ -356,6 +356,35 @@ def test_a_missing_analysis_fails_the_song_not_the_run(tmp_path: Path) -> None:
     assert (st.get("gone").reason or "").startswith("FileNotFoundError")
 
 
+def test_a_song_that_fails_to_extract_stays_analyzed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R27: the analysis is fine, so the song keeps it and a later extract retries it."""
+    st, lay = _setup(tmp_path)
+    _analyzed(st, lay, "a")
+    st.add_candidates([Candidate("other", "hindi", "T", "C", 200.0, "q", "a")])
+    st.mark("other", Status.DUPLICATE)
+    pipeline.extract_all(st, lay, method="contour", gates=DEFAULT_GATES, only_new=True)
+    assert (lay.songs / "yt-a.json").exists()
+
+    def broken(a: Analysis, method: str) -> Any:
+        raise ValueError("no grid")
+
+    monkeypatch.setattr(pipeline, "extract", broken)
+    counts = pipeline.extract_all(st, lay, method="contour", gates=DEFAULT_GATES, only_new=False)
+    assert counts["failed"] == 1
+    row = st.get("a")
+    assert (row.status, row.reason) == (Status.ANALYZED, "ValueError: no grid")
+    assert st.get("other").status is Status.DUPLICATE
+    assert (lay.analysis / "a.npz").exists()
+    assert not (lay.songs / "yt-a.json").exists()
+
+    monkeypatch.undo()
+    counts = pipeline.extract_all(st, lay, method="contour", gates=DEFAULT_GATES, only_new=True)
+    assert counts["extracted"] == 1
+    assert (st.get("a").status, st.get("a").reason) == (Status.EXTRACTED, None)
+
+
 # --- pick_bucket, method, status ---------------------------------------------------------------
 
 
@@ -496,6 +525,39 @@ def test_run_broadens_hindi_then_stops_when_everything_is_used_up(tmp_path: Path
     hindi = ["hindi songs 2001", "hindi songs 2002", "hindi songs 1999"]
     assert sorted(searcher.queries) == sorted([*hindi, "world songs 2001", "world songs 2002"])
     assert report.extracted == 5
+
+
+@pytest.mark.usefixtures("few_queries")
+def test_run_extracts_a_song_an_earlier_run_left_analyzed(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    _analyzed(st, lay, "left")
+    searcher = _Searcher()
+    report, _ = _run(st, lay, searcher, _Fakes(), target=1)
+    assert report.stopped_for == "target"
+    assert st.get("left").status is Status.EXTRACTED
+    assert searcher.queries == []
+
+
+@pytest.mark.usefixtures("few_queries")
+def test_run_retries_a_failed_extraction_before_it_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    st, lay = _setup(tmp_path)
+    write = pipeline.write_record
+    calls: list[str] = []
+
+    def flaky(path: Path, song: Any, extra: Any) -> None:
+        calls.append(path.name)
+        if len(calls) == 1:
+            raise OSError("disk full")
+        write(path, song, extra)
+
+    monkeypatch.setattr(pipeline, "write_record", flaky)
+    report, _ = _run(st, lay, _Searcher(per=1), _Fakes(), target=100)
+    assert report.stopped_for == "exhausted"
+    assert report.extracted == 5
+    assert calls.count(calls[0]) == 2
+    assert st.get(calls[0][3:-5]).status is Status.EXTRACTED
 
 
 @pytest.mark.usefixtures("few_queries")
