@@ -174,3 +174,15 @@ def test_drop_attempt_gives_an_attempt_back(tmp_path: Path) -> None:
     assert st.get("v").attempts == 0
     st.drop_attempt("v")
     assert st.get("v").attempts == 0
+
+
+def test_passed_and_tried_lists_passed_videos_fetched_before(tmp_path: Path) -> None:
+    st = State.open(tmp_path / "s.sqlite")
+    for vid in ("never", "once", "twice", "done"):
+        _passed(st, vid, 10, norm_key=vid)
+    st.bump_attempts("once")
+    st.bump_attempts("twice")
+    st.bump_attempts("twice")
+    st.bump_attempts("done")
+    st.mark("done", Status.ANALYZED)
+    assert st.passed_and_tried() == [("once", 1), ("twice", 2)]

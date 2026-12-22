@@ -287,6 +287,58 @@ def _fetch_all(st: State, lay: Layout, download: Callable[..., Path]) -> dict[st
     )
 
 
+def test_a_song_killed_on_both_attempts_fails_and_revives_its_duplicate(tmp_path: Path) -> None:
+    """M1: two kills used to leave the song PASSED for ever, its duplicate never revived."""
+    st, lay = _setup(tmp_path)
+    _add(st, "a", key="song", views=900_000)
+    _add(st, "b", key="song", views=500_000)
+    assert st.next_to_fetch("hindi", 5) == ["a"]
+    st.bump_attempts("a")  # killed on the first attempt
+    st.bump_attempts("a")  # and on the second
+    assert st.next_to_fetch("hindi", 5) == []
+    fakes = _Fakes()
+    assert _fetch_all(st, lay, fakes.download) == {"analyzed": 1}
+    assert (st.get("a").status, st.get("a").reason) == (Status.DOWNLOAD_FAILED, "interrupted")
+    assert fakes.downloads == ["b"]
+    assert st.get("b").status is Status.ANALYZED
+
+
+def test_a_song_killed_after_its_analysis_was_saved_is_not_downloaded_again(
+    tmp_path: Path,
+) -> None:
+    st, lay = _setup(tmp_path)
+    _add(st, "a")
+    st.bump_attempts("a")
+    save_analysis(_analysis("a"), lay.analysis / "a.npz")  # killed before it was marked
+    _add(st, "torn")
+    st.bump_attempts("torn")
+    st.bump_attempts("torn")
+    (lay.analysis / "torn.npz").write_bytes(b"half written")
+    fakes = _Fakes()
+    assert _fetch_all(st, lay, fakes.download) == {}
+    assert fakes.downloads == []
+    assert st.get("a").status is Status.ANALYZED
+    assert st.get("torn").status is Status.DOWNLOAD_FAILED
+
+
+@pytest.mark.usefixtures("few_queries")
+def test_run_settles_a_song_killed_twice_before_anything_else(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    _add(st, "a", key="song", views=900_000)
+    _add(st, "b", key="song", views=500_000, status=Status.DUPLICATE)
+    st.bump_attempts("a")
+    st.bump_attempts("a")
+    _add(st, "c", bucket="world")  # balances the buckets, so hindi is fetched next
+    st.bump_attempts("c")
+    save_analysis(_analysis("c"), lay.analysis / "c.npz")
+    fakes = _Fakes()
+    report, _ = _run(st, lay, _Searcher(), fakes, target=2)
+    assert report.stopped_for == "target"
+    assert st.get("a").status is Status.DOWNLOAD_FAILED
+    assert st.get("b").status is Status.EXTRACTED and st.get("c").status is Status.EXTRACTED
+    assert fakes.downloads == ["b"]
+
+
 def test_failures_in_a_row_stop_fetching_and_give_their_attempts_back(tmp_path: Path) -> None:
     """I1: an outage or a broken yt-dlp must not fail the queue for good."""
     st, lay = _setup(tmp_path)

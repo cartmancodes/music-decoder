@@ -282,6 +282,28 @@ def fetch_one(
     return Status.ANALYZED
 
 
+def settle_interrupted(state: State, layout: Layout) -> int:
+    """Settle the songs a killed run left PASSED in the middle of a fetch: ANALYZED when their
+    analysis was saved and loads, else, once out of attempts, DOWNLOAD_FAILED with the reason
+    ``interrupted``, which revives a duplicate upload. Returns how many were settled.
+    """
+    settled = 0
+    for video_id, attempts in state.passed_and_tried():
+        path = layout.analysis / f"{video_id}.npz"
+        try:
+            load_analysis(path)
+        except Exception:
+            if attempts < MAX_ATTEMPTS:
+                continue
+            log.info("%s: killed on its last attempt", video_id)
+            _settle(state, video_id, Status.DOWNLOAD_FAILED, "interrupted")
+        else:
+            log.info("%s: its analysis was saved before the kill", video_id)
+            state.mark(video_id, Status.ANALYZED)
+        settled += 1
+    return settled
+
+
 def _settle(state: State, video_id: str, status: Status, reason: str | None = None) -> None:
     """Mark the video; a song lost to a failure or a gate gets its best duplicate back."""
     state.mark(video_id, status, reason)
@@ -350,9 +372,10 @@ def fetch_some(
     download: Download = download,
     analyze: Analyze = analyze,
 ) -> dict[str, int]:
-    """Fetch up to ``limit`` songs (attempts); returns how many ended in each status.
-    Raises ``KeepsFailing`` after ``FAILURE_STREAK`` failures in a row.
+    """Fetch up to ``limit`` songs (attempts), after ``settle_interrupted``; returns how many
+    ended in each status. Raises ``KeepsFailing`` after ``FAILURE_STREAK`` failures in a row.
     """
+    settle_interrupted(state, layout)
     pacer = _Pacer(sleep, rng or random.Random())
     streak = FailureStreak(state)
     out: Counter[str] = Counter()
@@ -470,7 +493,8 @@ def run(
     ``pick_bucket`` names (the other when that one's queries are all run). When every step
     waits on a daily cap or a rate limit the run sleeps, at most ``IDLE_S`` at a time. Songs
     left ANALYZED (by a killed run or a failed extraction) are extracted at the start and
-    again before the run stops for want of work.
+    again before the run stops for want of work; songs a killed run left mid-fetch are
+    settled first (``settle_interrupted``).
     """
     searches = _Searches(state, runner)
     streak = FailureStreak(state)
@@ -486,6 +510,7 @@ def run(
         """Extract songs an earlier run or a failed extraction left ANALYZED."""
         return extract_all(state, layout, method=method, gates=gates, only_new=True)["extracted"]
 
+    settle_interrupted(state, layout)
     extract_left()
     try:
         while True:

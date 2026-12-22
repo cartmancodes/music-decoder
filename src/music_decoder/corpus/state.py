@@ -225,6 +225,15 @@ class State:
         """Give back an attempt that was not the video's fault (never below zero)."""
         self._update(video_id, "attempts = MAX(attempts - 1, 0)", ())
 
+    def passed_and_tried(self) -> list[tuple[str, int]]:
+        """``(video_id, attempts)`` of the PASSED videos fetched at least once, by id."""
+        cur = self._conn.execute(
+            "SELECT video_id, attempts FROM videos WHERE status = ? AND attempts > 0"
+            " ORDER BY video_id",
+            (Status.PASSED.value,),
+        )
+        return [(str(v), int(n)) for v, n in cur]
+
     def next_to_fetch(self, bucket: str, limit: int) -> list[str]:
         """The bucket's passed videos to fetch next, most viewed first.
 
