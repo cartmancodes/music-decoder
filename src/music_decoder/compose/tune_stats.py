@@ -9,10 +9,12 @@ tuples and ints.
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 from importlib import resources
+from pathlib import Path
 from typing import Any, Literal, cast, get_args
 
 from music_decoder.compose.tune_metrics import Band, Mode
@@ -21,6 +23,7 @@ Pattern = tuple[int, ...]  # eighth slots with an onset, ascending, never empty
 MetricClass = Literal["strong", "beat", "off"]  # slots 0,4 / 2,6 / odd
 Role = Literal["open", "body", "cadence"]
 START = 99  # "previous move" of a chain's first move
+STATS_ENV = "MUSIC_DECODER_TUNE_STATS"  # a statistics file to use instead of the shipped one
 
 ROLES: tuple[Role, ...] = get_args(Role)
 METRIC_CLASSES: tuple[MetricClass, ...] = get_args(MetricClass)
@@ -99,7 +102,13 @@ def tune_stats_from_dict(raw: Mapping[str, Any]) -> TuneStats:
 
 @cache
 def load_tune_stats() -> TuneStats:
-    """The shipped statistics, read once from ``compose/data/tune_stats.json``."""
-    path = resources.files("music_decoder.compose") / "data" / "tune_stats.json"
-    raw = cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
+    """The statistics, read once: the file named by ``MUSIC_DECODER_TUNE_STATS`` when that
+    environment variable is set, else the shipped ``compose/data/tune_stats.json``."""
+    override = os.environ.get(STATS_ENV)
+    if override:
+        text = Path(override).expanduser().read_text(encoding="utf-8")
+    else:
+        path = resources.files("music_decoder.compose") / "data" / "tune_stats.json"
+        text = path.read_text(encoding="utf-8")
+    raw = cast(dict[str, Any], json.loads(text))
     return tune_stats_from_dict(raw)

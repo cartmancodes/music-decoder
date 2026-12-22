@@ -2,13 +2,16 @@
 
     python scripts/build_tune_stats.py \
         --pop909 ~/.music-decoder/datasets/pop909-hsa/POP909 \
-        --out src/music_decoder/compose/data/tune_stats.json [--pilot FILE...]
+        --out src/music_decoder/compose/data/tune_stats.json [--pilot FILE...] \
+        [--youtube ~/.music-decoder/datasets/youtube-good/songs]
 
 ``--pop909`` is the ``POP909`` folder of the hierarchical-structure release
 (one folder per song). Only the derived statistics are written. ``--pilot``
 takes one or more JSON-lines files of vocal lines (``spikes/preference-pilot/
 extract_vocal_lines.py``): their ``pilot_stats`` are stored under ``"pilot"``
-and, from 100 songs on, merged into the pitch statistics.
+and, from 100 songs on, merged into the pitch statistics. ``--youtube`` adds the
+corpus's song records to the songs counted; such a file is not shipped: write it outside
+the package and point ``MUSIC_DECODER_TUNE_STATS`` at it.
 """
 
 from __future__ import annotations
@@ -17,8 +20,10 @@ import argparse
 import json
 from pathlib import Path
 
+from music_decoder.compose.phrase_train import youtube_source
 from music_decoder.compose.tune_corpus import Song, build_stats, pilot_stats, read_song
 from music_decoder.compose.tune_metrics import FEATURES
+from music_decoder.corpus.record import read_records
 
 
 def main() -> None:
@@ -26,7 +31,11 @@ def main() -> None:
     parser.add_argument("--pop909", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--pilot", type=Path, nargs="+")
+    parser.add_argument("--youtube", type=Path, metavar="SONGS_DIR", help="corpus song records")
     args = parser.parse_args()
+    extra = read_records(args.youtube.expanduser()) if args.youtube is not None else {}
+    if args.youtube is not None and not extra:
+        parser.error(f"no song records in {args.youtube}")
 
     folders = sorted(p for p in args.pop909.expanduser().iterdir() if p.is_dir())
     songs: list[Song] = []
@@ -37,6 +46,7 @@ def main() -> None:
             skipped.append(folder.name)
         else:
             songs.append(song)
+    songs += extra.values()
     pilot = None
     if args.pilot:
         lines = [
@@ -47,6 +57,9 @@ def main() -> None:
         ]
         pilot = pilot_stats(lines)
     stats = build_stats(songs, pilot)
+    pilot_merged = len(stats["meta"]["sources"]) > 1
+    if extra:
+        stats["meta"]["sources"].append(youtube_source(len(extra)))
 
     out = args.out.expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -67,7 +80,7 @@ def main() -> None:
                 b = bands[feature]
                 print(f"  {feature:<18} {b['low']:8.3f} {b['mid']:8.3f} {b['high']:8.3f}")
     if pilot is not None:
-        print(f"pilot: {pilot['songs']} songs, merged: {len(stats['meta']['sources']) > 1}")
+        print(f"pilot: {pilot['songs']} songs, merged: {pilot_merged}")
     print(f"wrote {out}")
 
 

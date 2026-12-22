@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from functools import cache
@@ -28,7 +29,9 @@ from music_decoder.compose.phrase_tokens import (
 )
 
 WEIGHTS_PATH = Path(__file__).parent / "data" / "phrase_model.npz"
+WEIGHTS_ENV = "MUSIC_DECODER_PHRASE_MODEL"  # a weights file to use instead of WEIGHTS_PATH
 _PREFIX = "w."
+ALL_HELD_OUT = "all held-out songs"
 
 
 class PhraseModelError(RuntimeError):
@@ -48,6 +51,7 @@ class PhraseMeta:
     figure_length: int
     temperature: float
     nucleus: float
+    aim: str = ALL_HELD_OUT  # whose windows set ``surprise``; old files lack it
 
     @property
     def vocab(self) -> int:
@@ -274,8 +278,12 @@ _CACHE: dict[Path, PhraseModel] = {}
 
 
 def load_phrase_model(path: Path | None = None) -> PhraseModel:
-    """Load (once per path) the weights file; PhraseModelError names the path on failure."""
-    path = Path(path or WEIGHTS_PATH).resolve()
+    """Load (once per path) the weights file; PhraseModelError names the path on failure.
+
+    With no ``path``, the file named by the ``MUSIC_DECODER_PHRASE_MODEL`` environment
+    variable is loaded when it is set, else the shipped weights.
+    """
+    path = Path(path or os.environ.get(WEIGHTS_ENV) or WEIGHTS_PATH).expanduser().resolve()
     if path in _CACHE:
         return _CACHE[path]
     if not path.is_file():

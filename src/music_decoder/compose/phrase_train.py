@@ -1,9 +1,12 @@
-"""Train the phrase model on POP909 and save the weights file (torch needed)."""
+"""Train the phrase model on POP909 (and optionally more songs) and save the weights file.
+
+torch is needed.
+"""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -11,7 +14,13 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
-from music_decoder.compose.phrase_model import PhraseMeta, init_arrays, make_net, save_phrase_model
+from music_decoder.compose.phrase_model import (
+    ALL_HELD_OUT,
+    PhraseMeta,
+    init_arrays,
+    make_net,
+    save_phrase_model,
+)
 from music_decoder.compose.phrase_tokens import (
     CONDITION_KEYS,
     CONTEXT_SLOTS,
@@ -37,6 +46,8 @@ SOURCES = [
     "cleaned release pop909-hsa by Shuqi Dai"
 ]
 LICENCE = "MIT"
+YOUTUBE_LICENCE = "POP909: MIT; YouTube-derived melodies: not redistributed"
+MIN_AIMED_WINDOWS = 30  # fewer aimed held-out windows in a mode: that mode uses all of them
 
 Span = tuple[npt.NDArray[np.int64], dict[str, npt.NDArray[np.int64]]]
 
@@ -72,7 +83,16 @@ def pitch_range(values: npt.NDArray[np.int64], cover: float = COVER) -> tuple[in
     return int(vals[i]), int(vals[i + need - 1])
 
 
-def _songs(root: Path) -> dict[str, Song]:
+def youtube_source(n_songs: int) -> str:
+    """The sources line for ``n_songs`` corpus songs."""
+    return (
+        "YouTube songs passing the good-song bar (>=100:1 likes:dislikes, >=50,000 views, "
+        f"Return YouTube Dislike), melodies extracted locally; {n_songs} songs"
+    )
+
+
+def pop909_songs(root: Path) -> dict[str, Song]:
+    """POP909's songs with notes, by folder name."""
     out = {}
     for d in sorted(p for p in Path(root).iterdir() if p.is_dir()):
         song = read_song(d)
@@ -189,6 +209,37 @@ def _train(
     return net
 
 
+def _surprise(
+    windows: Sequence[tuple[str, bool, float]], aimed: bool
+) -> tuple[dict[str, tuple[float, float]], str]:
+    """(mode -> (median, IQR) of bits per bar, what set them) from (mode, aimed, bits) windows.
+
+    With ``aimed``, a mode with fewer than MIN_AIMED_WINDOWS aimed windows uses all of its
+    windows, and the description names it.
+    """
+    surprise, fell_back = {}, []
+    for mode in ("major", "minor"):
+        every = [bits for m, _, bits in windows if m == mode]
+        chosen = [bits for m, hit, bits in windows if m == mode and hit]
+        if aimed and len(chosen) < MIN_AIMED_WINDOWS and every:
+            chosen = every
+            fell_back.append(mode)
+        if chosen:
+            surprise[mode] = (
+                float(np.median(chosen)),
+                float(np.subtract(*np.percentile(chosen, [75, 25]))),
+            )
+    if not aimed:
+        return surprise, ALL_HELD_OUT
+    note = "aimed held-out songs"
+    if fell_back:
+        note += (
+            f"; {ALL_HELD_OUT} for {' and '.join(fell_back)}"
+            f" (fewer than {MIN_AIMED_WINDOWS} aimed windows)"
+        )
+    return surprise, note
+
+
 def build(
     root: Path,
     out: Path,
@@ -201,11 +252,47 @@ def build(
     figure_length: int,
     device: str | None = None,
 ) -> PhraseMeta:
-    """Split, measure the pitch range, train, measure, and save the weights file."""
+    """Train on POP909's songs (see :func:`build_songs`)."""
+    return build_songs(
+        pop909_songs(root),
+        out,
+        aim=None,
+        sources=SOURCES,
+        licence=LICENCE,
+        arch=arch,
+        steps=steps,
+        seed=seed,
+        temperature=temperature,
+        nucleus=nucleus,
+        figure_length=figure_length,
+        device=device,
+    )
+
+
+def build_songs(
+    songs: Mapping[str, Song],
+    out: Path,
+    *,
+    aim: Callable[[str], bool] | None,
+    sources: Sequence[str],
+    licence: str,
+    arch: Mapping[str, int],
+    steps: int,
+    seed: int,
+    temperature: float,
+    nucleus: float,
+    figure_length: int,
+    device: str | None = None,
+) -> PhraseMeta:
+    """Split, measure the pitch range, train, measure, and save the weights file.
+
+    The surprise target comes from the held-out songs whose name ``aim`` accepts (all
+    held-out songs when ``aim`` is None); see :func:`_surprise` for a mode with too few.
+    """
     import torch
 
     dev = torch.device(device or ("mps" if torch.backends.mps.is_available() else "cpu"))
-    songs = _songs(root)
+    songs = {n: s for n, s in songs.items() if s.notes}
     parts = split(sorted(songs), SPLIT_SEED)
     lo, hi = pitch_range(np.concatenate([song_relative_pitches(songs[n]) for n in parts["train"]]))
     vocab = hi - lo + 2
@@ -215,18 +302,15 @@ def build(
     held = [x for n in parts["heldout"] for x in _spans(pieces[n], overlap=False)] or valid
     net = _train(dict(arch), train, valid, vocab, steps, seed, dev)
     heldout_bits, _ = _bits(net, held, vocab, dev)
-    by_mode: dict[str, list[float]] = {"major": [], "minor": []}
+    scored: list[tuple[str, bool, float]] = []  # (mode, aimed, bits per bar) per window
     for n in parts["heldout"]:
         wins = _windows(pieces[n])
         if wins:
             _, each = _bits(net, [w for _, w in wins], vocab, dev)
+            hit = aim is None or aim(n)
             for (_, (_, cond)), bits in zip(wins, each, strict=True):
-                by_mode["minor" if cond["mode"][0] else "major"].append(bits)
-    surprise = {
-        m: (float(np.median(v)), float(np.subtract(*np.percentile(v, [75, 25]))))
-        for m, v in by_mode.items()
-        if v
-    }
+                scored.append(("minor" if cond["mode"][0] else "major", hit, bits))
+    surprise, aim_note = _surprise(scored, aimed=aim is not None)
     figures = np.concatenate(
         [
             figure_hashes(
@@ -236,8 +320,8 @@ def build(
         ]
     )
     meta = PhraseMeta(
-        sources=list(SOURCES),
-        licence=LICENCE,
+        sources=list(sources),
+        licence=licence,
         split_seed=SPLIT_SEED,
         pitch_lo=lo,
         pitch_hi=hi,
@@ -247,6 +331,7 @@ def build(
         figure_length=figure_length,
         temperature=temperature,
         nucleus=nucleus,
+        aim=aim_note,
     )
     arrays = {k: v.detach().cpu().float().numpy() for k, v in net.state_dict().items()}
     save_phrase_model(Path(out), arrays, meta, figures)
