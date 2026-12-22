@@ -1,0 +1,58 @@
+# YouTube good-songs corpus: run report
+
+Numbers only; no song data. Plan: `docs/superpowers/plans/2026-12-22-youtube-good-songs-picker.md`.
+
+## O1 Reference check (2026-12-22/23): gate not met
+
+`eval-reference --n 200` on Hooktheory TEST sections (measurement only, CC BY-NC-SA). Branch head f2f6cbb.
+
+| | |
+|---|---|
+| Sections sampled / videos | 200 / 183 |
+| Videos analysed | 102 |
+| Refused with HTTP 403 | 40 |
+| Unavailable, private or removed | 32 |
+| Outside 120–420 s, other | 9 |
+| Sections scored | 109 |
+| Wall time | 3 h 44 min, about 131 s per analysed song including download and pacing |
+
+Mean note F (onset within a sixteenth, pitch within 50 cents, offsets ignored):
+
+| Method | F | Precision | Recall | Notes found per reference note (median) |
+|---|---|---|---|---|
+| basic-pitch | 0.382 | 0.428 | 0.384 | 0.88 |
+| contour | 0.206 | 0.344 | 0.175 | 0.23 |
+
+Gate: best mean F ≥ 0.5. Result 0.382, so `method.json` was not written and the pilot (O2) has not started.
+
+### Why (re-scored from the cached analyses, basic-pitch)
+
+| Condition relaxed, one at a time | Mean F |
+|---|---|
+| None (the gate's measure) | 0.382 |
+| Onsets only, pitch ignored | 0.553 |
+| Pitch class only (any octave) | 0.407 |
+| Onset within an eighth | 0.438 |
+| Best time shift per section (71 of 109 are best at no shift) | 0.430 |
+| Best transposition per section (99 of 109 are best at none) | 0.419 |
+| Raw basic-pitch notes before the grid and clean-up, pitch class | 0.379 |
+
+| Split | Sections | Mean F |
+|---|---|---|
+| Voiced share of the vocal stem under 0.2 | 63 | 0.292 |
+| Voiced share 0.2–0.5 | 35 | 0.511 |
+| Voiced share 0.5–0.8 | 11 | 0.485 |
+| Grid at the reference tempo | 88 | 0.412 |
+| Grid at half the reference tempo | 14 | 0.191 |
+| Song kept by the default gates (59 of 102 songs) | 63 | 0.457 |
+| Song dropped by the default gates | 46 | 0.279 |
+| Kept by the gates and grid at the reference tempo | 55 | 0.478 |
+| Reference tempo and voiced share ≥ 0.2 | 39 | 0.526 |
+
+Readings:
+- Alignment and key are not the cause.
+- The grid and clean-up step does not lose accuracy against the raw transcription.
+- More than half the sampled sections have little or no singing in the vocal stem (instrumental leads, game
+  music, a choir, rap); the pipeline extracts sung melody only.
+- The default gates keep some of those songs: accuracy on kept songs is 0.457, still under 0.5.
+- The contour method finds about a quarter of the notes and passes the gates on 9 of 102 songs.
