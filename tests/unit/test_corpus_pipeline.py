@@ -655,6 +655,21 @@ def test_the_script_exits_3_when_youtube_blocks(
     assert "--cookies-from-browser" in capsys.readouterr().err
 
 
+def test_the_run_subcommand_exits_3_when_youtube_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The run path returns a blocked report instead of raising; it still exits 3."""
+    lay = layout(tmp_path / "root")
+
+    def blocked(*args: object, **kw: object) -> pipeline.RunReport:
+        return pipeline.RunReport(0, 0, 0, 1, "blocked", "Sign in to confirm you're not a bot")
+
+    monkeypatch.setattr(pipeline, "run", blocked)
+    assert _script().main(["run", "--root", str(lay.root)]) == 3
+    err = capsys.readouterr().err
+    assert "--cookies-from-browser" in err and "not a bot" in err
+
+
 def test_the_script_sweeps_tmp_at_every_start(tmp_path: Path) -> None:
     lay = layout(tmp_path / "root")
     (lay.tmp / "x").mkdir()
