@@ -69,7 +69,7 @@ Stop = Literal["target", "exhausted", "blocked", "failing"]
 
 
 class KeepsFailing(RuntimeError):
-    """Fetches keep failing for reasons that are not the songs' own."""
+    """Fetches or searches keep failing for reasons that are not the songs' own."""
 
 
 @dataclass(frozen=True)
