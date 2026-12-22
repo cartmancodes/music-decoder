@@ -16,8 +16,9 @@ import dataclasses
 import json
 import os
 import sys
+import tempfile
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -190,8 +191,43 @@ def _chord_row(seg: ChordSegment) -> ChordRow:
     return (float(seg.start_s), float(seg.end_s), root, str(seg.quality))
 
 
-def analyze(wav: Path, video_id: str, *, steps: AnalysisSteps = DEFAULT_STEPS) -> Analysis:
-    """Analyse one song's audio file; raises :class:`BeatTrackingError` when no beats are found."""
+@contextlib.contextmanager
+def _temp_files_in(folder: Path | None) -> Iterator[None]:
+    """Point Python's temp folder at ``folder`` for the block, then put the old one back.
+
+    Every temp file the steps write (the decoded input, the stems handed to madmom, the key
+    CNN and basic-pitch) goes through ``tempfile``, so a killed process leaves them in the
+    song's own folder, where the start-up sweep finds them. Process-wide: one analysis at a
+    time per process.
+    """
+    if folder is None:
+        yield
+        return
+    previous = tempfile.tempdir
+    tempfile.tempdir = str(folder)
+    try:
+        yield
+    finally:
+        tempfile.tempdir = previous
+
+
+def analyze(
+    wav: Path,
+    video_id: str,
+    *,
+    steps: AnalysisSteps = DEFAULT_STEPS,
+    tmp_dir: Path | None = None,
+) -> Analysis:
+    """Analyse one song's audio file; raises :class:`BeatTrackingError` when no beats are found.
+
+    With ``tmp_dir`` (the song's folder under the data root's ``tmp/``) every temp file of the
+    analysis is written there instead of the system temp folder.
+    """
+    with _temp_files_in(tmp_dir):
+        return _analyze(wav, video_id, steps)
+
+
+def _analyze(wav: Path, video_id: str, steps: AnalysisSteps) -> Analysis:
     from music_decoder.ingest.audio_file import load_audio_file
 
     loaded = load_audio_file(wav)
@@ -250,8 +286,12 @@ def save_analysis(a: Analysis, path: Path) -> None:
         "chord_roots": np.asarray([c[2] for c in a.chords], dtype=np.int8),
     }
     part = path.with_name(path.name + ".part")
-    with part.open("wb") as f:  # a file object keeps savez from appending ".npz"
-        np.savez_compressed(f, **arrays)
+    try:
+        with part.open("wb") as f:  # a file object keeps savez from appending ".npz"
+            np.savez_compressed(f, **arrays)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
     os.replace(part, path)
 
 
