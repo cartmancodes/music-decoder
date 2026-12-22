@@ -25,6 +25,7 @@ dependencies = [
   "pyyaml>=6.0",
   "click>=8.1",
   "yt-dlp>=2026.8.19",
+  "requests>=2.31",
   "soundfile>=0.12",
   "pyloudnorm>=0.1.1",
   "torch>=2.2",
@@ -38,6 +39,7 @@ dev = [
   "ruff>=0.5",
   "mypy>=1.10",
   "types-PyYAML",
+  "types-requests",
 ]
 ml = [
   "audiobox_aesthetics==0.0.4",
