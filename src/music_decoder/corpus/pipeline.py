@@ -55,7 +55,7 @@ COLLECT_SLICE = 5  # queries per search step of the run
 RATE_SLICE = 500  # lookups per rating step of the run
 MIN_GAP_S, MAX_GAP_S = 5.0, 30.0  # random wait between two downloads
 SOFT_BLOCK_SEARCHES = 10
-FAILURE_STREAK = 5  # 5 failed fetches in a row: the network, yt-dlp or the disk, not 5 bad songs
+FAILURE_STREAK = 5  # 5 songs in a row failing to fetch: the network, yt-dlp or the disk
 # yt-dlp's words for a video YouTube withholds: the video's verdict, not the client's
 PER_VIDEO_PHRASES = ("Video unavailable", "Private video", "This video has been removed")
 IDLE_S = 900.0  # wait when every step waits on a daily cap or a rate limit
@@ -205,9 +205,10 @@ def _per_video(e: Exception) -> bool:
 
 
 class FailureStreak:
-    """Fetches failed in a row. The ``FAILURE_STREAK``-th gives every one of them its attempt
-    back, leaves the songs PASSED and raises ``KeepsFailing``. A success clears the streak; a
-    video's own verdict (``_per_video``) neither counts nor clears it.
+    """Fetches failed in a row. When they span ``FAILURE_STREAK`` songs (a song retried at once
+    counts once, so one song that always fails cannot trip it), every one of them gets its
+    attempt back, the songs are left PASSED and ``KeepsFailing`` is raised. A success clears
+    the streak; a video's own verdict (``_per_video``) neither counts nor clears it.
     """
 
     def __init__(self, state: State) -> None:
@@ -221,7 +222,7 @@ class FailureStreak:
         if _per_video(e):
             return
         self._ids.append(video_id)
-        if len(self._ids) < FAILURE_STREAK:
+        if len(set(self._ids)) < FAILURE_STREAK:
             return
         ids, self._ids = self._ids, []
         for vid in ids:
@@ -231,8 +232,8 @@ class FailureStreak:
             if row.status is not Status.PASSED:  # failed for good on its second try
                 self._state.mark(vid, Status.PASSED, row.reason)
         raise KeepsFailing(
-            f"{FAILURE_STREAK} fetches in a row failed, the last with {type(e).__name__}: {e};"
-            " their songs got their attempts back"
+            f"{FAILURE_STREAK} songs in a row failed to fetch, the last with"
+            f" {type(e).__name__}: {e}; they got their attempts back"
         )
 
 

@@ -351,21 +351,23 @@ def test_failures_in_a_row_stop_fetching_and_give_their_attempts_back(tmp_path: 
         tried.append(video_id)
         raise YouTubeError("YouTube download failed: Unable to download webpage")
 
-    with pytest.raises(pipeline.KeepsFailing, match=f"{pipeline.FAILURE_STREAK} fetches in a row"):
+    with pytest.raises(pipeline.KeepsFailing, match=f"{pipeline.FAILURE_STREAK} songs in a row"):
         _fetch_all(st, lay, offline)
-    assert tried == ["a", "a", "b", "b", "c"]
+    # five songs, each retried at once: a song that always fails counts once
+    assert tried == ["a", "a", "b", "b", "c", "c", "d", "d", "e"]
     for vid in "abcdef":
         row = st.get(vid)
         assert (row.status, row.attempts) == (Status.PASSED, 0), vid
     assert st.get("b").reason == "YouTubeError: YouTube download failed: Unable to download webpage"
     assert st.next_to_fetch("hindi", 10) == list("abcdef")
     assert st.get("a2").status is Status.DUPLICATE
-    assert st.count_today("download") == 5  # the downloads were made; only the attempts go back
+    assert st.count_today("download") == 9  # the downloads were made; only the attempts go back
 
 
 def test_a_success_clears_the_failure_streak(tmp_path: Path) -> None:
     st, lay = _setup(tmp_path)
-    for i, vid in enumerate(["f1", "f2", "ok", "f3", "f4"]):
+    order = ["f1", "f2", "f3", "f4", "ok", "f5", "f6", "f7", "f8"]
+    for i, vid in enumerate(order):
         _add(st, vid, views=900_000 - i)
     fakes = _Fakes()
 
@@ -375,10 +377,10 @@ def test_a_success_clears_the_failure_streak(tmp_path: Path) -> None:
         return fakes.download(video_id, dest)
 
     assert pipeline.FAILURE_STREAK == 5
-    counts = _fetch_all(st, lay, flaky)  # 4 failures, a success, 4 failures: never 5 in a row
-    assert counts == {"passed": 4, "download_failed": 4, "analyzed": 1}
+    counts = _fetch_all(st, lay, flaky)  # 4 songs fail, one succeeds, 4 fail: never 5 in a row
+    assert counts == {"passed": 8, "download_failed": 8, "analyzed": 1}
     assert st.get("ok").status is Status.ANALYZED
-    assert st.get("f4").status is Status.DOWNLOAD_FAILED
+    assert st.get("f8").status is Status.DOWNLOAD_FAILED
 
 
 @pytest.mark.parametrize(
@@ -393,14 +395,14 @@ def test_a_video_s_own_verdict_does_not_count_toward_the_streak(
     tmp_path: Path, error: Exception
 ) -> None:
     st, lay = _setup(tmp_path)
-    for i in range(4):
+    for i in range(6):  # more than FAILURE_STREAK songs
         _add(st, f"v{i}", views=900_000 - i)
 
     def verdict(video_id: str, dest: Path, *, cookies: object = None) -> Path:
         raise error
 
-    assert _fetch_all(st, lay, verdict) == {"passed": 4, "download_failed": 4}
-    assert all(st.get(f"v{i}").status is Status.DOWNLOAD_FAILED for i in range(4))
+    assert _fetch_all(st, lay, verdict) == {"passed": 6, "download_failed": 6}
+    assert all(st.get(f"v{i}").status is Status.DOWNLOAD_FAILED for i in range(6))
 
 
 # --- extract_all ---------------------------------------------------------------------------
@@ -756,7 +758,7 @@ def test_fetches_failing_in_a_row_stop_the_run(tmp_path: Path) -> None:
     fakes.download = offline  # type: ignore[method-assign]
     report, _ = _run(st, lay, _Searcher(), fakes)
     assert report.stopped_for == "failing"
-    assert report.fetched == pipeline.FAILURE_STREAK
+    assert report.fetched == 2 * pipeline.FAILURE_STREAK - 1
     assert "name resolution" in report.message
     passed = st.ids_with_status([Status.PASSED])
     assert passed and all(st.get(v).attempts == 0 for v in passed)
@@ -948,12 +950,12 @@ def test_the_script_exits_4_when_fetches_keep_failing(
     st.close()
 
     def failing(*args: object, **kw: object) -> Status:
-        raise pipeline.KeepsFailing("5 fetches in a row failed")
+        raise pipeline.KeepsFailing("5 songs in a row failed to fetch")
 
     monkeypatch.setattr(pipeline, "fetch_one", failing)
     assert _script().main(["fetch", "--root", str(lay.root)]) == 4
     err = capsys.readouterr().err
-    assert "5 fetches in a row failed" in err and "yt-dlp" in err
+    assert "5 songs in a row failed to fetch" in err and "yt-dlp" in err
     assert "signed-in" not in err
 
 
@@ -963,12 +965,12 @@ def test_the_run_subcommand_exits_4_when_fetches_keep_failing(
     lay = layout(tmp_path / "root")
 
     def failing(*args: object, **kw: object) -> pipeline.RunReport:
-        return pipeline.RunReport(0, 0, 0, 5, "failing", "5 fetches in a row failed")
+        return pipeline.RunReport(0, 0, 0, 9, "failing", "5 songs in a row failed to fetch")
 
     monkeypatch.setattr(pipeline, "run", failing)
     assert _script().main(["run", "--root", str(lay.root)]) == 4
     err = capsys.readouterr().err
-    assert "5 fetches in a row failed" in err and "network" in err
+    assert "5 songs in a row failed to fetch" in err and "network" in err
     assert "signed-in" not in err
 
 
