@@ -11,7 +11,8 @@ with the piece's own seed, so the arms differ only in the files they load:
 - ``B``: A plus the corpus-built tune statistics (``MUSIC_DECODER_TUNE_STATS``).
 
 The clips are shuffled with ``--seed`` and named ``clip-01.mp3`` ... so the file name
-hides the arm. ``--out`` gets the MP3s, ``key.json`` (clip -> arm, piece) and
+hides the arm. ``--out`` gets the MP3s, ``key.json`` (clip -> arm, piece, and the arm's
+phrase model and tune statistics with their sha256, the package's own as ``shipped``) and
 ``ratings.md`` (one line per clip, score left blank). The default arm files are the
 ones the corpus run trains under ``~/.music-decoder/datasets/youtube-good/models``.
 Each clip is composed by the ``music-decoder`` CLI in its own process, because the
@@ -22,6 +23,7 @@ the ``music_decoder`` this script imported.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -33,7 +35,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import music_decoder
-from music_decoder.compose.phrase_model import WEIGHTS_ENV
+from music_decoder.compose import tune_stats
+from music_decoder.compose.phrase_model import WEIGHTS_ENV, WEIGHTS_PATH
 from music_decoder.compose.tune_stats import STATS_ENV
 from music_decoder.corpus.state import DEFAULT_ROOT
 
@@ -42,6 +45,11 @@ DEFAULT_PHRASE_MODEL = DEFAULT_ROOT / "models" / "phrase_model_v9.npz"
 DEFAULT_TUNE_STATS = DEFAULT_ROOT / "models" / "tune_stats_v9.json"
 DEFAULT_SEED = 20261222
 ARM_VARIABLES = (WEIGHTS_ENV, STATS_ENV)  # removed from every clip's environment, then set per arm
+# per variable: its name in key.json and the package file used when the arm leaves it unset
+ARM_FILES = {
+    WEIGHTS_ENV: ("phrase_model", WEIGHTS_PATH),
+    STATS_ENV: ("tune_stats", Path(tune_stats.__file__).parent / "data" / "tune_stats.json"),
+}
 COMPOSER = Path(sys.executable).with_name("music-decoder")
 # the folder this script imported music_decoder from: the clips run the same composer code,
 # even where the venv's editable install points at another checkout
@@ -124,6 +132,27 @@ def _missing_files(clips: Sequence[Clip]) -> list[str]:
     ]
 
 
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def arm_files(clips: Sequence[Clip]) -> dict[str, dict[str, dict[str, str]]]:
+    """Per arm, the files its clips load: ``{name: {"path", "sha256"}}``, with ``"shipped"``
+    as the path of a file the package supplies."""
+    out: dict[str, dict[str, dict[str, str]]] = {}
+    for clip in clips:
+        env = dict(clip.env)
+        files = {}
+        for var, (name, shipped) in ARM_FILES.items():
+            if var in env:
+                path = Path(env[var]).expanduser()
+                files[name] = {"path": env[var], "sha256": _sha256(path)}
+            else:
+                files[name] = {"path": "shipped", "sha256": _sha256(shipped)}
+        out[clip.arm] = files
+    return out
+
+
 def _compose_command(piece: Piece, out: Path) -> list[str]:
     return [
         str(COMPOSER),
@@ -163,11 +192,15 @@ def render_round(clips: Sequence[Clip], out: Path, runner: Runner = run_command)
         raise FileNotFoundError("; ".join(missing))
     if out.exists() and any(out.iterdir()):
         raise FileExistsError(f"{out} already holds files: give a new or empty folder")
+    files = arm_files(clips)  # before rendering: the files the clips are made from
     out.mkdir(parents=True, exist_ok=True)
     for n, clip in enumerate(clips, start=1):
         _render_clip(clip, out / f"{clip.name}.mp3", runner)
         print(f"[{n}/{len(clips)}] {clip.name}.mp3", flush=True)
-    key = {clip.name: {"arm": clip.arm, "piece": asdict(clip.piece)} for clip in clips}
+    key = {
+        clip.name: {"arm": clip.arm, "piece": asdict(clip.piece), "files": files[clip.arm]}
+        for clip in clips
+    }
     (out / "key.json").write_text(json.dumps(key, indent=1) + "\n")
     lines = ["# Blind round", "", "Score each clip from 1 to 10 after its colon.", ""]
     lines += [f"- {clip.name}.mp3: " for clip in clips]

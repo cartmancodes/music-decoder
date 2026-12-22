@@ -6,6 +6,7 @@ writes the files the real commands would.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -184,6 +185,40 @@ def test_render_round_composes_each_clip_with_its_arm_environment(
     ratings = (out / "ratings.md").read_text()
     clip_lines = [line for line in ratings.splitlines() if line.startswith("- clip-")]
     assert clip_lines == [f"- {c.name}.mp3: " for c in clips]
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_key_json_names_each_arm_s_files_and_their_sha256(tmp_path: Path) -> None:
+    """M4: a retrained file after the round must not hide which file the ratings belong to."""
+    from music_decoder.compose import tune_stats
+    from music_decoder.compose.phrase_model import WEIGHTS_PATH
+
+    arms = _arms(tmp_path)
+    weights, stats = Path(arms["B"][WEIGHTS_ENV]), Path(arms["B"][STATS_ENV])
+    clips = br.plan_round(br.load_pieces(PIECES_JSON)[:1], arms, seed=3)
+    out = tmp_path / "round"
+    br.render_round(clips, out, runner=FakeRunner())
+    shipped_weights = {"path": "shipped", "sha256": _sha256(WEIGHTS_PATH)}
+    shipped_stats = Path(tune_stats.__file__).parent / "data" / "tune_stats.json"
+    expected = {
+        "v8": {
+            "phrase_model": shipped_weights,
+            "tune_stats": {"path": "shipped", "sha256": _sha256(shipped_stats)},
+        },
+        "A": {
+            "phrase_model": {"path": str(weights), "sha256": _sha256(weights)},
+            "tune_stats": {"path": "shipped", "sha256": _sha256(shipped_stats)},
+        },
+        "B": {
+            "phrase_model": {"path": str(weights), "sha256": _sha256(weights)},
+            "tune_stats": {"path": str(stats), "sha256": _sha256(stats)},
+        },
+    }
+    key = json.loads((out / "key.json").read_text())
+    assert {entry["arm"]: entry["files"] for entry in key.values()} == expected
 
 
 def test_render_round_refuses_a_missing_arm_file_before_rendering(tmp_path: Path) -> None:
