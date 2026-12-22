@@ -663,15 +663,6 @@ def test_the_script_sweeps_tmp_at_every_start(tmp_path: Path) -> None:
     assert list(lay.tmp.iterdir()) == []
 
 
-def test_eval_reference_is_registered_but_not_built(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    script = _script()
-    rc = script.main(["eval-reference", "--root", str(tmp_path), "--hooktheory", "h.json"])
-    assert rc == 2
-    assert "not implemented yet" in capsys.readouterr().err
-
-
 def test_listen_renders_the_first_phrase_of_each_pick(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

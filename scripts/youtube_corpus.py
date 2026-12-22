@@ -2,9 +2,12 @@
 
     python scripts/youtube_corpus.py run [--target 10000] [--cookies-from-browser B[:P]]
     python scripts/youtube_corpus.py status
+    python scripts/youtube_corpus.py eval-reference --hooktheory Hooktheory.json.gz [--n 200]
 
 Subcommands run one step each (search, rate, fetch, extract) or all of them in turn (run);
-status reports progress and listen renders extracted melodies on piano for a listening check.
+status reports progress and listen renders extracted melodies on piano for a listening check;
+eval-reference scores each note method on Hooktheory sections and writes the best to
+method.json when its mean F reaches 0.5.
 Every subcommand takes --root (default ~/.music-decoder/datasets/youtube-good/) and starts by
 clearing the root's tmp/ folder of what a killed run left behind. Exit code 3: YouTube asked
 to sign in; rerun with --cookies-from-browser once the browser and account are chosen.
@@ -23,7 +26,7 @@ from pathlib import Path
 from typing import IO, get_args
 
 from music_decoder.compose.tune_corpus import SIXTEENTHS_PER_BAR, Song
-from music_decoder.corpus import pipeline
+from music_decoder.corpus import pipeline, reference
 from music_decoder.corpus.analysis import load_analysis
 from music_decoder.corpus.download import parse_cookie_option, sweep_tmp
 from music_decoder.corpus.extract import NoteMethod, build_grid
@@ -88,6 +91,7 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser("eval-reference", parents=[common], help="pick the note method")
     p.add_argument("--hooktheory", type=Path, required=True)
     p.add_argument("--n", type=int, default=200)
+    p.add_argument("--cookies-from-browser", metavar="BROWSER[:PROFILE]")
     return ap
 
 
@@ -114,8 +118,10 @@ def _start(args: argparse.Namespace, lay: Layout, *, busy: bool) -> int:
         if swept:
             log.info("removed %d leftovers from tmp/", swept)
     if args.command == "eval-reference":
-        print("eval-reference: not implemented yet (Task 9)", file=sys.stderr)
-        return 2
+        try:
+            return eval_reference(args, lay)
+        except BotBlocked as e:
+            return _blocked(e)
     state = State.open(lay.state)
     try:
         return _command(args, state, lay)
@@ -151,6 +157,23 @@ def _command(args: argparse.Namespace, state: State, lay: Layout) -> int:
         print(pipeline.status_text(state))
     elif args.command == "listen":
         listen(state, lay, n=args.n, out=args.out)
+    return 0
+
+
+def eval_reference(args: argparse.Namespace, lay: Layout) -> int:
+    """Score each note method on ``--n`` Hooktheory sections; the state store is not opened."""
+    sections = reference.load_reference(args.hooktheory, args.n)
+    cookies = parse_cookie_option(args.cookies_from_browser)
+    methods = get_args(NoteMethod)
+    out = reference.evaluate(sections, lay, methods=methods, cookies=cookies)
+    for method, result in out["methods"].items():
+        f = "-" if result["f"] is None else f"{result['f']:.3f}"
+        print(f"{method}: F {f} over {result['n']} sections")
+    if out["method"] is not None:
+        print(f"method.json: {out['method']}")
+    else:
+        print(f"no method reached F {reference.MIN_F}; method.json not written")
+    print(f"report: {lay.eval / 'report.json'}")
     return 0
 
 
