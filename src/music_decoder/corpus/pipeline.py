@@ -95,28 +95,33 @@ def _order(first: str) -> tuple[str, str]:
 
 class _Searches:
     """Wraps a search runner: a failing search counts as finding nothing, and
-    ``SOFT_BLOCK_SEARCHES`` searches in a row that find nothing raise ``BotBlocked``.
+    ``SOFT_BLOCK_SEARCHES`` searches in a row that find nothing raise ``BotBlocked`` after
+    un-recording them, so a later run tries them again.
     """
 
-    def __init__(self, runner: candidates.SearchRunner) -> None:
-        self._runner = runner
-        self._empty = 0
+    def __init__(self, state: State, runner: candidates.SearchRunner) -> None:
+        self._state, self._runner = state, runner
+        self._streak: list[tuple[str, str]] = []  # (bucket, query) found nothing, in a row
 
-    def __call__(self, query: str, n: int) -> list[dict[str, Any]]:
-        try:
-            results = self._runner(query, n)
-        except BotBlocked:
-            raise
-        except YouTubeError as e:
-            log.warning("search %r failed, skipped: %s", query, e)
-            results = []
-        self._empty = 0 if results else self._empty + 1
-        if self._empty >= SOFT_BLOCK_SEARCHES:
-            raise BotBlocked(
-                f"{SOFT_BLOCK_SEARCHES} searches in a row failed or found nothing;"
-                " YouTube may be blocking this client"
-            )
-        return results
+    def runner(self, bucket: str) -> candidates.SearchRunner:
+        def search_bucket(query: str, n: int) -> list[dict[str, Any]]:
+            try:
+                results = self._runner(query, n)
+            except BotBlocked:
+                raise
+            except YouTubeError as e:
+                log.warning("search %r failed, skipped: %s", query, e)
+                results = []
+            self._streak = [] if results else [*self._streak, (bucket, query)]
+            if len(self._streak) >= SOFT_BLOCK_SEARCHES:
+                self._state.forget_queries(self._streak)
+                raise BotBlocked(
+                    f"{SOFT_BLOCK_SEARCHES} searches in a row failed or found nothing;"
+                    " YouTube may be blocking this client"
+                )
+            return results
+
+        return search_bucket
 
 
 def _broaden(state: State, bucket: str) -> bool | None:
@@ -141,7 +146,11 @@ def search(
 ) -> int:
     """Run the bucket's queries not yet run; returns the new candidates."""
     return candidates.collect(
-        state, bucket, broaden=broaden, max_queries=max_queries, runner=_Searches(runner)
+        state,
+        bucket,
+        broaden=broaden,
+        max_queries=max_queries,
+        runner=_Searches(state, runner).runner(bucket),
     )
 
 
@@ -161,7 +170,7 @@ def fetch_one(
 
     Returns ANALYZED; on a failure PASSED (left to be tried again) while attempts remain,
     else DOWNLOAD_FAILED or ANALYSIS_FAILED, with the exception as the reason. ``BotBlocked``
-    propagates. The download counts against the day's cap.
+    propagates without using up an attempt. The download counts against the day's cap.
     """
     attempts = state.bump_attempts(video_id)
     state.log_today("download")
@@ -173,6 +182,7 @@ def fetch_one(
             a = analyze(wav, video_id, tmp_dir=folder)
             save_analysis(a, layout.analysis / f"{video_id}.npz")
     except BotBlocked:
+        state.drop_attempt(video_id)  # the block is YouTube's, not the song's (R24)
         raise
     except Exception as e:
         reason = f"{type(e).__name__}: {e}"
@@ -353,7 +363,7 @@ def run(
     ``pick_bucket`` names (the other when that one's queries are all run). When every step
     waits on a daily cap or a rate limit the run sleeps, at most ``IDLE_S`` at a time.
     """
-    searches = _Searches(runner)
+    searches = _Searches(state, runner)
     session = session or new_session()
     pacer = _Pacer(sleep, rng or random.Random())
     collected = rated = fetched = 0
@@ -373,7 +383,11 @@ def run(
             if plans and _n(counts, Status.CANDIDATE) < COLLECT_AHEAD:
                 bucket, broaden = plans[0]
                 collected += candidates.collect(
-                    state, bucket, broaden=broaden, max_queries=COLLECT_SLICE, runner=searches
+                    state,
+                    bucket,
+                    broaden=broaden,
+                    max_queries=COLLECT_SLICE,
+                    runner=searches.runner(bucket),
                 )
                 progressed = True
             looked_up = rate(state, limit=RATE_SLICE, session=session, sleep=sleep).looked_up

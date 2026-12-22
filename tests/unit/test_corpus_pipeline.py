@@ -212,6 +212,24 @@ def test_bot_blocked_propagates_from_fetch_one(tmp_path: Path) -> None:
     assert list(lay.tmp.iterdir()) == []
 
 
+def test_a_bot_block_does_not_use_up_an_attempt(tmp_path: Path) -> None:
+    """R24: the block is YouTube's, not the song's."""
+    st, lay = _setup(tmp_path)
+    _add(st, "a")
+    fakes = _Fakes(analyze_error=RuntimeError("x"))
+    _fetch(st, lay, "a", fakes)  # one real failed attempt
+
+    def blocked(video_id: str, dest: Path, *, cookies: object = None) -> Path:
+        raise BotBlocked("Sign in to confirm you're not a bot")
+
+    for _ in range(3):
+        with pytest.raises(BotBlocked):
+            pipeline.fetch_one(st, lay, "a", cookies=None, download=blocked, analyze=fakes.analyze)
+    row = st.get("a")
+    assert (row.status, row.attempts) == (Status.PASSED, 1)
+    assert st.next_to_fetch("hindi", 5) == ["a"]
+
+
 def test_a_failed_upload_revives_its_best_duplicate(tmp_path: Path) -> None:
     st, lay = _setup(tmp_path)
     _add(st, "best", key="song", views=900_000)
@@ -500,6 +518,37 @@ def test_ten_empty_searches_in_a_row_stop_the_run(tmp_path: Path) -> None:
     report, _ = _run(st, lay, searcher, _Fakes())
     assert report.stopped_for == "blocked"
     assert len(searcher.queries) == pipeline.SOFT_BLOCK_SEARCHES
+
+
+@pytest.mark.usefixtures("few_queries")
+def test_a_soft_block_leaves_its_empty_searches_to_run_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R25: the searches of the empty streak are un-recorded; earlier ones stay run."""
+    st, lay = _setup(tmp_path)
+    found = {"hindi songs 2001"}
+
+    def answer(query: str) -> list[dict[str, Any]]:
+        if query in found:
+            return [{"id": "h2001", "title": query, "channel": "L", "duration": 200}]
+        return []
+
+    searcher = _Searcher(answer=answer)
+    monkeypatch.setattr(pipeline, "SOFT_BLOCK_SEARCHES", 3)
+    report, _ = _run(st, lay, searcher, _Fakes(), target=100)
+    assert report.stopped_for == "blocked"
+    assert len(searcher.queries) == 4
+    assert st.queries_run("hindi") == {"hindi songs 2001"}
+    assert st.queries_run("world") == set()
+
+
+def test_the_search_subcommand_un_records_a_soft_blocked_streak(tmp_path: Path) -> None:
+    st, _ = _setup(tmp_path)
+    searcher = _Searcher(answer=lambda q: [])
+    with pytest.raises(BotBlocked):
+        pipeline.search(st, "world", runner=searcher)
+    assert len(searcher.queries) == pipeline.SOFT_BLOCK_SEARCHES
+    assert st.queries_run("world") == set()
 
 
 @pytest.mark.usefixtures("few_queries")

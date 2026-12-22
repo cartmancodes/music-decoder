@@ -190,6 +190,11 @@ class State:
                 (bucket, query, results, added, _now().isoformat()),
             )
 
+    def forget_queries(self, runs: Iterable[tuple[str, str]]) -> None:
+        """Un-record ``(bucket, query)`` runs, so the next search runs them again."""
+        with self._conn:
+            self._conn.executemany("DELETE FROM queries WHERE bucket = ? AND query = ?", runs)
+
     def next_unrated(self, limit: int) -> list[str]:
         """Candidates not yet rated, in the order they were found."""
         cur = self._conn.execute(
@@ -215,6 +220,10 @@ class State:
         """Count one more fetch of the video; returns the attempts so far."""
         self._update(video_id, "attempts = attempts + 1", ())
         return self.get(video_id).attempts
+
+    def drop_attempt(self, video_id: str) -> None:
+        """Give back an attempt that was not the video's fault (never below zero)."""
+        self._update(video_id, "attempts = MAX(attempts - 1, 0)", ())
 
     def next_to_fetch(self, bucket: str, limit: int) -> list[str]:
         """The bucket's passed videos to fetch next, most viewed first.

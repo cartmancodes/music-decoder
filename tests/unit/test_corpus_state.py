@@ -154,3 +154,23 @@ def test_queries_run_are_kept_per_bucket(tmp_path: Path) -> None:
     again = State.open(path)
     assert again.queries_run("hindi") == {"bollywood songs 2020"}
     assert again.queries_run("world") == {"pop songs 2020"}
+
+
+def test_forget_queries_lets_them_run_again(tmp_path: Path) -> None:
+    st = State.open(tmp_path / "s.sqlite")
+    st.record_query("hindi", "a", results=0, added=0)
+    st.record_query("hindi", "b", results=0, added=0)
+    st.record_query("world", "a", results=0, added=0)
+    st.forget_queries([("hindi", "a"), ("world", "a"), ("world", "never run")])
+    assert st.queries_run("hindi") == {"b"}
+    assert st.queries_run("world") == set()
+
+
+def test_drop_attempt_gives_an_attempt_back(tmp_path: Path) -> None:
+    st = State.open(tmp_path / "s.sqlite")
+    st.add_candidates([Candidate("v", "hindi", "T", "C", 200.0, "q", "k")])
+    st.bump_attempts("v")
+    st.drop_attempt("v")
+    assert st.get("v").attempts == 0
+    st.drop_attempt("v")
+    assert st.get("v").attempts == 0
