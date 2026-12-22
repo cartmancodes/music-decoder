@@ -1,0 +1,594 @@
+"""The resumable corpus pipeline, with search, rating, download and analysis faked."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import random
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import numpy as np
+import pytest
+
+from music_decoder.corpus import candidates, pipeline
+from music_decoder.corpus.analysis import Analysis, load_analysis, save_analysis
+from music_decoder.corpus.download import DAILY_DOWNLOADS
+from music_decoder.corpus.gates import DEFAULT_GATES, GateConfig
+from music_decoder.corpus.record import song_from_dict
+from music_decoder.corpus.state import Candidate, Layout, State, Status, layout
+from music_decoder.errors import YouTubeError
+from music_decoder.ingest.youtube import BotBlocked
+
+ROOT = Path(__file__).resolve().parents[2]
+_HOP = 0.01
+_BEAT = 0.5  # 120 bpm
+_SCALE = (60, 62, 64, 65, 67, 65, 64, 62)
+
+
+def _analysis(video_id: str = "vid", *, beats: int = 120, meter: int = 4) -> Analysis:
+    """A sung line of one note per beat, a short gap after each, over ``beats`` beats."""
+    beat_times = 1.0 + _BEAT * np.arange(beats)
+    n = round((beat_times[-1] + 2.0) / _HOP)
+    f0 = np.full(n, np.nan, dtype=np.float32)
+    prob = np.zeros(n, dtype=np.uint8)
+    bp = []
+    for i, t in enumerate(beat_times[:-1]):
+        lo, hi = round(t / _HOP), round((t + _BEAT - 0.06) / _HOP)
+        f0[lo:hi] = _SCALE[i % len(_SCALE)]
+        prob[lo:hi] = 230
+        bp.append((t, t + _BEAT - 0.06, _SCALE[i % len(_SCALE)] + 2, 0.8))
+    return Analysis(
+        video_id=video_id,
+        duration_s=n * _HOP,
+        contour_hop_s=_HOP,
+        f0_midi=f0,
+        voiced_prob=prob,
+        bp_notes=np.asarray(bp, dtype=np.float32),
+        beat_times_s=beat_times,
+        downbeat_times_s=beat_times[::4].copy(),
+        meter=meter,
+        tempo_bpm=120.0,
+        key_tonic_pc=0,
+        key_mode="major",
+        key_margin=0.3,
+        chords=[(0.0, float(beat_times[-1]), 0, "maj")],
+    )
+
+
+def _setup(tmp_path: Path) -> tuple[State, Layout]:
+    lay = layout(tmp_path / "root")
+    return State.open(lay.state), lay
+
+
+def _add(
+    st: State,
+    vid: str,
+    *,
+    bucket: str = "hindi",
+    key: str | None = None,
+    views: int = 100_000,
+    status: Status = Status.PASSED,
+) -> None:
+    st.add_candidates([Candidate(vid, bucket, f"Song {vid}", "C", 200.0, "q", key or vid)])
+    if status is not Status.CANDIDATE:
+        st.record_rating(vid, views, 10_000, 1, True)
+        st.mark(vid, status)
+
+
+class _Fakes:
+    """A download that writes a dummy file and an analysis that returns ``_analysis``."""
+
+    def __init__(self, *, analyze_error: BaseException | None = None) -> None:
+        self.downloads: list[str] = []
+        self.analyses: list[str] = []
+        self.tmp_dirs: list[tuple[Path, bool]] = []
+        self.analyze_error = analyze_error
+
+    def download(self, video_id: str, dest: Path, *, cookies: object = None) -> Path:
+        self.downloads.append(video_id)
+        path = dest / f"{video_id}.wav"
+        path.write_bytes(b"audio")
+        return path
+
+    def analyze(self, wav: Path, video_id: str, *, tmp_dir: Path | None = None) -> Analysis:
+        self.analyses.append(video_id)
+        assert tmp_dir is not None
+        self.tmp_dirs.append((tmp_dir, tmp_dir.is_dir()))
+        (tmp_dir / "vocals.wav").write_bytes(b"stem")
+        if self.analyze_error is not None:
+            raise self.analyze_error
+        return _analysis(video_id)
+
+
+def _fetch(st: State, lay: Layout, vid: str, fakes: _Fakes) -> Status:
+    return pipeline.fetch_one(
+        st, lay, vid, cookies=None, download=fakes.download, analyze=fakes.analyze
+    )
+
+
+# --- fetch_one ---------------------------------------------------------------------------
+
+
+def test_fetch_one_saves_the_analysis_and_keeps_no_audio(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    _add(st, "a")
+    fakes = _Fakes()
+    assert _fetch(st, lay, "a", fakes) is Status.ANALYZED
+    assert st.get("a").status is Status.ANALYZED
+    assert st.get("a").attempts == 1
+    assert load_analysis(lay.analysis / "a.npz").video_id == "a"
+    assert fakes.tmp_dirs == [(lay.tmp / "a", True)]
+    assert list(lay.tmp.iterdir()) == []
+    assert st.count_today("download") == 1
+
+
+def test_a_crash_in_analysis_is_retried_once_and_leaves_no_tmp(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    _add(st, "a")
+    fakes = _Fakes(analyze_error=RuntimeError("demucs broke"))
+    assert _fetch(st, lay, "a", fakes) is Status.PASSED
+    row = st.get("a")
+    assert (row.status, row.attempts) == (Status.PASSED, 1)
+    assert row.reason == "RuntimeError: demucs broke"
+    assert list(lay.tmp.iterdir()) == []
+    assert st.next_to_fetch("hindi", 5) == ["a"]
+
+    assert _fetch(st, lay, "a", fakes) is Status.ANALYSIS_FAILED
+    row = st.get("a")
+    assert (row.status, row.attempts) == (Status.ANALYSIS_FAILED, 2)
+    assert row.reason == "RuntimeError: demucs broke"
+    assert list(lay.tmp.iterdir()) == []
+    assert not (lay.analysis / "a.npz").exists()
+
+
+def test_a_third_try_is_never_made(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    _add(st, "a")
+    fakes = _Fakes(analyze_error=ValueError("bad"))
+    counts = pipeline.fetch_some(
+        st,
+        lay,
+        limit=10,
+        cookies=None,
+        sleep=lambda s: None,
+        download=fakes.download,
+        analyze=fakes.analyze,
+    )
+    assert fakes.analyses == ["a", "a"]
+    assert counts == {"analysis_failed": 1, "passed": 1}
+    assert st.get("a").status is Status.ANALYSIS_FAILED
+
+
+def test_a_song_killed_mid_analysis_is_retried_once(tmp_path: Path) -> None:
+    """Review Focus 4: the kill leaves the row PASSED with one attempt; one more try is made."""
+    st, lay = _setup(tmp_path)
+    _add(st, "a")
+    fakes = _Fakes(analyze_error=KeyboardInterrupt())
+    with pytest.raises(KeyboardInterrupt):
+        _fetch(st, lay, "a", fakes)
+    (lay.tmp / "a").mkdir()  # as a SIGKILL would leave it
+    (lay.tmp / "a" / "a.wav").write_bytes(b"audio")
+    assert (st.get("a").status, st.get("a").attempts) == (Status.PASSED, 1)
+
+    script = _script()
+    assert script.main(["status", "--root", str(lay.root)]) == 0
+    assert list(lay.tmp.iterdir()) == []
+
+    fakes.analyze_error = OSError("disk")
+    assert _fetch(st, lay, "a", fakes) is Status.ANALYSIS_FAILED
+    assert st.next_to_fetch("hindi", 5) == []
+
+
+def test_a_download_failure_names_the_exception(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    _add(st, "a")
+
+    def broken(video_id: str, dest: Path, *, cookies: object = None) -> Path:
+        (dest / "a.part").write_bytes(b"half")
+        raise YouTubeError("HTTP 403")
+
+    for expected in (Status.PASSED, Status.DOWNLOAD_FAILED):
+        status = pipeline.fetch_one(
+            st, lay, "a", cookies=None, download=broken, analyze=_Fakes().analyze
+        )
+        assert status is expected
+        assert list(lay.tmp.iterdir()) == []
+    assert st.get("a").reason == "YouTubeError: HTTP 403"
+
+
+def test_bot_blocked_propagates_from_fetch_one(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    _add(st, "a")
+
+    def blocked(video_id: str, dest: Path, *, cookies: object = None) -> Path:
+        raise BotBlocked("Sign in to confirm you're not a bot")
+
+    with pytest.raises(BotBlocked):
+        pipeline.fetch_one(st, lay, "a", cookies=None, download=blocked, analyze=_Fakes().analyze)
+    assert list(lay.tmp.iterdir()) == []
+
+
+def test_a_failed_upload_revives_its_best_duplicate(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    _add(st, "best", key="song", views=900_000)
+    _add(st, "second", key="song", views=500_000)
+    _add(st, "third", key="song", views=200_000)
+    assert st.next_to_fetch("hindi", 5) == ["best"]
+    assert st.get("second").status is Status.DUPLICATE
+    fakes = _Fakes(analyze_error=RuntimeError("x"))
+    _fetch(st, lay, "best", fakes)
+    _fetch(st, lay, "best", fakes)
+    assert st.get("second").status is Status.PASSED
+    assert st.get("third").status is Status.DUPLICATE
+    assert st.next_to_fetch("hindi", 5) == ["second"]
+
+
+def test_fetch_some_keeps_the_daily_cap_and_a_random_gap(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    for vid in ("a", "b", "c"):
+        _add(st, vid)
+    fakes = _Fakes()
+    sleeps: list[float] = []
+    pipeline.fetch_some(
+        st,
+        lay,
+        limit=10,
+        cookies=None,
+        sleep=sleeps.append,
+        rng=random.Random(1),
+        download=fakes.download,
+        analyze=fakes.analyze,
+    )
+    assert len(fakes.downloads) == 3
+    assert len(sleeps) == 2
+    assert all(5.0 <= s <= 30.0 for s in sleeps)
+
+    _add(st, "d")
+    for _ in range(DAILY_DOWNLOADS - st.count_today("download")):
+        st.log_today("download")
+    pipeline.fetch_some(
+        st, lay, limit=10, cookies=None, download=fakes.download, analyze=fakes.analyze
+    )
+    assert "d" not in fakes.downloads
+
+
+# --- extract_all ---------------------------------------------------------------------------
+
+
+def _analyzed(st: State, lay: Layout, vid: str, *, bucket: str = "hindi", meter: int = 4) -> None:
+    _add(st, vid, bucket=bucket, status=Status.ANALYZED)
+    save_analysis(_analysis(vid, meter=meter), lay.analysis / f"{vid}.npz")
+
+
+def _record(lay: Layout, vid: str) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads((lay.songs / f"yt-{vid}.json").read_text(encoding="utf-8"))
+    return data
+
+
+def test_extract_all_writes_records_and_gates_out(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    _analyzed(st, lay, "good", bucket="world")
+    _analyzed(st, lay, "waltz", meter=3)
+    counts = pipeline.extract_all(st, lay, method="contour", gates=DEFAULT_GATES, only_new=True)
+    assert counts["extracted"] == 1 and counts["gated_out"] == 1
+    assert counts["gate:meter"] == 1
+    assert st.get("good").status is Status.EXTRACTED
+    assert (st.get("waltz").status, st.get("waltz").reason) == (Status.GATED_OUT, "meter")
+    assert not (lay.songs / "yt-waltz.json").exists()
+    rec = _record(lay, "good")
+    song, extra = song_from_dict(rec)
+    assert song.name == "yt-good" and song.phrases
+    assert extra["bucket"] == "world"
+    assert (extra["views"], extra["likes"], extra["dislikes"]) == (100_000, 10_000, 1)
+    assert extra["method"] == "contour"
+    assert extra["gates"]["measures"]["coverage"] == 1.0
+    assert extra["gates"]["config"]["min_coverage"] == DEFAULT_GATES.min_coverage
+
+
+def test_extract_all_only_new_skips_extracted_songs(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    _analyzed(st, lay, "a")
+    pipeline.extract_all(st, lay, method="contour", gates=DEFAULT_GATES, only_new=True)
+    counts = pipeline.extract_all(st, lay, method="basic-pitch", gates=DEFAULT_GATES, only_new=True)
+    assert counts["extracted"] == 0
+    assert _record(lay, "a")["extra"]["method"] == "contour"
+
+
+def test_extract_all_rewrites_records_after_a_method_change(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    _analyzed(st, lay, "a")
+    _analyzed(st, lay, "b")
+    pipeline.extract_all(st, lay, method="contour", gates=DEFAULT_GATES, only_new=True)
+    before = _record(lay, "a")
+    counts = pipeline.extract_all(
+        st, lay, method="basic-pitch", gates=DEFAULT_GATES, only_new=False
+    )
+    assert counts["extracted"] == 2
+    after = _record(lay, "a")
+    assert after["extra"]["method"] == "basic-pitch"
+    assert after["notes"] != before["notes"]  # the faked basic-pitch line sits a tone higher
+
+    strict = GateConfig(min_coverage=1.01)
+    counts = pipeline.extract_all(st, lay, method="contour", gates=strict, only_new=False)
+    assert counts["gated_out"] == 2
+    assert st.get("a").status is Status.GATED_OUT
+    assert list(lay.songs.iterdir()) == []
+
+
+def test_a_gated_out_song_revives_its_duplicate(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    _analyzed(st, lay, "waltz", meter=3)
+    st.add_candidates([Candidate("other", "hindi", "T", "C", 200.0, "q", "waltz")])
+    st.mark("other", Status.DUPLICATE)
+    pipeline.extract_all(st, lay, method="contour", gates=DEFAULT_GATES, only_new=True)
+    assert st.get("other").status is Status.PASSED
+
+
+def test_a_missing_analysis_fails_the_song_not_the_run(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    _add(st, "gone", status=Status.ANALYZED)
+    _analyzed(st, lay, "ok")
+    counts = pipeline.extract_all(st, lay, method="contour", gates=DEFAULT_GATES, only_new=True)
+    assert counts["failed"] == 1 and counts["extracted"] == 1
+    assert st.get("gone").status is Status.ANALYSIS_FAILED
+    assert (st.get("gone").reason or "").startswith("FileNotFoundError")
+
+
+# --- pick_bucket, method, status ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "counts,bucket",
+    [
+        ({}, "hindi"),
+        ({"hindi": {"extracted": 3}, "world": {"extracted": 3}}, "hindi"),
+        ({"hindi": {"extracted": 4}, "world": {"extracted": 3}}, "world"),
+        ({"hindi": {"extracted": 2, "passed": 50}, "world": {"extracted": 3}}, "hindi"),
+        ({"world": {"extracted": 1}}, "hindi"),
+    ],
+)
+def test_pick_bucket_balances_extracted_songs(
+    counts: dict[str, dict[str, int]], bucket: str
+) -> None:
+    assert pipeline.pick_bucket(counts) == bucket
+
+
+def test_the_method_defaults_to_contour_until_the_reference_check_writes_one(
+    tmp_path: Path,
+) -> None:
+    assert pipeline.load_method(tmp_path) == "contour"
+    (tmp_path / "method.json").write_text(json.dumps({"method": "basic-pitch", "score": 0.7}))
+    assert pipeline.load_method(tmp_path) == "basic-pitch"
+    (tmp_path / "method.json").write_text(json.dumps({"method": "crepe"}))
+    with pytest.raises(ValueError, match="crepe"):
+        pipeline.load_method(tmp_path)
+
+
+def test_status_text_counts_each_bucket(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    _analyzed(st, lay, "a")
+    _add(st, "b", bucket="world", status=Status.CANDIDATE)
+    pipeline.extract_all(st, lay, method="contour", gates=DEFAULT_GATES, only_new=True)
+    text = pipeline.status_text(st)
+    assert "hindi" in text and "world" in text
+    assert "extracted: 1" in text
+    assert "candidate: 1" in text
+    assert "Hindi share of extracted: 100%" in text
+
+
+# --- run ---------------------------------------------------------------------------------
+
+
+class _Searcher:
+    """Each query yields ``per`` fresh results (or what ``answer`` says)."""
+
+    def __init__(self, per: int = 3, answer: Callable[[str], list[dict[str, Any]]] | None = None):
+        self.queries: list[str] = []
+        self._per = per
+        self._answer = answer
+
+    def __call__(self, query: str, n: int) -> list[dict[str, Any]]:
+        self.queries.append(query)
+        if self._answer is not None:
+            return self._answer(query)
+        i = len(self.queries)
+        title = f"Tune {i} | Film {i}"
+        return [
+            {"id": f"v{i}x{j}", "title": f"{title} {j}", "channel": "L", "duration": 200}
+            for j in range(self._per)
+        ]
+
+
+class _Resp:
+    status_code = 200
+
+    def json(self) -> dict[str, Any]:
+        return {"viewCount": 80_000, "likes": 9_000, "dislikes": 2, "deleted": False}
+
+    def raise_for_status(self) -> None:
+        pass
+
+
+class _Session:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def get(self, url: str, **kw: Any) -> _Resp:
+        self.calls += 1
+        return _Resp()
+
+
+@pytest.fixture
+def few_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = {
+        bucket: {
+            "templates": [f"{bucket} songs {{year}}"],
+            "fills": {},
+            "years": [2001, 2002],
+            "broaden_years": [1999] if bucket == "hindi" else [],
+        }
+        for bucket in ("hindi", "world")
+    }
+    monkeypatch.setattr(candidates, "load_queries", lambda: spec)
+
+
+def _run(st: State, lay: Layout, searcher: _Searcher, fakes: _Fakes, **kw: Any) -> Any:
+    sleeps: list[float] = []
+    report = pipeline.run(
+        st,
+        lay,
+        cookies=None,
+        method="contour",
+        gates=DEFAULT_GATES,
+        clock=lambda: datetime(2026, 12, 22, 12, tzinfo=UTC),
+        sleep=sleeps.append,
+        rng=random.Random(0),
+        runner=searcher,
+        session=_Session(),  # type: ignore[arg-type]
+        download=fakes.download,
+        analyze=fakes.analyze,
+        **kw,
+    )
+    return report, sleeps
+
+
+@pytest.mark.usefixtures("few_queries")
+def test_run_stops_at_the_target(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    fakes = _Fakes()
+    report, _ = _run(st, lay, _Searcher(), fakes, target=4)
+    assert report.stopped_for == "target"
+    assert report.extracted == 4
+    assert st.counts()["hindi"]["extracted"] == 2
+    assert st.counts()["world"]["extracted"] == 2
+    assert len(list(lay.songs.iterdir())) == 4
+    assert list(lay.tmp.iterdir()) == []
+
+
+@pytest.mark.usefixtures("few_queries")
+def test_run_broadens_hindi_then_stops_when_everything_is_used_up(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    searcher = _Searcher(per=1)
+    report, _ = _run(st, lay, searcher, _Fakes(), target=100)
+    assert report.stopped_for == "exhausted"
+    hindi = ["hindi songs 2001", "hindi songs 2002", "hindi songs 1999"]
+    assert sorted(searcher.queries) == sorted([*hindi, "world songs 2001", "world songs 2002"])
+    assert report.extracted == 5
+
+
+@pytest.mark.usefixtures("few_queries")
+def test_bot_blocked_stops_the_run(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    fakes = _Fakes()
+
+    def blocked(video_id: str, dest: Path, *, cookies: object = None) -> Path:
+        raise BotBlocked("Sign in to confirm you're not a bot")
+
+    fakes.download = blocked  # type: ignore[method-assign]
+    report, _ = _run(st, lay, _Searcher(), fakes)
+    assert report.stopped_for == "blocked"
+    assert "not a bot" in report.message
+
+
+def test_ten_empty_searches_in_a_row_stop_the_run(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+    searcher = _Searcher(answer=lambda q: [])
+    report, _ = _run(st, lay, searcher, _Fakes())
+    assert report.stopped_for == "blocked"
+    assert len(searcher.queries) == pipeline.SOFT_BLOCK_SEARCHES
+
+
+@pytest.mark.usefixtures("few_queries")
+def test_a_failing_search_is_skipped(tmp_path: Path) -> None:
+    st, lay = _setup(tmp_path)
+
+    def answer(query: str) -> list[dict[str, Any]]:
+        if query == "hindi songs 2001":
+            raise YouTubeError("search failed")
+        return [{"id": query[-4:] + query[0], "title": query, "channel": "L", "duration": 200}]
+
+    report, _ = _run(st, lay, _Searcher(answer=answer), _Fakes(), target=100)
+    assert report.stopped_for == "exhausted"
+    assert report.extracted == 4
+
+
+# --- the script ----------------------------------------------------------------------------
+
+
+def _script() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "youtube_corpus", ROOT / "scripts" / "youtube_corpus.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_script_exits_3_when_youtube_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    st, lay = _setup(tmp_path)
+    _add(st, "a")
+    st.close()
+
+    def blocked(*args: object, **kw: object) -> Status:
+        raise BotBlocked("Sign in to confirm you're not a bot")
+
+    monkeypatch.setattr(pipeline, "fetch_one", blocked)
+    assert _script().main(["fetch", "--root", str(lay.root)]) == 3
+    assert "--cookies-from-browser" in capsys.readouterr().err
+
+
+def test_the_script_sweeps_tmp_at_every_start(tmp_path: Path) -> None:
+    lay = layout(tmp_path / "root")
+    (lay.tmp / "x").mkdir()
+    (lay.tmp / "x" / "x.wav").write_bytes(b"audio")
+    assert _script().main(["status", "--root", str(lay.root)]) == 0
+    assert list(lay.tmp.iterdir()) == []
+
+
+def test_eval_reference_is_registered_but_not_built(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    script = _script()
+    rc = script.main(["eval-reference", "--root", str(tmp_path), "--hooktheory", "h.json"])
+    assert rc == 2
+    assert "not implemented yet" in capsys.readouterr().err
+
+
+def test_listen_renders_the_first_phrase_of_each_pick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    st, lay = _setup(tmp_path)
+    for i in range(3):
+        _analyzed(st, lay, f"h{i}", bucket="hindi")
+        _analyzed(st, lay, f"w{i}", bucket="world")
+    pipeline.extract_all(st, lay, method="contour", gates=DEFAULT_GATES, only_new=True)
+    st.close()
+    rendered: list[tuple[Path, Path]] = []
+
+    def fake_render(midi: Path, out: Path, **kw: object) -> Path:
+        assert midi.stat().st_size > 0
+        out.write_bytes(b"wav")
+        rendered.append((midi, out))
+        return out
+
+    import music_decoder.synth
+
+    monkeypatch.setattr(music_decoder.synth, "render_wav", fake_render)
+    out = tmp_path / "listen"
+    assert _script().main(["listen", "--root", str(lay.root), "--n", "4", "--out", str(out)]) == 0
+    wavs = sorted(p.name for p in out.glob("*.wav"))
+    assert len(wavs) == 4
+    assert sum("-hindi-" in w for w in wavs) == 2 and sum("-world-" in w for w in wavs) == 2
+    index = (out / "index.md").read_text(encoding="utf-8")
+    assert index.count("https://www.youtube.com/watch?v=") == 4
+    # the first sung bar starts at the first downbeat, 1 s in
+    assert "&t=1" in index
+    assert "Song h" in index and "Song w" in index
+    assert list(lay.tmp.iterdir()) == []

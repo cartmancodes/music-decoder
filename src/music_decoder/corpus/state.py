@@ -256,6 +256,33 @@ class State:
                 )
         return [v for v, b in keep if b == bucket][:limit]
 
+    def revive_duplicate(self, video_id: str) -> str | None:
+        """Mark the most viewed DUPLICATE upload of the video's song PASSED, so a song whose
+        kept upload failed is not lost; returns its id, or ``None`` when there is none.
+        """
+        key = self.get(video_id).norm_key
+        if not key:
+            return None
+        row = self._conn.execute(
+            "SELECT video_id FROM videos WHERE norm_key = ? AND status = ? AND video_id != ?"
+            " ORDER BY views DESC, video_id LIMIT 1",
+            (key, Status.DUPLICATE.value, video_id),
+        ).fetchone()
+        if row is None:
+            return None
+        self.mark(row[0], Status.PASSED)
+        return str(row[0])
+
+    def ids_with_status(self, statuses: Iterable[Status], bucket: str | None = None) -> list[str]:
+        """Videos in any of ``statuses`` (of one bucket when given), sorted by id."""
+        wanted = [s.value for s in statuses]
+        sql = f"SELECT video_id FROM videos WHERE status IN ({','.join('?' * len(wanted))})"
+        params: list[str] = wanted
+        if bucket is not None:
+            sql += " AND bucket = ?"
+            params = [*wanted, bucket]
+        return [r[0] for r in self._conn.execute(sql + " ORDER BY video_id", params)]
+
     def count_today(self, kind: DailyKind) -> int:
         row = self._conn.execute(
             "SELECT n FROM daily WHERE kind = ? AND day = ?", (kind, _today())

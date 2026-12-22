@@ -1,0 +1,422 @@
+"""The resumable corpus pipeline: search, rate, fetch (download and analyse), extract.
+
+Every step reads and writes the state store, so a run killed at any point resumes where it
+stopped. A fetch counts an attempt before it starts, so a song whose run was killed is tried
+once more and no song is tried more than ``MAX_ATTEMPTS`` times; a failed song's best-viewed
+duplicate upload takes its place. ``BotBlocked`` from YouTube, or ``SOFT_BLOCK_SEARCHES``
+searches in a row that find nothing, stop the run; the script exits 3 and asks which browser
+and account to use.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import logging
+import random
+import time
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, Literal, cast, get_args
+
+import requests
+
+from music_decoder.corpus import candidates
+from music_decoder.corpus.analysis import Analysis, analyze, load_analysis, save_analysis
+from music_decoder.corpus.download import DAILY_DOWNLOADS, Cookies, download, song_tmp
+from music_decoder.corpus.extract import NoteMethod, extract
+from music_decoder.corpus.gates import GateConfig, check
+from music_decoder.corpus.phrases import label_phrases
+from music_decoder.corpus.rating import DAILY_LOOKUPS, new_session, rate
+from music_decoder.corpus.record import write_record
+from music_decoder.corpus.state import MAX_ATTEMPTS, Layout, State, Status
+from music_decoder.errors import YouTubeError
+from music_decoder.ingest.youtube import BotBlocked
+
+log = logging.getLogger(__name__)
+
+HINDI, WORLD = "hindi", "world"
+BUCKETS = (HINDI, WORLD)
+MIN_HINDI_SHARE = 0.3  # world songs stand in for missing Hindi ones only down to this share
+COLLECT_AHEAD = 2_000  # search runs while fewer candidates than this wait to be rated
+COLLECT_SLICE = 5  # queries per search step of the run
+RATE_SLICE = 500  # lookups per rating step of the run
+MIN_GAP_S, MAX_GAP_S = 5.0, 30.0  # random wait between two downloads
+SOFT_BLOCK_SEARCHES = 10
+IDLE_S = 900.0  # wait when every step waits on a daily cap or a rate limit
+DEFAULT_METHOD: NoteMethod = "contour"
+
+Download = Callable[..., Path]  # (video_id, dest, *, cookies) -> audio file
+Analyze = Callable[..., Analysis]  # (audio, video_id, *, tmp_dir) -> Analysis
+Clock = Callable[[], datetime]
+Sleep = Callable[[float], None]
+
+
+@dataclass(frozen=True)
+class RunReport:
+    extracted: int  # EXTRACTED songs in the store when the run stopped
+    collected: int  # new candidates found by this run
+    rated: int  # videos rated by this run
+    fetched: int  # downloads this run tried
+    stopped_for: Literal["target", "exhausted", "blocked"]
+    message: str = ""
+
+
+def load_method(root: Path) -> NoteMethod:
+    """The note method the reference evaluation chose (``<root>/method.json``); contour before."""
+    path = root / "method.json"
+    if not path.exists():
+        return DEFAULT_METHOD
+    method = json.loads(path.read_text(encoding="utf-8"))["method"]
+    if method not in get_args(NoteMethod):
+        raise ValueError(f"{path}: unknown note method {method!r}")
+    return cast(NoteMethod, method)
+
+
+def _n(counts: dict[str, dict[str, int]], status: Status, bucket: str | None = None) -> int:
+    return sum(c.get(status.value, 0) for b, c in counts.items() if bucket in (None, b))
+
+
+def pick_bucket(counts: dict[str, dict[str, int]]) -> str:
+    """The bucket with the lower share of EXTRACTED songs (``counts`` as ``State.counts``)."""
+    hindi, world = (_n(counts, Status.EXTRACTED, b) for b in BUCKETS)
+    return WORLD if world < hindi else HINDI
+
+
+def _order(first: str) -> tuple[str, str]:
+    return (first, WORLD if first == HINDI else HINDI)
+
+
+# --- search ------------------------------------------------------------------------------
+
+
+class _Searches:
+    """Wraps a search runner: a failing search counts as finding nothing, and
+    ``SOFT_BLOCK_SEARCHES`` searches in a row that find nothing raise ``BotBlocked``.
+    """
+
+    def __init__(self, runner: candidates.SearchRunner) -> None:
+        self._runner = runner
+        self._empty = 0
+
+    def __call__(self, query: str, n: int) -> list[dict[str, Any]]:
+        try:
+            results = self._runner(query, n)
+        except BotBlocked:
+            raise
+        except YouTubeError as e:
+            log.warning("search %r failed, skipped: %s", query, e)
+            results = []
+        self._empty = 0 if results else self._empty + 1
+        if self._empty >= SOFT_BLOCK_SEARCHES:
+            raise BotBlocked(
+                f"{SOFT_BLOCK_SEARCHES} searches in a row failed or found nothing;"
+                " YouTube may be blocking this client"
+            )
+        return results
+
+
+def _broaden(state: State, bucket: str) -> bool | None:
+    """How to search the bucket next: ``False`` for its normal queries, ``True`` once those
+    are all run and broadened ones are left, ``None`` when every query is run.
+    """
+    spec = candidates.load_queries()
+    done = state.queries_run(bucket)
+    for broaden in (False, True):
+        if any(q not in done for q in candidates.expand_queries(spec, bucket, broaden=broaden)):
+            return broaden
+    return None
+
+
+def search(
+    state: State,
+    bucket: str,
+    *,
+    broaden: bool = False,
+    max_queries: int | None = None,
+    runner: candidates.SearchRunner = candidates.ytdlp_flat_search,
+) -> int:
+    """Run the bucket's queries not yet run; returns the new candidates."""
+    return candidates.collect(
+        state, bucket, broaden=broaden, max_queries=max_queries, runner=_Searches(runner)
+    )
+
+
+# --- fetch -------------------------------------------------------------------------------
+
+
+def fetch_one(
+    state: State,
+    layout: Layout,
+    video_id: str,
+    *,
+    cookies: Cookies | None,
+    download: Download = download,
+    analyze: Analyze = analyze,
+) -> Status:
+    """Download the song into its ``tmp/`` folder, analyse it and keep only the analysis.
+
+    Returns ANALYZED; on a failure PASSED (left to be tried again) while attempts remain,
+    else DOWNLOAD_FAILED or ANALYSIS_FAILED, with the exception as the reason. ``BotBlocked``
+    propagates. The download counts against the day's cap.
+    """
+    attempts = state.bump_attempts(video_id)
+    state.log_today("download")
+    failed = Status.DOWNLOAD_FAILED
+    try:
+        with song_tmp(layout, video_id) as folder:
+            wav = download(video_id, folder, cookies=cookies)
+            failed = Status.ANALYSIS_FAILED
+            a = analyze(wav, video_id, tmp_dir=folder)
+            save_analysis(a, layout.analysis / f"{video_id}.npz")
+    except BotBlocked:
+        raise
+    except Exception as e:
+        reason = f"{type(e).__name__}: {e}"
+        log.warning("%s: %s (attempt %d)", video_id, reason, attempts)
+        status = Status.PASSED if attempts < MAX_ATTEMPTS else failed
+        _settle(state, video_id, status, reason)
+        return status
+    finally:
+        if (layout.tmp / video_id).exists():
+            log.warning("%s: could not remove %s", video_id, layout.tmp / video_id)
+    state.mark(video_id, Status.ANALYZED)
+    return Status.ANALYZED
+
+
+def _settle(state: State, video_id: str, status: Status, reason: str | None = None) -> None:
+    """Mark the video; a song lost to a failure or a gate gets its best duplicate back."""
+    state.mark(video_id, status, reason)
+    if status in (Status.DOWNLOAD_FAILED, Status.ANALYSIS_FAILED, Status.GATED_OUT):
+        revived = state.revive_duplicate(video_id)
+        if revived:
+            log.info("%s %s; its duplicate %s takes its place", video_id, status.value, revived)
+
+
+def _next_fetch(state: State) -> str | None:
+    """The next video to fetch, from the bucket ``pick_bucket`` names; from the other bucket
+    when that one has none, unless the Hindi share would fall below ``MIN_HINDI_SHARE`` while
+    Hindi songs may still come.
+    """
+    counts = state.counts()
+    first = pick_bucket(counts)
+    for bucket in _order(first):
+        if bucket == WORLD and first == HINDI and not _world_may_fill_in(state, counts):
+            return None
+        ids = state.next_to_fetch(bucket, 1)
+        if ids:
+            return ids[0]
+    return None
+
+
+def _world_may_fill_in(state: State, counts: dict[str, dict[str, int]]) -> bool:
+    hindi, world = (_n(counts, Status.EXTRACTED, b) for b in BUCKETS)
+    if hindi / (hindi + world + 1) >= MIN_HINDI_SHARE:
+        return True
+    return _n(counts, Status.CANDIDATE, HINDI) == 0 and _broaden(state, HINDI) is None
+
+
+class _Pacer:
+    """A random wait of ``MIN_GAP_S``-``MAX_GAP_S`` before every download but the first."""
+
+    def __init__(self, sleep: Sleep, rng: random.Random) -> None:
+        self._sleep, self._rng, self._first = sleep, rng, True
+
+    def wait(self) -> None:
+        if not self._first:
+            self._sleep(self._rng.uniform(MIN_GAP_S, MAX_GAP_S))
+        self._first = False
+
+
+def _fetch_next(
+    state: State, layout: Layout, pacer: _Pacer, **kw: Any
+) -> tuple[str, Status] | None:
+    """Fetch the next video; ``None`` at the daily cap or when there is none to fetch."""
+    if state.count_today("download") >= DAILY_DOWNLOADS:
+        return None
+    video_id = _next_fetch(state)
+    if video_id is None:
+        return None
+    pacer.wait()
+    return video_id, fetch_one(state, layout, video_id, **kw)
+
+
+def fetch_some(
+    state: State,
+    layout: Layout,
+    *,
+    limit: int | None,
+    cookies: Cookies | None,
+    sleep: Sleep = time.sleep,
+    rng: random.Random | None = None,
+    download: Download = download,
+    analyze: Analyze = analyze,
+) -> dict[str, int]:
+    """Fetch up to ``limit`` songs (attempts); returns how many ended in each status."""
+    pacer = _Pacer(sleep, rng or random.Random())
+    out: Counter[str] = Counter()
+    while limit is None or out.total() < limit:
+        done = _fetch_next(
+            state, layout, pacer, cookies=cookies, download=download, analyze=analyze
+        )
+        if done is None:
+            break
+        out[done[1].value] += 1
+    return dict(out)
+
+
+# --- extract -----------------------------------------------------------------------------
+
+
+def _extract_one(
+    state: State, layout: Layout, video_id: str, method: NoteMethod, gates: GateConfig
+) -> tuple[Status, tuple[str, ...]]:
+    record = layout.songs / f"yt-{video_id}.json"
+    try:
+        a = load_analysis(layout.analysis / f"{video_id}.npz")
+        song = label_phrases(extract(a, method))
+        result = check(song, a, gates)
+    except Exception as e:
+        log.warning("%s: extraction failed: %s: %s", video_id, type(e).__name__, e)
+        record.unlink(missing_ok=True)
+        _settle(state, video_id, Status.ANALYSIS_FAILED, f"{type(e).__name__}: {e}")
+        return Status.ANALYSIS_FAILED, ()
+    if not result.passed:
+        record.unlink(missing_ok=True)
+        _settle(state, video_id, Status.GATED_OUT, ",".join(result.reasons))
+        return Status.GATED_OUT, result.reasons
+    row = state.get(video_id)
+    extra = {
+        "bucket": row.bucket,
+        "views": row.views,
+        "likes": row.likes,
+        "dislikes": row.dislikes,
+        "method": method,
+        "gates": {"measures": result.measures, "config": dataclasses.asdict(gates)},
+    }
+    write_record(record, song, extra)
+    state.mark(video_id, Status.EXTRACTED)
+    return Status.EXTRACTED, ()
+
+
+def extract_all(
+    state: State, layout: Layout, *, method: NoteMethod, gates: GateConfig, only_new: bool
+) -> dict[str, int]:
+    """Extract the ANALYZED songs, or with ``only_new=False`` every song with an analysis
+    (ANALYZED, EXTRACTED, GATED_OUT) again. Returns how many were ``extracted``,
+    ``gated_out`` and ``failed``, and ``gate:<reason>`` per gate failed.
+    """
+    wanted = [Status.ANALYZED]
+    if not only_new:
+        wanted += [Status.EXTRACTED, Status.GATED_OUT]
+    out: Counter[str] = Counter(extracted=0, gated_out=0, failed=0)
+    for video_id in state.ids_with_status(wanted):
+        status, reasons = _extract_one(state, layout, video_id, method, gates)
+        out["failed" if status is Status.ANALYSIS_FAILED else status.value] += 1
+        out.update(f"gate:{r}" for r in reasons)
+    return dict(out)
+
+
+# --- run ---------------------------------------------------------------------------------
+
+
+def _to_next_day(now: datetime) -> float:
+    tomorrow = (now.astimezone(UTC) + timedelta(days=1)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    return (tomorrow - now).total_seconds()
+
+
+def run(
+    state: State,
+    layout: Layout,
+    *,
+    target: int = 10_000,
+    cookies: Cookies | None,
+    method: NoteMethod,
+    gates: GateConfig,
+    clock: Clock = lambda: datetime.now(UTC),
+    sleep: Sleep = time.sleep,
+    rng: random.Random | None = None,
+    runner: candidates.SearchRunner = candidates.ytdlp_flat_search,
+    session: requests.Session | None = None,
+    download: Download = download,
+    analyze: Analyze = analyze,
+) -> RunReport:
+    """Search, rate, fetch and extract in turn until ``target`` songs are EXTRACTED, every
+    query is run and nothing is left to rate or fetch, or YouTube blocks the client.
+
+    Search runs while fewer than ``COLLECT_AHEAD`` candidates wait, from the bucket
+    ``pick_bucket`` names (the other when that one's queries are all run). When every step
+    waits on a daily cap or a rate limit the run sleeps, at most ``IDLE_S`` at a time.
+    """
+    searches = _Searches(runner)
+    session = session or new_session()
+    pacer = _Pacer(sleep, rng or random.Random())
+    collected = rated = fetched = 0
+
+    def report(why: Literal["target", "exhausted", "blocked"], message: str = "") -> RunReport:
+        extracted = _n(state.counts(), Status.EXTRACTED)
+        return RunReport(extracted, collected, rated, fetched, why, message)
+
+    try:
+        while True:
+            counts = state.counts()
+            if _n(counts, Status.EXTRACTED) >= target:
+                return report("target")
+            order = _order(pick_bucket(counts))
+            plans = [(b, broaden) for b in order if (broaden := _broaden(state, b)) is not None]
+            progressed = False
+            if plans and _n(counts, Status.CANDIDATE) < COLLECT_AHEAD:
+                bucket, broaden = plans[0]
+                collected += candidates.collect(
+                    state, bucket, broaden=broaden, max_queries=COLLECT_SLICE, runner=searches
+                )
+                progressed = True
+            looked_up = rate(state, limit=RATE_SLICE, session=session, sleep=sleep).looked_up
+            rated += looked_up
+            progressed |= looked_up > 0
+            done = _fetch_next(
+                state, layout, pacer, cookies=cookies, download=download, analyze=analyze
+            )
+            if done is not None:
+                fetched += 1
+                progressed = True
+                if done[1] is Status.ANALYZED:
+                    _extract_one(state, layout, done[0], method, gates)
+            if progressed:
+                continue
+            if not plans and _n(state.counts(), Status.CANDIDATE) == 0:
+                if not any(state.next_to_fetch(b, 1) for b in BUCKETS):
+                    return report("exhausted")
+            sleep(min(IDLE_S, _to_next_day(clock())))
+    except BotBlocked as e:
+        return report("blocked", str(e))
+
+
+# --- status ------------------------------------------------------------------------------
+
+
+def status_text(state: State) -> str:
+    """How far the corpus has come: videos per bucket and status, searches, today's caps."""
+    counts = state.counts()
+    spec = candidates.load_queries()
+    lines = []
+    for bucket in BUCKETS:
+        c = counts.get(bucket, {})
+        total = sum(c.values())
+        all_queries = candidates.expand_queries(spec, bucket, broaden=True)
+        ran = len(state.queries_run(bucket) & set(all_queries))
+        lines.append(f"{bucket}: {total} videos, {ran}/{len(all_queries)} searches run")
+        lines += [f"  {s.value}: {c[s.value]}" for s in Status if s.value in c]
+    hindi, world = (_n(counts, Status.EXTRACTED, b) for b in BUCKETS)
+    share = f"{hindi / (hindi + world):.0%}" if hindi + world else "-"
+    lines.append(f"Hindi share of extracted: {share}")
+    lines.append(
+        f"today (UTC): {state.count_today('rating')}/{DAILY_LOOKUPS} rating lookups,"
+        f" {state.count_today('download')}/{DAILY_DOWNLOADS} downloads"
+    )
+    return "\n".join(lines)
