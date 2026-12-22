@@ -20,10 +20,13 @@ import argparse
 import json
 from pathlib import Path
 
+from music_decoder.compose import tune_stats
 from music_decoder.compose.phrase_train import youtube_source
 from music_decoder.compose.tune_corpus import Song, build_stats, pilot_stats, read_song
 from music_decoder.compose.tune_metrics import FEATURES
 from music_decoder.corpus.record import read_records
+
+SHIPPED = Path(tune_stats.__file__).parent / "data" / "tune_stats.json"
 
 
 def main() -> None:
@@ -33,6 +36,8 @@ def main() -> None:
     parser.add_argument("--pilot", type=Path, nargs="+")
     parser.add_argument("--youtube", type=Path, metavar="SONGS_DIR", help="corpus song records")
     args = parser.parse_args()
+    if args.youtube is not None and args.out.expanduser().resolve() == SHIPPED.resolve():
+        parser.error("with --youtube, give --out outside the package: these stats are not shipped")
     extra = read_records(args.youtube.expanduser()) if args.youtube is not None else {}
     if args.youtube is not None and not extra:
         parser.error(f"no song records in {args.youtube}")

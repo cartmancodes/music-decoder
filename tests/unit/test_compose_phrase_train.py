@@ -179,3 +179,61 @@ def test_build_tune_stats_counts_the_youtube_songs(tmp_path, monkeypatch):
     after = json.loads(out.read_text())["meta"]
     assert after["songs"] == before["songs"] + 2
     assert after["sources"] == [*before["sources"], ptr.youtube_source(2)]
+
+
+def test_train_script_refuses_to_write_corpus_weights_into_the_package(
+    tmp_path, monkeypatch, capsys
+):
+    songs_dir = tmp_path / "songs"
+    songs_dir.mkdir()
+    write_record(
+        songs_dir / "yt-aaaaaaaaaaa.json", _song("yt-aaaaaaaaaaa", minor=False, every=4), {}
+    )
+    script = _script("train_phrase_model")
+
+    def never(*_a, **_k):
+        raise AssertionError("trained into the package")
+
+    monkeypatch.setattr(script, "build_songs", never)  # a failing run must not really train
+    monkeypatch.setattr("sys.argv", ["train_phrase_model", str(MINI), "--youtube", str(songs_dir)])
+    with pytest.raises(SystemExit) as exc:
+        script.main()
+    assert exc.value.code != 0 and "--out" in capsys.readouterr().err
+
+
+def test_surprise_names_each_fallback_and_every_mode_falling_back():
+    few = [("major", True, 1.0)] * 5 + [("major", False, 9.0)] * 40 + [("minor", False, 2.0)] * 3
+    surprise, note = ptr._surprise(few, aimed=True)
+    assert surprise["major"][0] == 9.0 and surprise["minor"][0] == 2.0
+    assert note == "all held-out songs (fewer than 30 aimed windows in every mode)"
+    many = [("major", True, 1.0)] * 30 + [("major", False, 9.0)] * 40 + [("minor", False, 2.0)]
+    surprise, note = ptr._surprise(many, aimed=True)
+    assert surprise["major"][0] == 1.0
+    assert note == (
+        "aimed held-out songs; all held-out songs for minor (fewer than 30 aimed windows)"
+    )
+    assert ptr._surprise(few, aimed=False)[1] == "all held-out songs"
+
+
+def test_the_package_files_are_used_whatever_the_shell_says():
+    import os
+
+    from music_decoder.compose.phrase_model import WEIGHTS_ENV
+    from music_decoder.compose.tune_stats import STATS_ENV
+
+    assert WEIGHTS_ENV not in os.environ and STATS_ENV not in os.environ
+
+
+def test_build_tune_stats_refuses_to_write_corpus_stats_into_the_package(tmp_path, monkeypatch):
+    songs_dir = tmp_path / "songs"
+    songs_dir.mkdir()
+    write_record(
+        songs_dir / "yt-aaaaaaaaaaa.json", _song("yt-aaaaaaaaaaa", minor=False, every=4), {}
+    )
+    script = _script("build_tune_stats")
+    before = script.SHIPPED.read_bytes()
+    argv = ["build_tune_stats", "--pop909", str(MINI), "--out", str(script.SHIPPED)]
+    monkeypatch.setattr("sys.argv", [*argv, "--youtube", str(songs_dir)])
+    with pytest.raises(SystemExit) as exc:
+        script.main()
+    assert exc.value.code != 0 and script.SHIPPED.read_bytes() == before

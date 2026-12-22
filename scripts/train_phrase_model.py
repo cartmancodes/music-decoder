@@ -52,6 +52,8 @@ def main() -> None:
     ap.add_argument("--steps", type=int, default=STEPS)
     ap.add_argument("--youtube", type=Path, metavar="SONGS_DIR", help="corpus song records")
     args = ap.parse_args()
+    if args.youtube is not None and args.out.expanduser().resolve() == WEIGHTS_PATH.resolve():
+        ap.error("with --youtube, give --out outside the package: these weights are not shipped")
     extra = read_records(args.youtube.expanduser()) if args.youtube is not None else {}
     if args.youtube is not None and not extra:
         ap.error(f"no song records in {args.youtube}")

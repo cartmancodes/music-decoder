@@ -215,7 +215,7 @@ def _surprise(
     """(mode -> (median, IQR) of bits per bar, what set them) from (mode, aimed, bits) windows.
 
     With ``aimed``, a mode with fewer than MIN_AIMED_WINDOWS aimed windows uses all of its
-    windows, and the description names it.
+    windows, and the description names it (or says every mode did).
     """
     surprise, fell_back = {}, []
     for mode in ("major", "minor"):
@@ -231,6 +231,11 @@ def _surprise(
             )
     if not aimed:
         return surprise, ALL_HELD_OUT
+    if fell_back and set(fell_back) == set(surprise):
+        return (
+            surprise,
+            f"{ALL_HELD_OUT} (fewer than {MIN_AIMED_WINDOWS} aimed windows in every mode)",
+        )
     note = "aimed held-out songs"
     if fell_back:
         note += (
