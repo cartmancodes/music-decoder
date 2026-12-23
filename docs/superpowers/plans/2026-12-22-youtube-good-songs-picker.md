@@ -23,7 +23,7 @@
 - Song record names: `yt-<videoId>`; POP909 names stay as they are.
 - Meter: only 4/4 songs enter the corpus.
 - The writer and every guitar guarantee of `compose` are untouched; defaults of `compose` do not change in this plan.
-- Run tests with `PYTHONPATH=src /Users/shubhojeet/Projects/music-decoder/.venv/bin/python -m pytest`. No test touches the network or downloads a model: network, yt-dlp, Demucs, pyin and basic-pitch are faked at the module boundary.
+- Run tests with `PYTHONPATH=src .venv/bin/python -m pytest`. No test touches the network or downloads a model: network, yt-dlp, Demucs, pyin and basic-pitch are faked at the module boundary.
 - Code style: ruff (line length 100), typed signatures, the package's existing error types (`music_decoder.errors`).
 
 ## Review Focus
