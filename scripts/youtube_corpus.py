@@ -24,16 +24,15 @@ import json
 import logging
 import random
 import sys
-import tempfile
 from pathlib import Path
 from typing import IO, get_args
 
-from music_decoder.compose.tune_corpus import SIXTEENTHS_PER_BAR, Song
 from music_decoder.corpus import pipeline, reference
 from music_decoder.corpus.analysis import load_analysis
 from music_decoder.corpus.download import parse_cookie_option, sweep_tmp
 from music_decoder.corpus.extract import NoteMethod, build_grid
 from music_decoder.corpus.gates import DEFAULT_GATES
+from music_decoder.corpus.listen import render_passage
 from music_decoder.corpus.rating import rate
 from music_decoder.corpus.record import song_from_dict
 from music_decoder.corpus.state import DEFAULT_ROOT, Layout, State, Status, layout
@@ -41,7 +40,6 @@ from music_decoder.ingest.youtube import BotBlocked
 
 EXIT_BLOCKED = 3
 EXIT_FAILING = 4
-LISTEN_BARS = 16
 LISTEN_SEED = 0
 
 log = logging.getLogger("youtube_corpus")
@@ -196,22 +194,11 @@ def eval_reference(args: argparse.Namespace, lay: Layout) -> int:
     return 0
 
 
-def _first_phrase_bar(song: Song) -> int:
-    for letter, first, _ in song.phrases:
-        if letter.isupper():
-            return first
-    return min((n.onset // SIXTEENTHS_PER_BAR for n in song.notes), default=0)
-
-
 def listen(state: State, lay: Layout, *, n: int, out: Path, seed: int = LISTEN_SEED) -> None:
-    """Render ``LISTEN_BARS`` bars from the first melodic phrase of ``n`` EXTRACTED songs, half
-    Hindi and half world, as solo piano, with ``index.md`` linking each to the same moment of
-    its video.
+    """Render the first melodic phrase of ``n`` EXTRACTED songs, half Hindi and half world, as
+    solo piano (``corpus.listen.render_passage``), with ``index.md`` linking each to the same
+    moment of its video.
     """
-    import pretty_midi
-
-    from music_decoder import synth
-
     rng = random.Random(seed)
     picks: list[tuple[str, str]] = []
     for bucket, k in ((pipeline.HINDI, n // 2), (pipeline.WORLD, n - n // 2)):
@@ -222,22 +209,8 @@ def listen(state: State, lay: Layout, *, n: int, out: Path, seed: int = LISTEN_S
     for i, (bucket, video_id) in enumerate(picks, start=1):
         data = json.loads((lay.songs / f"yt-{video_id}.json").read_text(encoding="utf-8"))
         song, extra = song_from_dict(data)
-        bar = _first_phrase_bar(song)
-        lo, hi = bar * SIXTEENTHS_PER_BAR, (bar + LISTEN_BARS) * SIXTEENTHS_PER_BAR
-        sixteenth_s = 60.0 / song.tempo / 4
-        piano = pretty_midi.Instrument(program=0, name="Acoustic Grand Piano")
-        for note in song.notes:
-            if lo <= note.onset < hi:
-                start = (note.onset - lo) * sixteenth_s
-                end = start + max(note.duration, 1) * sixteenth_s
-                piano.notes.append(pretty_midi.Note(90, note.pitch, start, end))
-        pm = pretty_midi.PrettyMIDI(initial_tempo=float(song.tempo))
-        pm.instruments.append(piano)
         wav = out / f"{i:02d}-{bucket}-{video_id}.wav"
-        with tempfile.TemporaryDirectory(dir=lay.tmp) as tmp:
-            midi = Path(tmp) / "melody.mid"
-            pm.write(str(midi))
-            synth.render_wav(midi, wav)
+        lo = render_passage(song, wav)
         grid = build_grid(load_analysis(lay.analysis / f"{video_id}.npz"), extra["method"])
         seconds = int(grid.times_s[min(lo, len(grid.times_s) - 1)])
         title = state.get(video_id).title

@@ -24,13 +24,12 @@ import fcntl
 import json
 import random
 import sys
-import tempfile
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 from typing import IO, Any
 
-from music_decoder.compose.tune_corpus import SIXTEENTHS_PER_BAR, Song
+from music_decoder.compose.tune_corpus import SIXTEENTHS_PER_BAR
 from music_decoder.corpus import labels, midi_song
 from music_decoder.corpus.lakh import (
     DEFAULT_ROOT,
@@ -41,13 +40,13 @@ from music_decoder.corpus.lakh import (
     read_catalogue,
     write_catalogue,
 )
+from music_decoder.corpus.listen import render_passage
 from music_decoder.corpus.record import song_from_dict, write_record
 from music_decoder.ingest.youtube import BotBlocked
 
 EXIT_BUSY = 1
 EXIT_BLOCKED = 3
 EXIT_FAILING = 4
-LISTEN_BARS = 16
 LISTEN_SEED = 0
 PROGRESS_EVERY = 1000  # songs between two progress lines of convert
 
@@ -242,42 +241,17 @@ def status(lay: Layout) -> int:
     return 0
 
 
-def _first_phrase_bar(song: Song) -> int:
-    for letter, first, _ in song.phrases:
-        if letter.isupper():
-            return first
-    return min((n.onset // SIXTEENTHS_PER_BAR for n in song.notes), default=0)
-
-
 def listen(lay: Layout, *, n: int, out: Path, seed: int) -> int:
-    """Render ``LISTEN_BARS`` bars from the first melodic phrase of ``n`` random records as
-    solo piano, with ``index.md`` naming each one's artist and title."""
-    import pretty_midi
-
-    from music_decoder import synth
-
+    """Render the first melodic phrase of ``n`` random records as solo piano
+    (``corpus.listen.render_passage``), with ``index.md`` naming each one's artist and title."""
     paths = sorted(lay.songs.glob("*.json"))
     picks = random.Random(seed).sample(paths, min(max(n, 0), len(paths)))
     out.mkdir(parents=True, exist_ok=True)
     lines = ["# Lakh melodies, solo piano", ""]
     for i, path in enumerate(picks, start=1):
         song, extra = song_from_dict(json.loads(path.read_text(encoding="utf-8")))
-        bar = _first_phrase_bar(song)
-        lo, hi = bar * SIXTEENTHS_PER_BAR, (bar + LISTEN_BARS) * SIXTEENTHS_PER_BAR
-        sixteenth_s = 60.0 / song.tempo / 4
-        piano = pretty_midi.Instrument(program=0, name="Acoustic Grand Piano")
-        for note in song.notes:
-            if lo <= note.onset < hi:
-                start = (note.onset - lo) * sixteenth_s
-                end = start + max(note.duration, 1) * sixteenth_s
-                piano.notes.append(pretty_midi.Note(90, note.pitch, start, end))
-        pm = pretty_midi.PrettyMIDI(initial_tempo=float(song.tempo))
-        pm.instruments.append(piano)
         wav = out / f"{i:02d}-{song.name}.wav"
-        with tempfile.TemporaryDirectory() as tmp:
-            midi = Path(tmp) / "melody.mid"
-            pm.write(str(midi))
-            synth.render_wav(midi, wav)
+        bar = render_passage(song, wav) // SIXTEENTHS_PER_BAR
         artist, title, midi_file = (extra.get(k, "?") for k in ("artist", "title", "midi"))
         lines.append(f"{i}. `{wav.name}` {artist} - {title} (from bar {bar + 1}, {midi_file})")
     (out / "index.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
