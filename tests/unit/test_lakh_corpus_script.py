@@ -56,14 +56,14 @@ def _write_midi(path: Path, *, melody_name: str = "Melody", bars: int = 40) -> N
 
 def _raw(root: Path) -> Path:
     """Four clean-subset songs: one good, one with no melody track, one unreadable, and one
-    whose first version is unreadable and second good."""
+    whose first version is unreadable and second good (its own notes, not the first's)."""
     clean = root / "raw" / "clean_midi"
     _write_midi(clean / "Alpha" / "One.mid")
     _write_midi(clean / "Alpha" / "Two.mid", melody_name="Strings")
     (clean / "Beta").mkdir(parents=True)
     (clean / "Beta" / "Three.mid").write_bytes(bytes(range(256)) * 4)
     (clean / "Beta" / "Four.mid").write_bytes(b"not a midi file")
-    _write_midi(clean / "Beta" / "Four.1.mid")
+    _write_midi(clean / "Beta" / "Four.1.mid", bars=44)
     return root
 
 
@@ -137,9 +137,10 @@ def test_missing_files_are_skipped_and_a_song_with_none_is_missing(tmp_path: Pat
     root = tmp_path / "root"
     lay = layout(root)
     _write_midi(lay.raw / "clean_midi" / "Alpha" / "One.mid")
+    one = ("gone/a.mid", "clean_midi/Alpha/One.mid")
     entries = [
-        Entry("lmd-aaaaaaaaaaaa", "Alpha", "One", ("gone/a.mid", "clean_midi/Alpha/One.mid"), "x"),
-        Entry("lmd-bbbbbbbbbbbb", "Gamma", "None", ("gone/b.mid", "gone/c.mid"), "x"),
+        Entry("lmd-aaaaaaaaaaaa", "Alpha", "One", one, 2, "x"),
+        Entry("lmd-bbbbbbbbbbbb", "Gamma", "None", ("gone/b.mid", "gone/c.mid"), 2, "x"),
     ]
     write_catalogue(entries, lay.catalogue)
     assert _run("convert", "--root", str(root)) == 0

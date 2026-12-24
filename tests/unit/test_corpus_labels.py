@@ -40,6 +40,7 @@ def _entry(n: int, artist: str = "The Beatles", title: str = "Hey Jude") -> Entr
         artist=artist,
         title=title,
         files=(f"clean_midi/{artist}/{title}.mid",),
+        named=1,
         source="lakh-clean",
     )
 

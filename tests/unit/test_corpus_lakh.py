@@ -13,19 +13,22 @@ from music_decoder.corpus.lakh import (
     DEFAULT_ROOT,
     MAX_FILES,
     MIN_MATCH_SCORE,
+    CatalogueError,
     Entry,
     build_catalogue,
     layout,
     norm,
     read_catalogue,
     song_id,
+    title_confirmed,
     write_catalogue,
 )
 
 
 def _touch(path: Path) -> None:
+    """A file whose bytes are its own path, so no two test files share content."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"")
+    path.write_bytes(str(path).encode())
 
 
 def _md5(tag: str) -> str:
@@ -44,9 +47,13 @@ def _matched(
     tracks: dict[str, tuple[str, str, dict[str, float]]],
     *,
     missing: frozenset[str] = frozenset(),
+    names: dict[str, list[str]] | None = None,
 ) -> None:
-    """Write the scores, the track list and every matched file not in ``missing``."""
+    """Write the scores, the track list, every matched file not in ``missing`` and the
+    original names of the files in ``names`` (tag -> names) as ``md5_to_paths.json``."""
     raw.mkdir(parents=True, exist_ok=True)
+    paths = {_md5(tag): list(n) for tag, n in (names or {}).items()}
+    (raw / "md5_to_paths.json").write_text(json.dumps(paths), encoding="utf-8")
     scores = {
         track: {_md5(tag): score for tag, score in md5s.items()}
         for track, (_, _, md5s) in tracks.items()
@@ -108,6 +115,7 @@ def test_clean_subset_groups_versions(tmp_path: Path) -> None:
         artist="A",
         title="Song",
         files=("clean_midi/A/Song.mid", "clean_midi/A/Song.1.mid"),
+        named=2,
         source="lakh-clean",
     )
     assert by_title["Other"].files == ("clean_midi/A/Other.mid",)
@@ -145,6 +153,7 @@ def test_matched_orders_by_score_and_drops_low(tmp_path: Path) -> None:
         artist="Band",
         title="Tune",
         files=(_matched_path(track, "m09"), _matched_path(track, "m07")),
+        named=0,
         source="lakh-matched",
     )
     assert entry.files[0].startswith("lmd_matched/A/A/A/")
@@ -211,13 +220,22 @@ def test_unique_tracks_bad_bytes_are_replaced(tmp_path: Path) -> None:
 
 def test_catalogue_round_trip(tmp_path: Path) -> None:
     entries = [
-        Entry(song_id("A", "Song"), "A", "Song", ("clean_midi/A/Song.mid",), "lakh-clean"),
-        Entry(song_id("Bänd", "Tune"), "Bänd", "Tune", ("lmd_matched/x.mid",), "lakh-matched"),
+        Entry(song_id("A", "Song"), "A", "Song", ("clean_midi/A/Song.mid",), 1, "lakh-clean"),
+        Entry(song_id("Bänd", "Tune"), "Bänd", "Tune", ("lmd_matched/x.mid",), 0, "lakh-matched"),
     ]
     path = tmp_path / "catalogue.jsonl"
     write_catalogue(entries, path)
     assert read_catalogue(path) == entries
     assert len(path.read_text(encoding="utf-8").splitlines()) == 2
+    assert json.loads(path.read_text(encoding="utf-8").splitlines()[0])["named"] == 1
+
+
+def test_a_catalogue_without_named_must_be_rebuilt(tmp_path: Path) -> None:
+    path = tmp_path / "catalogue.jsonl"
+    row = {"song_id": "lmd-x", "artist": "A", "title": "S", "files": ["a.mid"], "source": "x"}
+    path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    with pytest.raises(CatalogueError, match="rebuild the catalogue"):
+        read_catalogue(path)
 
 
 def test_matched_copy_listed_once_at_best_score(tmp_path: Path) -> None:
@@ -246,14 +264,141 @@ def test_matched_copy_of_a_clean_file_is_dropped(tmp_path: Path) -> None:
     assert entry.files == ("clean_midi/Band/Tune.mid", _matched_path(track, "other"))
 
 
-def test_matched_copy_kept_for_another_song(tmp_path: Path) -> None:
+def test_title_confirmed() -> None:
+    assert title_confirmed("Happiness Is a Warm Gun", ["Beatles, The/Happiness-Is-A-Warm-Gun.mid"])
+    assert title_confirmed("Hey Jude (Live)", ["misc/HEYJUDE.MID"])  # the title without spaces
+    assert title_confirmed("Hey Jude", ["a/Hey.mid", "b/Jude.mid"])  # words from every name
+    assert not title_confirmed("Hey Jude", ["Beatles/Let It Be.mid"])
+    assert not title_confirmed("Go", ["Go/Go.mid"])  # no word longer than two characters
+    assert not title_confirmed("Hey Jude", [])
+
+
+def test_a_file_matched_to_two_tracks_goes_to_the_confirmed_one(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    one, two = "TRAAAGR128F425B14B", "TRBBBXX128F425B14C"
+    _matched(
+        raw,
+        {one: ("Band", "Tune", {"x": 0.7}), two: ("Other", "Song", {"x": 0.9})},
+        names={"x": ["Band - Tune.mid"]},
+    )
+    (entry,) = build_catalogue(raw)  # Other - Song is left with no file
+    assert (entry.title, entry.files, entry.named) == ("Tune", (_matched_path(one, "x"),), 1)
+
+
+def test_with_no_confirmed_track_the_best_score_wins(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    one, two = "TRAAAGR128F425B14B", "TRBBBXX128F425B14C"
+    _matched(
+        raw,
+        {one: ("Band", "Tune", {"x": 0.7}), two: ("Other", "Song", {"x": 0.9})},
+        names={"x": ["unnamed/track01.mid"]},
+    )
+    (entry,) = build_catalogue(raw)
+    assert (entry.title, entry.files, entry.named) == ("Song", (_matched_path(two, "x"),), 0)
+
+
+def test_a_score_tie_goes_to_the_smaller_track_id(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    one, two = "TRAAAGR128F425B14B", "TRBBBXX128F425B14C"
+    _matched(raw, {two: ("Other", "Song", {"x": 0.8}), one: ("Band", "Tune", {"x": 0.8})})
+    (entry,) = build_catalogue(raw)
+    assert entry.files == (_matched_path(one, "x"),)
+
+
+def test_a_matched_copy_of_a_clean_file_under_another_artist_spelling_is_not_listed(
+    tmp_path: Path,
+) -> None:
+    raw = tmp_path / "raw"
+    clean = raw / "clean_midi" / "The Beatles" / "Hey Jude.mid"
+    clean.parent.mkdir(parents=True)
+    clean.write_bytes(b"MThd hey jude")
+    copy = hashlib.md5(b"MThd hey jude").hexdigest()
+    track = "TRAAAGR128F425B14B"
+    _matched(raw, {track: ("Beatles", "Hey Jude", {copy: 0.9})}, names={copy: ["Hey Jude.mid"]})
+    (entry,) = build_catalogue(raw)  # the Beatles row is left with no file
+    assert (entry.artist, entry.files, entry.named) == (
+        "The Beatles",
+        ("clean_midi/The Beatles/Hey Jude.mid",),
+        1,
+    )
+
+
+def test_identical_clean_files_are_listed_once_with_the_smallest_song_id(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    for artist in ("The Beatles", "Beatles"):
+        path = raw / "clean_midi" / artist / "Hey Jude.mid"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"MThd hey jude")
+    (raw / "clean_midi" / "Beatles" / "Hey Jude.1.mid").write_bytes(b"MThd hey jude")
+    (entry,) = build_catalogue(raw)
+    owner = min(song_id("The Beatles", "Hey Jude"), song_id("Beatles", "Hey Jude"))
+    assert entry.song_id == owner
+    assert len(entry.files) == 1 and entry.named == 1
+
+
+def test_named_counts_clean_then_confirmed_files_listed_before_the_others(tmp_path: Path) -> None:
     raw = tmp_path / "raw"
     _touch(raw / "clean_midi" / "Band" / "Tune.mid")
-    copy = hashlib.md5(b"").hexdigest()  # the clean file's bytes, but under another song
     track = "TRAAAGR128F425B14B"
-    _matched(raw, {track: ("Band", "Other", {copy: 0.9})})
+    _matched(
+        raw,
+        {track: ("Band", "Tune", {"plain": 0.95, "named": 0.7, "low": 0.65})},
+        names={"plain": ["x/untitled.mid"], "named": ["Band/Tune.mid"]},
+    )
+    (entry,) = build_catalogue(raw)
+    assert entry.files == (
+        "clean_midi/Band/Tune.mid",
+        _matched_path(track, "named"),
+        _matched_path(track, "plain"),
+        _matched_path(track, "low"),
+    )
+    assert entry.named == 2
+
+
+def test_lmd_matched_without_md5_to_paths_is_an_error(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    _matched(raw, {"TRAAAGR128F425B14B": ("Band", "Tune", {"x": 0.9})})
+    (raw / "md5_to_paths.json").unlink()
+    with pytest.raises(CatalogueError) as info:
+        build_catalogue(raw)
+    assert "md5_to_paths.json" in str(info.value)
+    assert "https://colinraffel.com/projects/lmd/" in str(info.value)
+
+
+def _content_md5(raw: Path, rel: str) -> str:
+    if rel.startswith("lmd_matched/"):
+        return Path(rel).stem
+    return hashlib.md5((raw / rel).read_bytes()).hexdigest()
+
+
+def test_no_file_content_is_listed_in_two_rows(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    for artist, title, data in (
+        ("The Beatles", "Hey Jude", b"jude"),
+        ("Beatles", "Hey Jude", b"jude"),
+        ("Beatles", "Let It Be", b"let it be"),
+        ("Queen", "Bohemian Rhapsody", b"rhapsody"),
+    ):
+        path = raw / "clean_midi" / artist / f"{title}.mid"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    jude, rhapsody = hashlib.md5(b"jude").hexdigest(), hashlib.md5(b"rhapsody").hexdigest()
+    a, b, c = "TRAAAGR128F425B14B", "TRBBBXX128F425B14C", "TRCCCAB128F425B14D"
+    _matched(
+        raw,
+        {
+            a: ("Beatles", "Hey Jude - Remastered", {jude: 0.9, "shared": 0.8, "alone": 0.7}),
+            b: ("Queen", "Bohemian Rhapsody", {rhapsody: 0.9, "shared": 0.85}),
+            c: ("Queen", "We Will Rock You", {"shared": 0.7, "rock": 0.9}),
+        },
+        names={"shared": ["Queen/We Will Rock You.mid"]},
+    )
     entries = build_catalogue(raw)
-    assert sorted(len(e.files) for e in entries) == [1, 1]
+    listed = [_content_md5(raw, rel) for e in entries for rel in e.files]
+    assert len(listed) == len(set(listed))
+    assert len(listed) == 6  # every distinct file is listed once
+    by_title = {e.title: e for e in entries}
+    assert by_title["We Will Rock You"].files[0] == _matched_path(c, "shared")
 
 
 @pytest.mark.parametrize(
@@ -270,6 +415,7 @@ def test_matched_copy_kept_for_another_song(tmp_path: Path) -> None:
 def test_odd_track_ids_and_md5s_are_skipped(tmp_path: Path, track: str, md5: str) -> None:
     raw = tmp_path / "raw"
     raw.mkdir()
+    (raw / "md5_to_paths.json").write_text("{}", encoding="utf-8")
     (raw / "match_scores.json").write_text(json.dumps({track: {md5: 0.9}}), encoding="utf-8")
     (raw / "unique_tracks.txt").write_text(f"{track}<SEP>S<SEP>Band<SEP>Tune\n", encoding="utf-8")
     if len(track) >= 5:  # a file where an unchecked path points, so only the check stops it
@@ -283,9 +429,10 @@ def test_odd_score_values_are_skipped(tmp_path: Path) -> None:
     _matched(raw, {track: ("Band", "Tune", {"good": 0.9})})
     scores = json.loads((raw / "match_scores.json").read_text(encoding="utf-8"))
     scores[track].update({"b" * 32: "high", "c" * 32: True, "d" * 32: None})
+    scores[track].update({"e" * 32: float("nan"), "f" * 32: float("inf")})
     scores["TRBBBXX128F425B14C"] = ["not", "a", "dict"]
     (raw / "match_scores.json").write_text(json.dumps(scores), encoding="utf-8")
-    for md5 in ("b" * 32, "c" * 32, "d" * 32):
+    for md5 in ("b" * 32, "c" * 32, "d" * 32, "e" * 32, "f" * 32):
         _touch(raw / _matched_path(track, md5))
     (entry,) = build_catalogue(raw)
     assert entry.files == (_matched_path(track, "good"),)
