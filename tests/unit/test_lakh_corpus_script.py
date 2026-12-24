@@ -1,0 +1,290 @@
+"""The Lakh corpus command line: catalogue, convert, label, status and listen on a tiny raw/."""
+
+from __future__ import annotations
+
+import fcntl
+import importlib.util
+import json
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pretty_midi
+import pytest
+
+from music_decoder.corpus import labels, midi_song
+from music_decoder.corpus.labels import LabelReport, VotesDown, utc_today
+from music_decoder.corpus.lakh import Entry, layout, read_catalogue, song_id, write_catalogue
+from music_decoder.corpus.record import song_from_dict
+from music_decoder.ingest.youtube import BotBlocked
+
+ROOT = Path(__file__).resolve().parents[2]
+
+_BPM = 120.0
+_EIGHTH = 60.0 / _BPM / 2
+_LINE = (60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64, 62)
+_TRIADS = ((48, 52, 55), (43, 47, 55), (45, 48, 52), (41, 45, 48))
+
+
+def _script() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "lakh_corpus", ROOT / "scripts" / "lakh_corpus.py"
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _write_midi(path: Path, *, melody_name: str = "Melody", bars: int = 40) -> None:
+    """A 4/4 file at 120 bpm: eighth notes on a track named ``melody_name`` over piano triads."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pm = pretty_midi.PrettyMIDI(initial_tempo=_BPM)
+    pm.time_signature_changes.append(pretty_midi.TimeSignature(4, 4, 0.0))
+    melody = pretty_midi.Instrument(program=0, name=melody_name)
+    for i in range(bars * 8):
+        start = i * _EIGHTH
+        pitch = _LINE[i % len(_LINE)]
+        melody.notes.append(pretty_midi.Note(90, pitch, start, start + _EIGHTH))
+    piano = pretty_midi.Instrument(program=0, name="Piano")
+    for h in range(bars * 2):
+        for p in _TRIADS[h % len(_TRIADS)]:
+            piano.notes.append(pretty_midi.Note(70, p, h * 1.0, h * 1.0 + 1.0))
+    pm.instruments.extend([melody, piano])
+    pm.write(str(path))
+
+
+def _raw(root: Path) -> Path:
+    """Four clean-subset songs: one good, one with no melody track, one unreadable, and one
+    whose first version is unreadable and second good."""
+    clean = root / "raw" / "clean_midi"
+    _write_midi(clean / "Alpha" / "One.mid")
+    _write_midi(clean / "Alpha" / "Two.mid", melody_name="Strings")
+    (clean / "Beta").mkdir(parents=True)
+    (clean / "Beta" / "Three.mid").write_bytes(bytes(range(256)) * 4)
+    (clean / "Beta" / "Four.mid").write_bytes(b"not a midi file")
+    _write_midi(clean / "Beta" / "Four.1.mid")
+    return root
+
+
+def _outcomes(root: Path) -> dict[str, dict[str, Any]]:
+    rows = [json.loads(line) for line in (root / "outcomes.jsonl").read_text().splitlines()]
+    return {row["song_id"]: row for row in rows}
+
+
+def _run(*argv: str) -> int:
+    code: int = _script().main(list(argv))
+    return code
+
+
+def test_catalogue_then_convert_keeps_the_good_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _raw(tmp_path / "root")
+    assert _run("catalogue", "--root", str(root)) == 0
+    assert "lakh-clean: 4" in capsys.readouterr().out
+    assert len(read_catalogue(root / "catalogue.jsonl")) == 4
+
+    assert _run("convert", "--root", str(root)) == 0
+    out = capsys.readouterr().out
+    one, two = song_id("Alpha", "One"), song_id("Alpha", "Two")
+    three, four = song_id("Beta", "Three"), song_id("Beta", "Four")
+    assert sorted(p.name for p in (root / "songs").glob("*.json")) == sorted(
+        [f"{one}.json", f"{four}.json"]
+    )
+    rows = _outcomes(root)
+    assert rows[one] == {"song_id": one, "outcome": "kept", "file": "clean_midi/Alpha/One.mid"}
+    assert rows[two]["outcome"] == "no-melody-track"
+    assert rows[three] == {
+        "song_id": three,
+        "outcome": "unreadable",
+        "file": "clean_midi/Beta/Three.mid",
+    }
+    # the first version fails, the second converts
+    assert rows[four] == {"song_id": four, "outcome": "kept", "file": "clean_midi/Beta/Four.1.mid"}
+    assert "kept 2 of 4" in out and "no-melody-track: 1" in out and "unreadable: 1" in out
+
+    song, extra = song_from_dict(json.loads((root / "songs" / f"{four}.json").read_text()))
+    assert song.name == four
+    assert extra == {
+        "source": "lakh-clean",
+        "artist": "Beta",
+        "title": "Four",
+        "midi": "clean_midi/Beta/Four.1.mid",
+        "method": "midi",
+        "melody_signal": "name",
+        "melody_track": "Melody",
+    }
+
+
+def test_a_second_convert_converts_nothing_and_limit_counts_songs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _raw(tmp_path / "root")
+    assert _run("catalogue", "--root", str(root)) == 0
+    assert _run("convert", "--root", str(root), "--limit", "1") == 0
+    assert len(_outcomes(root)) == 1
+    assert _run("convert", "--root", str(root)) == 0
+    assert len(_outcomes(root)) == 4
+    lines_before = (root / "outcomes.jsonl").read_text()
+    capsys.readouterr()
+    assert _run("convert", "--root", str(root)) == 0
+    assert (root / "outcomes.jsonl").read_text() == lines_before
+    assert "kept 0 of 0" in capsys.readouterr().out
+
+
+def test_missing_files_are_skipped_and_a_song_with_none_is_missing(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    lay = layout(root)
+    _write_midi(lay.raw / "clean_midi" / "Alpha" / "One.mid")
+    entries = [
+        Entry("lmd-aaaaaaaaaaaa", "Alpha", "One", ("gone/a.mid", "clean_midi/Alpha/One.mid"), "x"),
+        Entry("lmd-bbbbbbbbbbbb", "Gamma", "None", ("gone/b.mid", "gone/c.mid"), "x"),
+    ]
+    write_catalogue(entries, lay.catalogue)
+    assert _run("convert", "--root", str(root)) == 0
+    rows = _outcomes(root)
+    assert rows["lmd-aaaaaaaaaaaa"]["outcome"] == "kept"
+    assert rows["lmd-aaaaaaaaaaaa"]["file"] == "clean_midi/Alpha/One.mid"
+    assert rows["lmd-bbbbbbbbbbbb"] == {
+        "song_id": "lmd-bbbbbbbbbbbb",
+        "outcome": "missing",
+        "file": "gone/c.mid",
+    }
+
+
+def test_an_unexpected_error_is_recorded_and_the_run_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _raw(tmp_path / "root")
+    assert _run("catalogue", "--root", str(root)) == 0
+    real = midi_song.midi_to_song
+
+    def flaky(path: Path, sid: str, *args: Any, **kw: Any) -> Any:
+        if path.name == "One.mid":
+            raise ValueError("no downbeat")
+        return real(path, sid, *args, **kw)
+
+    monkeypatch.setattr(midi_song, "midi_to_song", flaky)
+    assert _run("convert", "--root", str(root)) == 0
+    rows = _outcomes(root)
+    assert rows[song_id("Alpha", "One")]["outcome"] == "error:ValueError"
+    assert rows[song_id("Beta", "Four")]["outcome"] == "kept"
+    assert "error:ValueError: 1" in capsys.readouterr().out
+
+
+def test_convert_without_a_catalogue_exits_1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run("convert", "--root", str(tmp_path / "root")) == 1
+    assert "catalogue" in capsys.readouterr().err
+
+
+def test_convert_exits_1_while_another_process_holds_the_lock(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _raw(tmp_path / "root")
+    assert _run("catalogue", "--root", str(root)) == 0
+    with (root / ".lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert _run("convert", "--root", str(root)) == 1
+        assert _run("label", "--root", str(root)) == 1
+    assert "another process" in capsys.readouterr().err
+    assert not (root / "outcomes.jsonl").exists()
+
+
+def _converted(tmp_path: Path) -> Path:
+    root = _raw(tmp_path / "root")
+    assert _run("catalogue", "--root", str(root)) == 0
+    assert _run("convert", "--root", str(root)) == 0
+    return root
+
+
+def test_label_passes_only_songs_with_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _converted(tmp_path)
+    seen: list[tuple[list[str], int | None]] = []
+
+    def fake(entries: list[Entry], lay: Any, *, limit: int | None = None) -> LabelReport:
+        seen.append(([e.song_id for e in entries], limit))
+        return LabelReport(labelled=2, good=1, stopped_for=None)
+
+    monkeypatch.setattr(labels, "run_labels", fake)
+    assert _run("label", "--root", str(root), "--limit", "5") == 0
+    ids = sorted([song_id("Alpha", "One"), song_id("Beta", "Four")])
+    assert seen == [(ids, 5)]
+    assert "labelled 2" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "words"),
+    [
+        (BotBlocked("Sign in to confirm you're not a bot"), 3, "not a bot"),
+        (VotesDown("votes service failed 4 times for abc"), 4, "votes service failed"),
+    ],
+)
+def test_label_stops_with_its_exit_code(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+    code: int,
+    words: str,
+) -> None:
+    root = _converted(tmp_path)
+
+    def fake(*args: Any, **kw: Any) -> LabelReport:
+        raise error
+
+    monkeypatch.setattr(labels, "run_labels", fake)
+    assert _run("label", "--root", str(root)) == code
+    assert words in capsys.readouterr().err
+
+
+def test_status_prints_the_counts(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = _converted(tmp_path)
+    one = song_id("Alpha", "One")
+    (root / "labels.jsonl").write_text(
+        json.dumps({"song_id": one, "label": "good", "videos": [], "date": "x"}) + "\n"
+    )
+    (root / "lookups.json").write_text(json.dumps({utc_today(): 7, "2000-01-01": 99}))
+    capsys.readouterr()
+    assert _run("status", "--root", str(root)) == 0
+    out = capsys.readouterr().out
+    assert "catalogue songs: 4" in out
+    assert "records: 2" in out
+    assert "kept: 2" in out and "no-melody-track: 1" in out and "unreadable: 1" in out
+    assert "good: 1" in out
+    assert "lookups used today: 7" in out
+
+
+def test_status_on_an_empty_root(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _run("status", "--root", str(tmp_path / "root")) == 0
+    out = capsys.readouterr().out
+    assert "catalogue songs: 0" in out and "records: 0" in out
+
+
+def test_listen_renders_one_record_with_its_artist_and_title(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _converted(tmp_path)
+    rendered: list[Path] = []
+
+    def fake_render(midi: Path, out: Path, **kw: object) -> Path:
+        notes = pretty_midi.PrettyMIDI(str(midi)).instruments[0].notes
+        assert notes and max(n.end for n in notes) <= 16 * 2.0 + 1e-6  # 16 bars at 120 bpm
+        out.write_bytes(b"wav")
+        rendered.append(out)
+        return out
+
+    import music_decoder.synth
+
+    monkeypatch.setattr(music_decoder.synth, "render_wav", fake_render)
+    out = tmp_path / "listen"
+    assert _run("listen", "--root", str(root), "--n", "1", "--out", str(out)) == 0
+    wavs = [p.name for p in out.glob("*.wav")]
+    assert len(wavs) == 1 and rendered == [out / wavs[0]]
+    index = (out / "index.md").read_text(encoding="utf-8")
+    assert wavs[0] in index
+    assert ("Alpha" in index and "One" in index) or ("Beta" in index and "Four" in index)
