@@ -3,15 +3,17 @@
     python scripts/build_tune_stats.py \
         --pop909 ~/.music-decoder/datasets/pop909-hsa/POP909 \
         --out src/music_decoder/compose/data/tune_stats.json [--pilot FILE...] \
-        [--youtube ~/.music-decoder/datasets/youtube-good/songs]
+        [--songs ~/.music-decoder/datasets/youtube-good/songs [--source-line TEXT]]
 
 ``--pop909`` is the ``POP909`` folder of the hierarchical-structure release
 (one folder per song). Only the derived statistics are written. ``--pilot``
 takes one or more JSON-lines files of vocal lines (``spikes/preference-pilot/
 extract_vocal_lines.py``): their ``pilot_stats`` are stored under ``"pilot"``
-and, from 100 songs on, merged into the pitch statistics. ``--youtube`` adds the
-corpus's song records to the songs counted; such a file is not shipped: write it outside
-the package and point ``MUSIC_DECODER_TUNE_STATS`` at it.
+and, from 100 songs on, merged into the pitch statistics. ``--songs`` (alias
+``--youtube``) adds a corpus's song records to the songs counted, and its sources line
+(``--source-line``, by default the YouTube corpus's) to the metadata; the tables have no
+licence field, so that line carries the corpus's licence. Such a file is not shipped: write
+it outside the package and point ``MUSIC_DECODER_TUNE_STATS`` at it.
 """
 
 from __future__ import annotations
@@ -34,13 +36,18 @@ def main() -> None:
     parser.add_argument("--pop909", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--pilot", type=Path, nargs="+")
-    parser.add_argument("--youtube", type=Path, metavar="SONGS_DIR", help="corpus song records")
+    parser.add_argument(
+        "--songs", "--youtube", type=Path, metavar="SONGS_DIR", help="corpus song records"
+    )
+    parser.add_argument("--source-line", metavar="TEXT", help="the corpus's sources line")
     args = parser.parse_args()
-    if args.youtube is not None and args.out.expanduser().resolve() == SHIPPED.resolve():
-        parser.error("with --youtube, give --out outside the package: these stats are not shipped")
-    extra = read_records(args.youtube.expanduser()) if args.youtube is not None else {}
-    if args.youtube is not None and not extra:
-        parser.error(f"no song records in {args.youtube}")
+    if args.songs is None and args.source_line is not None:
+        parser.error("--source-line needs --songs")
+    if args.songs is not None and args.out.expanduser().resolve() == SHIPPED.resolve():
+        parser.error("with --songs, give --out outside the package: these stats are not shipped")
+    extra = read_records(args.songs.expanduser()) if args.songs is not None else {}
+    if args.songs is not None and not extra:
+        parser.error(f"no song records in {args.songs}")
 
     folders = sorted(p for p in args.pop909.expanduser().iterdir() if p.is_dir())
     songs: list[Song] = []
@@ -64,7 +71,9 @@ def main() -> None:
     stats = build_stats(songs, pilot)
     pilot_merged = len(stats["meta"]["sources"]) > 1
     if extra:
-        stats["meta"]["sources"].append(youtube_source(len(extra)))
+        stats["meta"]["sources"].append(
+            args.source_line if args.source_line is not None else youtube_source(len(extra))
+        )
 
     out = args.out.expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)

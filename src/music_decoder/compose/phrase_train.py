@@ -6,6 +6,7 @@ torch is needed.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,7 @@ import numpy.typing as npt
 from music_decoder.compose.phrase_model import (
     ALL_HELD_OUT,
     PhraseMeta,
+    PhraseModelError,
     init_arrays,
     make_net,
     save_phrase_model,
@@ -71,6 +73,23 @@ def split(names: Sequence[str], seed: int) -> dict[str, list[str]]:
         "train": pick(order[:n_tr]),
         "valid": pick(order[n_tr : n_tr + n_va]),
         "heldout": pick(order[n_tr + n_va :]),
+    }
+
+
+def split_aimed(
+    names: Sequence[str], aim: Callable[[str], bool], seed: int
+) -> dict[str, list[str]]:
+    """The aimed names half to train (rounded down) and half to held-out, in a seeded order;
+    every other name through :func:`split`. With no aimed name, exactly :func:`split`'s parts.
+    """
+    aimed = [n for n in names if aim(n)]
+    order = [aimed[int(i)] for i in np.random.default_rng(seed).permutation(len(aimed))]
+    half = len(aimed) // 2
+    rest = split([n for n in names if not aim(n)], seed)
+    return {
+        "train": order[:half] + rest["train"],
+        "valid": rest["valid"],
+        "heldout": order[half:] + rest["heldout"],
     }
 
 
@@ -209,6 +228,25 @@ def _train(
     return net
 
 
+def _mode(cond: Mapping[str, npt.NDArray[np.int64]]) -> str:
+    return "minor" if cond["mode"][0] else "major"
+
+
+def _short_of_aim(
+    windows: Mapping[str, Sequence[tuple[int, Span]]], aim: Callable[[str], bool]
+) -> dict[str, int]:
+    """Mode -> aimed window count, for each mode with held-out windows but fewer than
+    MIN_AIMED_WINDOWS of them aimed: the modes :func:`_surprise` would fall back in."""
+    every: Counter[str] = Counter()
+    aimed: Counter[str] = Counter()
+    for n, wins in windows.items():
+        modes = [_mode(cond) for _, (_, cond) in wins]
+        every.update(modes)
+        if aim(n):
+            aimed.update(modes)
+    return {m: aimed[m] for m in ("major", "minor") if every[m] and aimed[m] < MIN_AIMED_WINDOWS}
+
+
 def _surprise(
     windows: Sequence[tuple[str, bool, float]], aimed: bool
 ) -> tuple[dict[str, tuple[float, float]], str]:
@@ -288,33 +326,45 @@ def build_songs(
     nucleus: float,
     figure_length: int,
     device: str | None = None,
+    require_aim: bool = False,
 ) -> PhraseMeta:
     """Split, measure the pitch range, train, measure, and save the weights file.
 
-    The surprise target comes from the held-out songs whose name ``aim`` accepts (all
-    held-out songs when ``aim`` is None); see :func:`_surprise` for a mode with too few.
+    With ``aim``, the songs it accepts are split by :func:`split_aimed` and the surprise
+    target comes from the held-out ones (all held-out songs when ``aim`` is None); see
+    :func:`_surprise` for a mode with too few. With ``require_aim`` such a mode is instead a
+    PhraseModelError, raised before training, and nothing is written.
     """
     import torch
 
+    if require_aim and aim is None:
+        raise ValueError("require_aim needs an aim")
     dev = torch.device(device or ("mps" if torch.backends.mps.is_available() else "cpu"))
     songs = {n: s for n, s in songs.items() if s.notes}
-    parts = split(sorted(songs), SPLIT_SEED)
+    names = sorted(songs)
+    parts = split(names, SPLIT_SEED) if aim is None else split_aimed(names, aim, SPLIT_SEED)
     lo, hi = pitch_range(np.concatenate([song_relative_pitches(songs[n]) for n in parts["train"]]))
     vocab = hi - lo + 2
     pieces = {n: _Piece(s, encode_song(s, lo, hi), phrase_starts(s)) for n, s in songs.items()}
+    windows = {n: _windows(pieces[n]) for n in parts["heldout"]}
+    if require_aim and aim is not None and (short := _short_of_aim(windows, aim)):
+        counts = ", ".join(f"{m} {k}" for m, k in short.items())
+        raise PhraseModelError(
+            f"too few aimed held-out windows to aim the surprise target ({counts};"
+            f" {MIN_AIMED_WINDOWS} needed in each mode): no weights written"
+        )
     train = [x for n in parts["train"] for x in _spans(pieces[n], overlap=True)]
     valid = [x for n in parts["valid"] for x in _spans(pieces[n], overlap=False)] or train
     held = [x for n in parts["heldout"] for x in _spans(pieces[n], overlap=False)] or valid
     net = _train(dict(arch), train, valid, vocab, steps, seed, dev)
     heldout_bits, _ = _bits(net, held, vocab, dev)
     scored: list[tuple[str, bool, float]] = []  # (mode, aimed, bits per bar) per window
-    for n in parts["heldout"]:
-        wins = _windows(pieces[n])
+    for n, wins in windows.items():
         if wins:
             _, each = _bits(net, [w for _, w in wins], vocab, dev)
             hit = aim is None or aim(n)
             for (_, (_, cond)), bits in zip(wins, each, strict=True):
-                scored.append(("minor" if cond["mode"][0] else "major", hit, bits))
+                scored.append((_mode(cond), hit, bits))
     surprise, aim_note = _surprise(scored, aimed=aim is not None)
     figures = np.concatenate(
         [

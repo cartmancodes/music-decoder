@@ -10,7 +10,12 @@ import numpy as np
 import pytest
 
 from music_decoder.compose import phrase_train as ptr
-from music_decoder.compose.phrase_model import WEIGHTS_PATH, PhraseMeta, load_phrase_model
+from music_decoder.compose.phrase_model import (
+    WEIGHTS_PATH,
+    PhraseMeta,
+    PhraseModelError,
+    load_phrase_model,
+)
 from music_decoder.compose.phrase_tokens import SLOTS_PER_BAR, Encoded, encode_song
 from music_decoder.compose.tune_corpus import Song, SongNote
 from music_decoder.corpus.record import write_record
@@ -65,19 +70,20 @@ MAJOR_LINE = [60, 62, 64, 65, 67, 65, 64, 62]
 MINOR_LINE = [57, 59, 60, 62, 64, 62, 60, 59]
 
 
-def _song(name: str, *, minor: bool, every: int) -> Song:
-    """A 40-bar song with a capital phrase on every bar and a note every ``every`` sixteenths."""
+def _song(name: str, *, minor: bool, every: int, bars: int = BARS) -> Song:
+    """A song of ``bars`` bars with a capital phrase on every bar and a note every ``every``
+    sixteenths."""
     key = (9, "minor") if minor else (0, "major")
     line = MINOR_LINE if minor else MAJOR_LINE
-    onsets = range(0, BARS * SLOTS_PER_BAR, every)
+    onsets = range(0, bars * SLOTS_PER_BAR, every)
     return Song(
         name=name,
         keys=(key,),
         tempo=100,
-        phrases=tuple(("A", b, 1) for b in range(BARS)),
+        phrases=tuple(("A", b, 1) for b in range(bars)),
         notes=tuple(SongNote(t, every, line[i % len(line)]) for i, t in enumerate(onsets)),
         chords=(),
-        bar_keys=(key,) * BARS,
+        bar_keys=(key,) * bars,
     )
 
 
@@ -91,9 +97,37 @@ def _window_bits(model, song: Song) -> list[float]:
     return [float(x.sum()) / ptr.WINDOW_BARS for x in model.slot_bits_many(wins)]
 
 
+def _is_yt(name: str) -> bool:
+    return name.startswith("yt-")
+
+
+def test_split_aimed_halves_the_aimed_names_and_splits_the_others_as_today():
+    names = [f"{i:03d}" for i in range(90)] + [f"yt-{i:02d}" for i in range(10)]
+    a = ptr.split_aimed(names, _is_yt, 909)
+    assert a == ptr.split_aimed(names, _is_yt, 909)
+    aimed = {k: [n for n in v if _is_yt(n)] for k, v in a.items()}
+    others = {k: [n for n in v if not _is_yt(n)] for k, v in a.items()}
+    assert [len(aimed[k]) for k in ("train", "valid", "heldout")] == [5, 0, 5]
+    assert [len(others[k]) for k in ("train", "valid", "heldout")] == [72, 9, 9]
+    assert others == ptr.split(names[:90], 909)
+    assert sorted(a["train"] + a["valid"] + a["heldout"]) == names  # no name in two parts
+    assert ptr.split_aimed(names, _is_yt, 1) != a
+
+
+def test_split_aimed_rounds_the_aimed_train_half_down():
+    names = [f"{i:03d}" for i in range(20)] + [f"yt-{i:02d}" for i in range(5)]
+    a = ptr.split_aimed(names, _is_yt, 909)
+    assert [sum(_is_yt(n) for n in a[k]) for k in ("train", "valid", "heldout")] == [2, 0, 3]
+
+
+def test_split_aimed_with_no_aimed_name_is_todays_split():
+    names = [f"{i:03d}" for i in range(37)]
+    assert ptr.split_aimed(names, _is_yt, 909) == ptr.split(names, 909)
+
+
 def test_build_songs_aims_the_surprise_target_at_the_aimed_songs(tmp_path):
-    names = [f"{i:03d}" for i in range(23)] + [f"yt-{i:02d}" for i in range(9)]
-    held = ptr.split(sorted(names), ptr.SPLIT_SEED)["heldout"]
+    names = [f"{i:03d}" for i in range(23)] + [f"yt-{i:02d}" for i in range(2)]
+    held = ptr.split_aimed(sorted(names), _is_yt, ptr.SPLIT_SEED)["heldout"]
     aimed = [n for n in held if n.startswith("yt-")]
     other = sorted(n for n in held if not n.startswith("yt-"))
     assert len(aimed) == 1 and len(other) == 3  # these names hold out one aimed song
@@ -111,7 +145,7 @@ def test_build_songs_aims_the_surprise_target_at_the_aimed_songs(tmp_path):
     meta = ptr.build_songs(
         songs,
         out,
-        aim=lambda n: n.startswith("yt-"),
+        aim=_is_yt,
         sources=["test songs"],
         licence="test",
         arch={"d": 16, "layers": 2, "heads": 2},
@@ -242,3 +276,191 @@ def test_build_tune_stats_refuses_to_write_corpus_stats_into_the_package(tmp_pat
     with pytest.raises(SystemExit) as exc:
         script.main()
     assert exc.value.code != 0 and script.SHIPPED.read_bytes() == before
+
+
+TINY = {
+    "sources": ["test songs"],
+    "licence": "test",
+    "arch": {"d": 16, "layers": 1, "heads": 2},
+    "steps": 24,
+    "seed": 0,
+    "temperature": 1.0,
+    "nucleus": 1.0,
+    "figure_length": 4,
+    "device": "cpu",
+}
+
+
+class _Reached(Exception):
+    """The run got as far as the call it was stopped at."""
+
+
+def _stop(*_a, **_k):
+    raise _Reached
+
+
+def _aim_songs(*, aimed_bars: int, minor_held: bool) -> dict[str, Song]:
+    """23 plain songs and 2 aimed ``yt-`` ones; with ``minor_held`` the last held-out plain
+    song is minor, every other song major."""
+    names = [f"{i:03d}" for i in range(23)] + [f"yt-{i:02d}" for i in range(2)]
+    held = ptr.split_aimed(sorted(names), _is_yt, ptr.SPLIT_SEED)["heldout"]
+    other = sorted(n for n in held if not _is_yt(n))
+    assert sum(_is_yt(n) for n in held) == 1 and len(other) == 3
+    return {
+        n: _song(n, minor=minor_held and n == other[-1], every=2, bars=aimed_bars)
+        if _is_yt(n)
+        else _song(n, minor=minor_held and n == other[-1], every=8)
+        for n in names
+    }
+
+
+@pytest.mark.parametrize(
+    ("aimed_bars", "minor_held", "named", "unnamed"),
+    [
+        (20, False, "major 13", "minor"),  # a 20-bar song holds 13 eight-bar windows
+        (BARS, True, "minor 0", "major"),
+    ],
+)
+def test_require_aim_refuses_before_training_naming_each_mode_short_of_aimed_windows(
+    aimed_bars, minor_held, named, unnamed, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(ptr, "_train", _stop)  # the check must come before any training
+    out = tmp_path / "m.npz"
+    songs = _aim_songs(aimed_bars=aimed_bars, minor_held=minor_held)
+    with pytest.raises(PhraseModelError) as exc:
+        ptr.build_songs(songs, out, aim=_is_yt, require_aim=True, **TINY)
+    assert named in str(exc.value) and unnamed not in str(exc.value)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_require_aim_trains_when_every_held_out_mode_has_enough_aimed_windows(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(ptr, "_train", _stop)
+    songs = _aim_songs(aimed_bars=BARS, minor_held=False)  # no minor window is held out at all
+    with pytest.raises(_Reached):
+        ptr.build_songs(songs, tmp_path / "m.npz", aim=_is_yt, require_aim=True, **TINY)
+
+
+def test_require_aim_needs_an_aim(tmp_path, monkeypatch):
+    monkeypatch.setattr(ptr, "_train", _stop)
+    songs = _aim_songs(aimed_bars=BARS, minor_held=False)
+    with pytest.raises(ValueError, match="aim"):
+        ptr.build_songs(songs, tmp_path / "m.npz", aim=None, require_aim=True, **TINY)
+
+
+def _records(folder: Path, names: list[str]) -> Path:
+    folder.mkdir()
+    for n in names:
+        write_record(folder / f"{n}.json", _song(n, minor=False, every=4), {})
+    return folder
+
+
+def _labels(path: Path, labels: dict[str, str]) -> Path:
+    path.write_text(
+        "".join(json.dumps({"song_id": n, "label": v}) + "\n" for n, v in labels.items())
+    )
+    return path
+
+
+def _run_trainer(monkeypatch, *args: str) -> dict:
+    """Run the trainer script with ``args``; returns what reached ``build_songs``, which is
+    stopped there so nothing trains."""
+    script = _script("train_phrase_model")
+    seen: dict = {}
+
+    def build_songs(songs, out, **kw):
+        seen.update(kw, songs=songs, out=out)
+        raise _Reached
+
+    monkeypatch.setattr(script, "build_songs", build_songs)
+    monkeypatch.setattr("sys.argv", ["train_phrase_model", str(MINI), *args])
+    with pytest.raises(_Reached):
+        script.main()
+    return seen
+
+
+def test_train_script_with_good_aims_at_exactly_the_good_songs(tmp_path, monkeypatch):
+    songs = _records(tmp_path / "songs", ["lmd-a", "lmd-b", "lmd-c"])
+    good = _labels(
+        tmp_path / "labels.jsonl",
+        {"lmd-a": "good", "lmd-b": "not-good", "lmd-c": "unknown", "lmd-z": "good"},
+    )
+    out = tmp_path / "m.npz"
+    seen = _run_trainer(monkeypatch, "--songs", str(songs), "--good", str(good), "--out", str(out))
+    assert {"lmd-a", "lmd-b", "lmd-c"} < set(seen["songs"])
+    assert {n for n in seen["songs"] if seen["aim"](n)} == {"lmd-a"}
+    assert seen["require_aim"] is True and seen["out"] == out
+
+
+def test_train_script_without_good_aims_at_youtube_songs_through_the_youtube_alias(
+    tmp_path, monkeypatch
+):
+    songs = _records(tmp_path / "songs", ["lmd-a", "yt-aaaaaaaaaaa"])
+    seen = _run_trainer(monkeypatch, "--youtube", str(songs), "--out", str(tmp_path / "m.npz"))
+    assert {n for n in seen["songs"] if seen["aim"](n)} == {"yt-aaaaaaaaaaa"}
+    assert seen["require_aim"] is False
+    assert seen["sources"] == [*ptr.SOURCES, ptr.youtube_source(2)]
+    assert seen["licence"] == ptr.YOUTUBE_LICENCE
+
+
+def test_train_script_source_line_and_licence_reach_build_songs(tmp_path, monkeypatch):
+    songs = _records(tmp_path / "songs", ["lmd-a"])
+    seen = _run_trainer(
+        monkeypatch,
+        *("--songs", str(songs), "--out", str(tmp_path / "m.npz")),
+        *("--source-line", "Lakh, 1 songs", "--licence", "POP909: MIT; Lakh: CC BY 4.0"),
+    )
+    assert seen["sources"] == [*ptr.SOURCES, "Lakh, 1 songs"]
+    assert seen["licence"] == "POP909: MIT; Lakh: CC BY 4.0"
+
+
+def test_train_script_refuses_labels_naming_no_song_as_good(tmp_path, monkeypatch, capsys):
+    songs = _records(tmp_path / "songs", ["lmd-a", "lmd-b"])
+    good = _labels(tmp_path / "labels.jsonl", {"lmd-a": "not-good", "lmd-z": "good"})
+    script = _script("train_phrase_model")
+
+    def never(*_a, **_k):
+        raise AssertionError("trained with no good song")
+
+    monkeypatch.setattr(script, "build_songs", never)
+    argv = ["train_phrase_model", str(MINI), "--songs", str(songs), "--good", str(good)]
+    monkeypatch.setattr("sys.argv", [*argv, "--out", str(tmp_path / "m.npz")])
+    with pytest.raises(SystemExit) as exc:
+        script.main()
+    assert exc.value.code != 0
+    assert f"no song of {songs} is labelled good in {good}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("name", "option"),
+    [
+        ("train_phrase_model", "--good"),
+        ("train_phrase_model", "--source-line"),
+        ("train_phrase_model", "--licence"),
+        ("build_tune_stats", "--source-line"),
+    ],
+)
+def test_scripts_refuse_corpus_options_without_songs(name, option, tmp_path, monkeypatch, capsys):
+    script = _script(name)
+    monkeypatch.setattr(
+        script, "build_songs" if name == "train_phrase_model" else "build_stats", _stop
+    )
+    pop = ["--pop909", str(MINI)] if name == "build_tune_stats" else [str(MINI)]
+    argv = [name, *pop, "--out", str(tmp_path / "out"), option, str(tmp_path / "x")]
+    monkeypatch.setattr("sys.argv", argv)
+    with pytest.raises(SystemExit) as exc:
+        script.main()
+    assert exc.value.code != 0 and f"{option} needs --songs" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+def test_build_tune_stats_source_line_reaches_the_sources(tmp_path, monkeypatch):
+    songs = _records(tmp_path / "songs", ["lmd-a", "lmd-b"])
+    out = tmp_path / "stats.json"
+    argv = ["build_tune_stats", "--pop909", str(MINI), "--out", str(out), "--songs", str(songs)]
+    monkeypatch.setattr("sys.argv", [*argv, "--source-line", "Lakh, CC BY 4.0, 2 songs"])
+    _script("build_tune_stats").main()
+    sources = json.loads(out.read_text())["meta"]["sources"]
+    assert sources[-1] == "Lakh, CC BY 4.0, 2 songs"
+    assert ptr.youtube_source(2) not in sources
