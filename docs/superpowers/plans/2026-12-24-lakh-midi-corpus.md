@@ -186,8 +186,8 @@
 
 Each step records its numbers in `docs/reports/2026-12-lakh-midi-corpus.md` (committed; numbers only).
 
-- **M1 Convert.** `raw/` holds `clean_midi/`, `lmd_matched/`, `match_scores.json`, `unique_tracks.txt`. Run `catalogue`, then `convert`. Report records, failures by reason, and the share of 8-bar windows with no onset on an odd sixteenth. Stop and report if fewer than 5,000 records.
+- **M1 Convert.** `raw/` holds `clean_midi/`, `lmd_matched/`, `match_scores.json`, `unique_tracks.txt`, `md5_to_paths.json`. Run `catalogue`, then `convert`. Report records, failures by reason, and the share of 8-bar windows with no onset on an odd sixteenth. Stop and report if fewer than 5,000 records.
 - **M2 Listening sample.** `listen --n 10`; send the clips and the index to the user. Does not block M3.
-- **M3 Label.** `label` once a day until every record is labelled. Report labels by value.
+- **M3 Label.** `label` once a day until every record with `identity: name` is labelled. Report labels by value.
 - **M4 Train.** Arm A: `train_phrase_model.py POP909 --songs <root>/songs --good <root>/labels.jsonl --source-line "Lakh MIDI Dataset v0.1 (Colin Raffel, 2016), <n> songs" --licence "POP909: MIT; Lakh MIDI Dataset: CC BY 4.0" --out <root>/models/phrase_model_v9.npz`, steps raised until validation bits stop improving. Arm B: `build_tune_stats.py --pop909 … --songs <root>/songs --source-line "Lakh MIDI Dataset v0.1 (Colin Raffel, 2016), CC BY 4.0, <n> songs" --out <root>/models/tune_stats_v9.json`. If the trainer refuses for lack of aimed windows, stop and report.
 - **M5 Blind round (the user).** `blind_round.py` with the two Lakh model paths given explicitly; send the 24 clips and `ratings.md` (not `key.json`); apply the 1.0-point rule. A winning arm's files are copied into `compose/data/` in a follow-up change.

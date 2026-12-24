@@ -66,7 +66,7 @@ Data root: `~/.music-decoder/datasets/lakh/` (override with `--root`). Layout: `
 
 ### 4.1 Catalogue
 
-One row per song: `{song_id, artist, title, files, source}`.
+One row per song: `{song_id, artist, title, files, named, source}`.
 
 - Clean subset: artist is the folder name, title is the file name without `.mid` and without a trailing
   `.<digits>` version suffix. All versions of a song are its files.
@@ -79,6 +79,22 @@ One row per song: `{song_id, artist, title, files, source}`.
   lists the clean subset's files first.
 - `song_id` is `lmd-` followed by the first 12 hex digits of the SHA-1 of `"<norm artist>|<norm title>"`.
 - A row with an empty normalised title is dropped.
+- **Each MIDI file belongs to one song** (added 2026-12-24 after the whole-branch review: 11,775 files sat in
+  more than one row, and 770 of the first 2,958 records repeated another record's melody). A file is known by
+  the md5 of its content (a matched file is named by it; a clean file is hashed).
+  - Content that occurs in several clean files stays with the row of the smallest `song_id`, once.
+  - A matched file whose md5 is a clean file's content is left to the clean row.
+  - Any other matched file goes to one of its tracks with a score of at least 0.6: first the tracks whose
+    title is confirmed by the file's original names in `raw/md5_to_paths.json` (the dataset's own table of the
+    names each file had when it was collected), then the highest score, then the smaller track id. A title is
+    confirmed when every word of the normalised title longer than 2 characters is among the words of those
+    names, or when the normalised title without spaces occurs in the names with everything outside `a-z0-9`
+    removed. A title with no word longer than 2 characters is never confirmed.
+  - A row lists its clean files first, then its matched files with a confirmed title (best score first), then
+    its other matched files (best score first), at most 4 in all. `named` is the number of leading files that
+    are clean or confirmed: for those files the song's title is known from a name, for the others only from
+    the audio match.
+  - A row left with no file is dropped. `md5_to_paths.json` is required when `lmd_matched/` is present.
 
 ### 4.2 From a MIDI file to a song record
 
@@ -120,10 +136,17 @@ Checks and steps for one file:
    gates' reasons.
 8. The record's extra fields: `source` (`lakh-clean` or `lakh-matched`), `artist`, `title`, `midi` (the file's
    path under `raw/`), `melody_signal` (`name` or `lyrics`), `melody_track` (its name), `method: "midi"`.
+   `identity` is `name` when the file is one of the song's named files (4.1), else `score`.
+9. A song whose notes (onset, pitch, duration of every note) equal those of a record already written is not
+   written again; its outcome is `duplicate`. Songs with a named file are converted before the others, so the
+   copy that stays is the one whose title is known from a name.
 
 ### 4.3 Labels
 
-For every song with a record and no label yet:
+For every song with a record made from a named file (4.1; the record's `identity` is `name`) and no label
+yet. A record made from a file whose title rests on the audio match alone (`identity: score`) is trained on
+but never looked up, so it never counts as good: about a third of matched files are tied to songs with
+different titles, and a label read from the wrong song would aim the picker at the wrong melodies.
 
 1. Search YouTube for `"<artist> <title>"` (yt-dlp flat search, 5 results; nothing is downloaded).
 2. Keep at most 3 results whose title contains every word of the song's title longer than 2 characters (after
@@ -138,7 +161,10 @@ passes}], date}`. Limits: at most 10,000 vote lookups per UTC day, counted one b
 A refusal by YouTube stops the run with exit code 3, as in the YouTube pipeline; a search that fails for
 another reason leaves the song unlabelled for the next run. The votes service answering 429 or 5xx, or not
 answering, is retried after 30 s, 60 s and 120 s; after that the run stops with exit code 4 and the song stays
-unlabelled. Reused from the YouTube pipeline: `ytdlp_flat_search`, `fetch_votes`, `passes`; its `rate` function
+unlabelled. Two stops keep an unattended run from failing quietly: 10 vote lookups in a row answered
+"unavailable" stop the run with exit code 4 (the service is refusing the client; a video it does not know is
+rare), and 10 searches in a row failing for another reason stop it with exit code 3 and a message to check
+the network first. The run's summary counts the songs it skipped. Reused from the YouTube pipeline: `ytdlp_flat_search`, `fetch_votes`, `passes`; its `rate` function
 and `listen` command are tied to its state store and are not reused. Labelling the expected 10,000 records
 takes about three days at the cap.
 
@@ -204,6 +230,8 @@ Numbers go to `docs/reports/2026-12-lakh-midi-corpus.md` (numbers only).
 - The label is noisy: the search may find a cover or the wrong song, and LMD-matched titles come from an audio
   match that is sometimes wrong. A wrong label moves a song between "aimed" and "not aimed"; its melody is
   still a real melody.
+- Two different MIDI files of one tune (another arrangement, or a cover filed under another artist) are two
+  songs; only identical note lists are dropped (`convert` records the later one as `duplicate`).
 - Track names and lyric events identify the melody in about 40% of songs; the rest are skipped.
 - Key and chords are estimated from the notes; they condition the model and are not checked against a
   reference.
@@ -219,3 +247,5 @@ Numbers go to `docs/reports/2026-12-lakh-midi-corpus.md` (numbers only).
 - The existing extraction path is reused through the `Analysis` structure.
 - The listening sample (M2) does not block the labelling run.
 - With `--good`, a mode with too few aimed windows stops the training instead of falling back silently.
+- Each MIDI file is given to one song, by the file's original name first and the match score second; songs
+  known only by the audio match are trained on but not labelled.
