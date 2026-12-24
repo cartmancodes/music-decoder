@@ -6,22 +6,30 @@
     python scripts/lakh_corpus.py status
     python scripts/lakh_corpus.py listen --n N --out DIR [--seed S]
 
-catalogue lists the songs of raw/ in catalogue.jsonl; convert makes a song record from the
-first of each song's MIDI files that converts, noting every song's outcome in outcomes.jsonl so
-a rerun goes on where the last stopped; label gives each song with a record a good-song label
-from the votes of its YouTube uploads (at most 10,000 vote lookups a UTC day); status prints
-the counts; listen renders random records on piano for a listening check.
+catalogue lists the songs of raw/ in catalogue.jsonl, each MIDI file in one song only (LMD-matched
+needs raw/md5_to_paths.json); a song's "named" files are those whose title is known from a name.
+convert makes a song record from the first of each song's MIDI files that converts, songs with
+a named file first, noting every song's outcome in outcomes.jsonl so a rerun goes on where the
+last stopped. A record's "identity" is "name" when it comes from a named file, else "score"
+(its title rests on the audio match alone). A song whose notes equal those of a record already
+written is not written again: its outcome is "duplicate", and a rerun does not try it again.
+label gives each song whose record has identity "name" a good-song label from the votes of its
+YouTube uploads (at most 10,000 vote lookups a UTC day); status prints the counts, records by
+identity among them; listen renders random records on piano for a listening check.
 Every subcommand takes --root (default ~/.music-decoder/datasets/lakh/). convert and label
 hold the root's lock: a second one exits 1. Exit code 3: YouTube refused the searches (sign-in
-or rate limit); exit code 4: the votes service kept failing. Both leave the unlabelled songs
-for the next run.
+or rate limit), or ten searches in a row failed (check the network first); exit code 4: the
+votes service kept failing, or answered "unavailable" ten times in a row. Each leaves the
+unlabelled songs for the next run.
 """
 
 from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
+import os
 import random
 import sys
 from collections import Counter
@@ -29,10 +37,11 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import IO, Any
 
-from music_decoder.compose.tune_corpus import SIXTEENTHS_PER_BAR
+from music_decoder.compose.tune_corpus import SIXTEENTHS_PER_BAR, Song
 from music_decoder.corpus import labels, midi_song
 from music_decoder.corpus.lakh import (
     DEFAULT_ROOT,
+    CatalogueError,
     Entry,
     Layout,
     build_catalogue,
@@ -67,12 +76,23 @@ def _parser() -> argparse.ArgumentParser:
     common.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     sub = ap.add_subparsers(dest="command", required=True)
-    sub.add_parser("catalogue", parents=[common], help="list the songs of raw/")
-    p = sub.add_parser("convert", parents=[common], help="song records from the MIDI files")
+    sub.add_parser(
+        "catalogue", parents=[common], help="list the songs of raw/, each file in one song"
+    )
+    p = sub.add_parser(
+        "convert",
+        parents=[common],
+        help="song records from the MIDI files, songs with a named file first;"
+        " a repeated melody is a duplicate",
+    )
     p.add_argument("--limit", type=int, help="handle at most this many songs")
-    p = sub.add_parser("label", parents=[common], help="good-song labels from YouTube votes")
+    p = sub.add_parser(
+        "label",
+        parents=[common],
+        help="good-song labels from YouTube votes, for records with identity name",
+    )
     p.add_argument("--limit", type=int, help="write at most this many labels")
-    sub.add_parser("status", parents=[common], help="progress so far")
+    sub.add_parser("status", parents=[common], help="progress so far, with records by identity")
     p = sub.add_parser("listen", parents=[common], help="render random records on piano")
     p.add_argument("--n", type=int, required=True)
     p.add_argument("--out", type=Path, required=True)
@@ -83,6 +103,14 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     lay = layout(args.root.expanduser())
+    try:
+        return _command(args, lay)
+    except CatalogueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+
+
+def _command(args: argparse.Namespace, lay: Layout) -> int:
     if args.command == "catalogue":
         return catalogue(lay)
     if args.command == "status":
@@ -141,11 +169,23 @@ def _outcomes(lay: Layout) -> dict[str, str]:
     }
 
 
-def _convert_song(lay: Layout, entry: Entry) -> tuple[str, str | None]:
-    """Try the song's files in order; the outcome (``kept`` or the last file's reason) and the
-    file it is about. A kept song's record is written here."""
+def _notes_key(song: Song) -> str:
+    """A digest of the song's notes: onset, pitch and duration of every note."""
+    notes = [[n.onset, n.pitch, n.duration] for n in song.notes]
+    return hashlib.sha1(json.dumps(notes).encode()).hexdigest()
+
+
+def _record_extra(path: Path) -> dict[str, Any]:
+    extra = json.loads(path.read_text(encoding="utf-8")).get("extra", {})
+    return extra if isinstance(extra, dict) else {}
+
+
+def _convert_song(lay: Layout, entry: Entry, written: set[str]) -> tuple[str, str | None]:
+    """Try the song's files in order; the outcome (``kept``, ``duplicate`` or the last file's
+    reason) and the file it is about. A kept song's record is written here and its notes added
+    to ``written``; a song whose notes are in ``written`` already is a ``duplicate``."""
     outcome, tried = "missing", None
-    for rel in entry.files:
+    for index, rel in enumerate(entry.files):
         tried, path = rel, lay.raw / rel
         if not path.is_file():
             outcome = "missing"
@@ -158,6 +198,9 @@ def _convert_song(lay: Layout, entry: Entry) -> tuple[str, str | None]:
         except Exception as e:  # one bad file must not stop the run
             outcome = f"error:{type(e).__name__}"
             continue
+        key = _notes_key(song)
+        if key in written:
+            return "duplicate", rel
         extra = {
             "source": entry.source,
             "artist": entry.artist,
@@ -165,24 +208,45 @@ def _convert_song(lay: Layout, entry: Entry) -> tuple[str, str | None]:
             "midi": rel,
             "method": "midi",
             **facts,
+            "identity": "name" if index < entry.named else "score",
         }
         write_record(lay.songs / f"{entry.song_id}.json", song, extra)
+        written.add(key)
         return "kept", rel
     return outcome, tried
 
 
+def _ends_mid_line(path: Path) -> bool:
+    """Whether ``path`` exists and its last byte is not a newline (a row cut short)."""
+    if not path.exists() or path.stat().st_size == 0:
+        return False
+    with path.open("rb") as f:
+        f.seek(-1, os.SEEK_END)
+        return f.read(1) != b"\n"
+
+
 def convert(lay: Layout, *, limit: int | None) -> int:
+    """Convert the songs without an outcome: songs with a named file first, then the rest,
+    each group in catalogue order."""
     entries = _catalogue_or_none(lay)
     if entries is None:
         return 1
     done = _outcomes(lay)
     todo = [e for e in entries if e.song_id not in done]
+    todo = [e for e in todo if e.named > 0] + [e for e in todo if e.named == 0]
     if limit is not None:
         todo = todo[: max(limit, 0)]
+    written = {
+        _notes_key(song_from_dict(json.loads(p.read_text(encoding="utf-8")))[0])
+        for p in lay.songs.glob("*.json")
+    }
     counts: Counter[str] = Counter()
+    cut_short = _ends_mid_line(lay.outcomes)
     with lay.outcomes.open("a", encoding="utf-8") as out:
+        if cut_short:
+            out.write("\n")
         for i, entry in enumerate(todo, start=1):
-            outcome, rel = _convert_song(lay, entry)
+            outcome, rel = _convert_song(lay, entry, written)
             row = {"song_id": entry.song_id, "outcome": outcome, "file": rel}
             out.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
             out.flush()
@@ -204,13 +268,20 @@ def label(lay: Layout, *, limit: int | None) -> int:
     entries = _catalogue_or_none(lay)
     if entries is None:
         return 1
-    with_record = [e for e in entries if (lay.songs / f"{e.song_id}.json").exists()]
+    named = [e for e in entries if _identity(lay, e.song_id) == "name"]
     try:
-        report = labels.run_labels(with_record, lay, limit=limit)
+        report = labels.run_labels(named, lay, limit=limit)
     except BotBlocked as e:
         print(
             f"stopped: {e}\nYouTube refused the searches (sign-in or rate limit; if the"
             " network is down, check it first). Wait, then rerun label: labelled songs are kept.",
+            file=sys.stderr,
+        )
+        return EXIT_BLOCKED
+    except labels.SearchesFailing as e:
+        print(
+            f"stopped: {e}\nTen searches in a row failed: check the network first, then whether"
+            " YouTube is refusing the client. Rerun label: labelled songs are kept.",
             file=sys.stderr,
         )
         return EXIT_BLOCKED
@@ -221,7 +292,10 @@ def label(lay: Layout, *, limit: int | None) -> int:
             file=sys.stderr,
         )
         return EXIT_FAILING
-    print(f"labelled {report.labelled} songs, {report.good} good")
+    print(
+        f"labelled {report.labelled} songs, {report.good} good;"
+        f" skipped {report.skipped} whose search failed"
+    )
     if report.stopped_for == "cap":
         print(f"today's {labels.DAILY_CAP} vote lookups are used: rerun tomorrow (UTC)")
     elif report.stopped_for == "limit":
@@ -229,11 +303,23 @@ def label(lay: Layout, *, limit: int | None) -> int:
     return 0
 
 
+def _identity(lay: Layout, sid: str) -> str | None:
+    """The ``identity`` of the song's record; ``None`` with no record or none in it."""
+    path = lay.songs / f"{sid}.json"
+    if not path.exists():
+        return None
+    identity = _record_extra(path).get("identity")
+    return identity if isinstance(identity, str) else None
+
+
 def status(lay: Layout) -> int:
     n_catalogue = len(read_catalogue(lay.catalogue)) if lay.catalogue.exists() else 0
-    n_records = sum(1 for _ in lay.songs.glob("*.json"))
+    identities = Counter(
+        str(_record_extra(p).get("identity", "none")) for p in lay.songs.glob("*.json")
+    )
     print(f"catalogue songs: {n_catalogue}")
-    print(f"records: {n_records}")
+    print(f"records: {identities.total()}")
+    _print_counts("records by identity", identities)
     _print_counts("outcomes", Counter(_outcomes(lay).values()))
     _print_counts("labels", Counter(labels.read_labels(lay.labels).values()))
     used = labels.lookups_used(lay.lookups, labels.utc_today())

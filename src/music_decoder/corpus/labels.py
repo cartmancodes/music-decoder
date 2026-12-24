@@ -7,7 +7,10 @@ characters have their votes looked up. The song is ``good`` when any of them pas
 when none could be rated. Each label is one row appended to ``labels.jsonl``.
 
 Vote lookups are counted one by one in ``lookups.json`` (``{date: count}``, UTC dates), written
-after every lookup, so a stopped run loses none; at most ``DAILY_CAP`` a day.
+after every lookup, so a stopped run loses none; at most ``DAILY_CAP`` a day. Two stops keep an
+unattended run from failing quietly: ``UNAVAILABLE_STREAK`` lookups in a row answered
+"unavailable" raise ``VotesDown`` (the service is refusing the client), and
+``SEARCH_FAILURE_STREAK`` failed searches in a row raise ``SearchesFailing``.
 """
 
 from __future__ import annotations
@@ -34,6 +37,8 @@ RESULTS = 5
 MAX_UPLOADS = 3
 GAP_S = 1.0  # between two requests
 RETRY_S = (30.0, 60.0, 120.0)  # waits before each retry of a failed vote lookup
+UNAVAILABLE_STREAK = 10  # vote lookups in a row answered "unavailable" that stop the run
+SEARCH_FAILURE_STREAK = 10  # searches in a row failing (not refused) that stop the run
 
 Label = Literal["good", "not-good", "unknown"]
 Search = Callable[[str, int], list[dict[str, Any]]]
@@ -43,7 +48,12 @@ _LABELS: frozenset[str] = frozenset(get_args(Label))
 
 
 class VotesDown(MusicDecoderError):
-    """The votes service kept failing: rate-limited, a 5xx or no answer, after every retry."""
+    """The votes service kept failing: rate-limited, a 5xx or no answer, after every retry;
+    or it answered "unavailable" ``UNAVAILABLE_STREAK`` times in a row."""
+
+
+class SearchesFailing(MusicDecoderError):
+    """``SEARCH_FAILURE_STREAK`` searches in a row failed for a reason other than a refusal."""
 
 
 class _CapReached(Exception):
@@ -58,6 +68,7 @@ class _SearchFailed(Exception):
 class LabelReport:
     labelled: int  # rows written this run
     good: int
+    skipped: int  # songs whose search failed (not refused) this run, left unlabelled
     stopped_for: Literal["cap", "limit"] | None  # None: every song is labelled or skipped
 
 
@@ -172,9 +183,20 @@ def _default_votes() -> VotesFn:
     return votes
 
 
+def _ends_mid_line(path: Path) -> bool:
+    """Whether ``path`` exists and its last byte is not a newline (a row cut short)."""
+    if not path.exists() or path.stat().st_size == 0:
+        return False
+    with path.open("rb") as f:
+        f.seek(-1, os.SEEK_END)
+        return f.read(1) != b"\n"
+
+
 def _append(path: Path, row: dict[str, Any]) -> None:
+    """Append ``row`` as one line, first ending a row cut short so it cannot swallow this one."""
+    lead = "\n" if _ends_mid_line(path) else ""
     with path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+        f.write(lead + json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
         f.flush()
 
 
@@ -192,12 +214,18 @@ def run_labels(
     written or today's lookups run out.
 
     ``BotBlocked`` from the search propagates; a search failing otherwise skips the song,
-    unlabelled. A vote lookup that is rate-limited or fails on the network is retried after
-    each wait of ``RETRY_S``, then ``VotesDown`` is raised with the song unlabelled.
+    unlabelled, and ``SEARCH_FAILURE_STREAK`` such failures in a row (a search that works
+    resets the count) raise ``SearchesFailing``. A vote lookup that is rate-limited or fails on
+    the network is retried after each wait of ``RETRY_S``, then ``VotesDown`` is raised with
+    the song unlabelled; ``VotesDown`` is also raised when ``UNAVAILABLE_STREAK`` lookups in a
+    row, across songs, are answered "unavailable" (a rated answer resets the count). When the
+    cap is reached in the middle of a song, the lookups already spent on it are counted and
+    the song is looked up again on the next run.
     """
     lookup = _default_votes() if votes is None else votes
     done = set(read_labels(lay.labels))
-    labelled = good = 0
+    labelled = good = skipped = 0
+    unavailable = failed_searches = 0  # the current streaks
     wait_first = False  # no wait before the run's first request, nor right after a retry wait
 
     def pace() -> None:
@@ -207,16 +235,24 @@ def run_labels(
         wait_first = True
 
     def paced_search(query: str, n: int) -> list[dict[str, Any]]:
+        nonlocal failed_searches
         pace()
         try:
-            return search(query, n)
+            results = search(query, n)
         except BotBlocked:
             raise
         except YouTubeError as exc:
+            failed_searches += 1
+            if failed_searches >= SEARCH_FAILURE_STREAK:
+                raise SearchesFailing(
+                    f"{failed_searches} searches in a row failed; the last: {exc}"
+                ) from exc
             raise _SearchFailed(str(exc)) from exc
+        failed_searches = 0
+        return results
 
     def counted_votes(video_id: str) -> Votes | None:
-        nonlocal wait_first
+        nonlocal wait_first, unavailable
         for retry_wait in (*RETRY_S, None):
             day = today()
             if lookups_used(lay.lookups, day) >= DAILY_CAP:
@@ -234,6 +270,12 @@ def run_labels(
                 wait_first = False
                 continue
             _count_lookup(lay.lookups, day)
+            unavailable = unavailable + 1 if answer is None else 0
+            if unavailable >= UNAVAILABLE_STREAK:
+                raise VotesDown(
+                    f'the votes service answered "unavailable" {unavailable} times in a row'
+                    f" (the last for {video_id}): it is probably refusing the client"
+                )
             return answer
         raise AssertionError("unreachable: the last try returns or raises")
 
@@ -241,18 +283,19 @@ def run_labels(
         if entry.song_id in done:
             continue
         if limit is not None and labelled >= limit:
-            return LabelReport(labelled, good, "limit")
+            return LabelReport(labelled, good, skipped, "limit")
         day = today()
         if DAILY_CAP - lookups_used(lay.lookups, day) < MAX_UPLOADS:
-            return LabelReport(labelled, good, "cap")
+            return LabelReport(labelled, good, skipped, "cap")
         try:
             row = label_song(entry, search=paced_search, votes=counted_votes, today=day)
         except _CapReached:
-            return LabelReport(labelled, good, "cap")
+            return LabelReport(labelled, good, skipped, "cap")
         except _SearchFailed:
+            skipped += 1
             continue
         _append(lay.labels, row)
         done.add(entry.song_id)
         labelled += 1
         good += row["label"] == "good"
-    return LabelReport(labelled, good, None)
+    return LabelReport(labelled, good, skipped, None)

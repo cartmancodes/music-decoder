@@ -13,7 +13,7 @@ import pretty_midi
 import pytest
 
 from music_decoder.corpus import labels, midi_song
-from music_decoder.corpus.labels import LabelReport, VotesDown, utc_today
+from music_decoder.corpus.labels import LabelReport, SearchesFailing, VotesDown, utc_today
 from music_decoder.corpus.lakh import Entry, layout, read_catalogue, song_id, write_catalogue
 from music_decoder.corpus.record import song_from_dict
 from music_decoder.ingest.youtube import BotBlocked
@@ -114,6 +114,7 @@ def test_catalogue_then_convert_keeps_the_good_files(
         "method": "midi",
         "melody_signal": "name",
         "melody_track": "Melody",
+        "identity": "name",
     }
 
 
@@ -201,21 +202,38 @@ def _converted(tmp_path: Path) -> Path:
     return root
 
 
-def test_label_passes_only_songs_with_records(
+def _set_identity(root: Path, sid: str, identity: str | None) -> None:
+    path = root / "songs" / f"{sid}.json"
+    record = json.loads(path.read_text())
+    if identity is None:
+        del record["extra"]["identity"]
+    else:
+        record["extra"]["identity"] = identity
+    path.write_text(json.dumps(record))
+
+
+def test_label_passes_only_songs_whose_record_is_named(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root = _converted(tmp_path)
+    root = _raw(tmp_path / "root")
+    _write_midi(root / "raw" / "clean_midi" / "Gamma" / "Five.mid", bars=48)
+    _write_midi(root / "raw" / "clean_midi" / "Gamma" / "Six.mid", bars=52)
+    assert _run("catalogue", "--root", str(root)) == 0
+    assert _run("convert", "--root", str(root)) == 0
+    _set_identity(root, song_id("Gamma", "Five"), "score")
+    _set_identity(root, song_id("Gamma", "Six"), None)  # a record from before identity
     seen: list[tuple[list[str], int | None]] = []
 
     def fake(entries: list[Entry], lay: Any, *, limit: int | None = None) -> LabelReport:
         seen.append(([e.song_id for e in entries], limit))
-        return LabelReport(labelled=2, good=1, stopped_for=None)
+        return LabelReport(labelled=2, good=1, skipped=3, stopped_for=None)
 
     monkeypatch.setattr(labels, "run_labels", fake)
     assert _run("label", "--root", str(root), "--limit", "5") == 0
     ids = sorted([song_id("Alpha", "One"), song_id("Beta", "Four")])
     assert seen == [(ids, 5)]
-    assert "labelled 2" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "labelled 2" in out and "skipped 3" in out
 
 
 @pytest.mark.parametrize(
@@ -223,6 +241,7 @@ def test_label_passes_only_songs_with_records(
     [
         (BotBlocked("Sign in to confirm you're not a bot"), 3, "not a bot"),
         (VotesDown("votes service failed 4 times for abc"), 4, "votes service failed"),
+        (SearchesFailing("10 searches in a row failed"), 3, "check the network first"),
     ],
 )
 def test_label_stops_with_its_exit_code(
@@ -243,6 +262,90 @@ def test_label_stops_with_its_exit_code(
     assert words in capsys.readouterr().err
 
 
+def _same_notes_twice(root: Path) -> tuple[Entry, Entry]:
+    """Two catalogue songs whose files hold the same notes: the first named by score only,
+    the second by name."""
+    lay = layout(root)
+    for rel in ("lmd_matched/a.mid", "clean_midi/B/Copy.mid"):
+        _write_midi(lay.raw / rel)
+    by_score = Entry("lmd-000000000001", "A", "Copy", ("lmd_matched/a.mid",), 0, "lakh-matched")
+    by_name = Entry("lmd-000000000002", "B", "Copy", ("clean_midi/B/Copy.mid",), 1, "lakh-clean")
+    write_catalogue([by_score, by_name], lay.catalogue)
+    return by_score, by_name
+
+
+def test_named_songs_convert_first_and_a_repeated_melody_is_a_duplicate(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    by_score, by_name = _same_notes_twice(root)
+    assert _run("convert", "--root", str(root)) == 0
+    lines = (root / "outcomes.jsonl").read_text().splitlines()
+    assert [json.loads(line) for line in lines] == [
+        {"song_id": by_name.song_id, "outcome": "kept", "file": "clean_midi/B/Copy.mid"},
+        {"song_id": by_score.song_id, "outcome": "duplicate", "file": "lmd_matched/a.mid"},
+    ]
+    assert [p.name for p in (root / "songs").glob("*.json")] == [f"{by_name.song_id}.json"]
+    _, extra = song_from_dict(json.loads((root / "songs" / f"{by_name.song_id}.json").read_text()))
+    assert extra["identity"] == "name"
+    assert "duplicate: 1" in capsys.readouterr().out
+
+    assert _run("convert", "--root", str(root)) == 0  # a duplicate is done
+    assert (root / "outcomes.jsonl").read_text().splitlines() == lines
+
+
+def test_records_written_before_the_run_count_as_duplicates(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    by_score, by_name = _same_notes_twice(root)
+    assert _run("convert", "--root", str(root), "--limit", "1") == 0
+    assert _outcomes(root)[by_name.song_id]["outcome"] == "kept"
+    assert _run("convert", "--root", str(root)) == 0
+    assert _outcomes(root)[by_score.song_id]["outcome"] == "duplicate"
+
+
+def test_a_song_kept_from_a_file_past_named_has_identity_score(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    lay = layout(root)
+    _write_midi(lay.raw / "clean_midi" / "A" / "Song.mid", melody_name="Strings")
+    _write_midi(lay.raw / "lmd_matched" / "b.mid")
+    files = ("clean_midi/A/Song.mid", "lmd_matched/b.mid")
+    write_catalogue([Entry("lmd-000000000003", "A", "Song", files, 1, "lakh-clean")], lay.catalogue)
+    assert _run("convert", "--root", str(root)) == 0
+    record = json.loads((root / "songs" / "lmd-000000000003.json").read_text())
+    assert (record["extra"]["midi"], record["extra"]["identity"]) == ("lmd_matched/b.mid", "score")
+
+
+def test_convert_starts_a_new_line_after_a_row_cut_short(tmp_path: Path) -> None:
+    root = _raw(tmp_path / "root")
+    assert _run("catalogue", "--root", str(root)) == 0
+    (root / "outcomes.jsonl").write_text('{"song_id": "lmd-cut", "outc')
+    assert _run("convert", "--root", str(root), "--limit", "1") == 0
+    lines = (root / "outcomes.jsonl").read_text().splitlines()
+    assert lines[0] == '{"song_id": "lmd-cut", "outc'
+    assert len(lines) == 2 and json.loads(lines[1])["outcome"]
+
+
+@pytest.mark.parametrize("command", ["convert", "status"])
+def test_a_catalogue_from_before_named_asks_for_a_rebuild(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    lay = layout(tmp_path / "root")
+    row = {"song_id": "lmd-x", "artist": "A", "title": "S", "files": ["a.mid"], "source": "x"}
+    lay.catalogue.write_text(json.dumps(row) + "\n")
+    assert _run(command, "--root", str(lay.root)) == 1
+    assert "rebuild the catalogue" in capsys.readouterr().err
+
+
+def test_catalogue_without_md5_to_paths_exits_1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lay = layout(tmp_path / "root")
+    (lay.raw / "lmd_matched").mkdir()
+    assert _run("catalogue", "--root", str(lay.root)) == 1
+    assert "md5_to_paths.json" in capsys.readouterr().err
+    assert not lay.catalogue.exists()
+
+
 def test_status_prints_the_counts(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root = _converted(tmp_path)
     one = song_id("Alpha", "One")
@@ -258,6 +361,20 @@ def test_status_prints_the_counts(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert "kept: 2" in out and "no-melody-track: 1" in out and "unreadable: 1" in out
     assert "good: 1" in out
     assert "lookups used today: 7" in out
+    assert "records by identity:\n  name: 2\n" in out
+
+
+def test_status_counts_duplicates_and_records_by_identity(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    _same_notes_twice(root)
+    assert _run("convert", "--root", str(root)) == 0
+    capsys.readouterr()
+    assert _run("status", "--root", str(root)) == 0
+    out = capsys.readouterr().out
+    assert "kept: 1" in out and "duplicate: 1" in out
+    assert "records by identity:\n  name: 1\n" in out
 
 
 def test_status_on_an_empty_root(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
