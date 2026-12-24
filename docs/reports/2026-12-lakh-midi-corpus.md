@@ -54,7 +54,7 @@ Records by identity: 2,389 `name` (title known from a file or folder name; these
 
 The spec's line for this step was 5,000 records; the run gave 3,523. The estimate behind that line (32% of
 songs usable) came from a survey of track names alone; meter, quantisation, the gates and the removal of
-repeated files take the rest.
+repeated files take the rest. The user accepted 3,523 for this round (2026-12-24).
 
 8-bar windows at phrase starts (what the trainer's surprise target is measured on):
 
@@ -86,7 +86,7 @@ bass picks show the rule answering there. It is not used. It would add roughly 3
 
 ## M2 Listening sample (2026-12-24)
 
-Ten random records, 16 bars from the first melodic phrase, solo piano; sent to the user. Verdict: pending.
+Ten random records, 16 bars from the first melodic phrase, solo piano; sent to the user. Verdict: not listened yet (asked 2026-12-24); nothing ships into the composer before it.
 
 ## M3 Labels
 
