@@ -4,7 +4,9 @@ The clean subset names its files ``clean_midi/<Artist>/<Title>[.<n>].mid``. LMD-
 them by Million Song Dataset track and MIDI md5; ``unique_tracks.txt`` gives each track's artist
 and title, and ``match_scores.json`` how well each MIDI file matches its track. A song is the
 normalised pair (artist, title); its files are listed clean subset first, then matched files by
-score, at most ``MAX_FILES``.
+score, at most ``MAX_FILES``. One MIDI file (one md5) is listed once per song: a file matched to
+several tracks keeps its best-scoring path, and a matched copy of the song's own clean file is
+dropped.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 DEFAULT_ROOT = Path.home() / ".music-decoder" / "datasets" / "lakh"
 MIN_MATCH_SCORE = 0.6
@@ -25,6 +28,9 @@ _BRACKETED = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 _NOT_ALNUM = re.compile(r"[^a-z0-9]+")
 _VERSION = re.compile(r"^(.*?)(?:\.(\d+))?$", re.DOTALL)
 _SEP = "<SEP>"
+# match_scores.json is untrusted input: only these shapes become paths under lmd_matched/.
+_TRACK_ID = re.compile(r"TR[A-Z0-9]{16}")
+_MD5 = re.compile(r"[0-9a-f]{32}")
 
 
 @dataclass(frozen=True)
@@ -82,6 +88,7 @@ class _File:
     artist: str
     title: str
     path: str  # relative to raw
+    md5: str | None = None  # a matched file's md5 (its name); None for a clean file
 
 
 def _clean_files(raw: Path) -> Iterator[_File]:
@@ -121,21 +128,45 @@ def _matched_files(raw: Path) -> Iterator[_File]:
     scores_path, tracks_path = raw / "match_scores.json", raw / "unique_tracks.txt"
     if not scores_path.is_file() or not tracks_path.is_file():
         return
-    scores: dict[str, dict[str, float]] = json.loads(scores_path.read_text(encoding="utf-8"))
-    names = _track_names(tracks_path, set(scores))
+    scores: Any = json.loads(scores_path.read_text(encoding="utf-8"))
+    if not isinstance(scores, dict):
+        return
+    wanted = {t for t, m in scores.items() if _TRACK_ID.fullmatch(t) and isinstance(m, dict)}
+    names = _track_names(tracks_path, wanted)
     found: list[tuple[float, str, _File]] = []
-    for track, md5s in scores.items():
-        if track not in names:
-            continue
+    for track in sorted(wanted & names.keys()):
         artist, title = names[track]
-        for md5, score in md5s.items():
-            if score < MIN_MATCH_SCORE:
+        for md5, score in scores[track].items():
+            if not _MD5.fullmatch(md5) or not _is_score(score) or score < MIN_MATCH_SCORE:
                 continue
             rel = f"lmd_matched/{track[2]}/{track[3]}/{track[4]}/{track}/{md5}.mid"
             if (raw / rel).is_file():
-                found.append((-score, rel, _File(artist, title, rel)))
+                found.append((-float(score), rel, _File(artist, title, rel, md5)))
     for _, _, file in sorted(found, key=lambda f: f[:2]):
         yield file
+
+
+def _is_score(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _file_md5(path: Path) -> str | None:
+    try:
+        return hashlib.md5(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _song_files(raw: Path, clean: list[_File], matched: list[_File]) -> list[_File]:
+    """Clean files, then matched files best first, each md5 once; a matched copy of a clean
+    file is dropped. Clean files are hashed only when the song has matched files."""
+    seen = {_file_md5(raw / f.path) for f in clean} if matched else set()
+    files = list(clean)
+    for file in matched:
+        if file.md5 not in seen:
+            seen.add(file.md5)
+            files.append(file)
+    return files
 
 
 def build_catalogue(raw: Path) -> list[Entry]:
@@ -148,7 +179,7 @@ def build_catalogue(raw: Path) -> list[Entry]:
                 groups.setdefault(song_id(file.artist, file.title), []).append(file)
     entries = []
     for sid in sorted(clean.keys() | matched.keys()):
-        files = clean.get(sid, []) + matched.get(sid, [])
+        files = _song_files(raw, clean.get(sid, []), matched.get(sid, []))
         first = files[0]
         entries.append(
             Entry(
