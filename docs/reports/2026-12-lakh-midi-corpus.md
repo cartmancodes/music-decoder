@@ -91,7 +91,22 @@ Ten random records, 16 bars from the first melodic phrase, solo piano; sent to t
 ## M3 Labels
 
 Started 2026-12-24 on the 2,389 `name` records. A live check on six songs first: 18 lookups, 36 s, 1 good.
-Result: pending.
+Result (2026-12-24, one run of 3 h 46 min, 6,622 vote lookups, no search failed, exit 0):
+
+| Label | Songs |
+|---|---|
+| good | 106 |
+| not-good | 2,170 |
+| unknown (no upload matched the title) | 113 |
+
+106 good songs is 4.4% of the 2,389 labelled. The bar is strict for these songs: the first matching upload has a
+median of 30 likes per dislike against the 100 the bar asks, and 310 first uploads have under 50,000 views.
+A song is good when any of its first three matching uploads passes. Only 29 of the 106 pass on the first
+upload; 40 pass on the second and 37 on the third, which is often a live take, a remaster or a lyric video
+with few votes. So the label says "some upload of this song is well liked", not "the main release is".
+
+Good songs hold 1,021 eighth-only windows (625 major, 396 minor) in 76 of the 106 songs. Half of the good
+songs are held out to set the picker's target, so each mode has several times the 30 windows the trainer needs.
 
 ## M4 Training
 
@@ -100,8 +115,45 @@ minor windows (shipped v8 tables: 909 songs, 774 and 648). The shipped tables al
 of the project's 400-song YouTube pilot; those files are not kept, so arm B's tables are POP909 plus Lakh
 without the pilot.
 
-Arm A (phrase model aimed at the good songs): pending the labels.
+Arm A (phrase model aimed at the good songs), trained 2026-12-24 on POP909 plus the 3,523 records: 4,432
+songs split 3,513 train, 432 validation, 487 held out; 53 good songs train and 53 are held out. Steps were
+doubled until validation stopped improving:
+
+| Steps | Best validation (bits per bar) | Held-out (bits per bar) |
+|---|---|---|
+| 1,500 | 14.76 | 15.17 |
+| 3,000 | 13.10 | 13.42 |
+| 6,000 | 11.88 | 12.15 |
+| 12,000 | 11.69, at step 6,250; worse after step 7,000 | 11.93 |
+
+The 12,000-step run's best state is arm A (`phrase_model_v9.npz`, sha256 e5d74cc24c29). The shipped v8 model
+reports 14.92 held-out bits, but on its own held-out POP909 songs, so the two numbers do not compare.
+
+Surprise target (median and interquartile range, bits per bar), from 334 major and 183 minor eighth-only
+windows in 38 of the 53 held-out good songs: major 11.28 (5.57), minor 13.20 (4.15). Shipped v8: major 14.88
+(9.09), minor 14.16 (7.39).
+
+**The good label barely moves the target.** Under arm A, held-out windows by group:
+
+| Group | Major: windows, songs, median | Minor: windows, songs, median |
+|---|---|---|
+| good | 334, 29, 11.28 | 183, 9, 13.21 |
+| not-good | 1,440, 105, 11.65 | 453, 26, 11.52 |
+| Lakh, not labelled or unknown | 954, 69, 12.49 | 318, 21, 11.02 |
+| POP909 | 151, 23, 14.90 | 135, 21, 13.71 |
+
+Good against not-good, compared by each song's median (windows of one song are not independent): major 11.50
+against 11.62, Mann-Whitney p = 0.65; minor 12.93 against 11.60, p = 0.38 on 9 good songs. In major the
+picker's target would be the same aimed at every labelled song. In minor it sits 1.7 bits higher, on nine
+songs. What arm A changes against v8 is the model itself and a lower target, not a taste for the good songs.
 
 ## M5 Blind round
 
-Pending.
+Rendered 2026-12-24 with `scripts/blind_round.py` (shuffle seed 20261222): 8 pieces, each composed by v8, arm A
+and arm B, 24 clips. Files: arm A is `phrase_model_v9.npz` (sha256 e5d74cc24c29) with the shipped tune tables;
+arm B is the same model with `tune_stats_v9.json` (sha256 516beedd83ac). In 2 of the 8 pieces v8 and arm A
+picked the same tune, so those two pairs of clips are identical; no arm B clip matches another.
+
+The clips and `ratings.md` were sent to the user; `key.json` stays in
+`~/.music-decoder/datasets/lakh/blind-round-v9/`. Ratings: pending. Rule: an arm replaces v8 only when its
+mean score is at least 1.0 point above v8's.
