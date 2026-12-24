@@ -380,16 +380,22 @@ def _run_trainer(monkeypatch, *args: str) -> dict:
     return seen
 
 
+_LAKH_META = ("--source-line", "Lakh, 3 songs", "--licence", "POP909: MIT; Lakh: CC BY 4.0")
+
+
 def test_train_script_with_good_aims_at_exactly_the_good_songs(tmp_path, monkeypatch):
-    songs = _records(tmp_path / "songs", ["lmd-a", "lmd-b", "lmd-c"])
-    good = _labels(
+    songs = _records(tmp_path / "songs", ["lmd-a", "lmd-b", "lmd-c", "lmd-d"])
+    good = _labels(  # lmd-d has no label row
         tmp_path / "labels.jsonl",
         {"lmd-a": "good", "lmd-b": "not-good", "lmd-c": "unknown", "lmd-z": "good"},
     )
     out = tmp_path / "m.npz"
-    seen = _run_trainer(monkeypatch, "--songs", str(songs), "--good", str(good), "--out", str(out))
-    assert {"lmd-a", "lmd-b", "lmd-c"} < set(seen["songs"])
+    seen = _run_trainer(
+        monkeypatch, "--songs", str(songs), "--good", str(good), "--out", str(out), *_LAKH_META
+    )
+    assert {"lmd-a", "lmd-b", "lmd-c", "lmd-d"} < set(seen["songs"])
     assert {n for n in seen["songs"] if seen["aim"](n)} == {"lmd-a"}
+    assert not seen["aim"]("lmd-d")
     assert seen["require_aim"] is True and seen["out"] == out
 
 
@@ -413,6 +419,56 @@ def test_train_script_source_line_and_licence_reach_build_songs(tmp_path, monkey
     )
     assert seen["sources"] == [*ptr.SOURCES, "Lakh, 1 songs"]
     assert seen["licence"] == "POP909: MIT; Lakh: CC BY 4.0"
+    assert seen["aim"] is None  # no yt- song and no --good: nothing to aim at
+
+
+@pytest.mark.parametrize(
+    "given",
+    [(), ("--source-line", "Lakh, 1 songs"), ("--licence", "CC BY 4.0")],
+)
+def test_train_script_needs_source_line_and_licence_without_youtube_songs(
+    given, tmp_path, monkeypatch, capsys
+):
+    songs = _records(tmp_path / "songs", ["lmd-a"])
+    script = _script("train_phrase_model")
+    monkeypatch.setattr(script, "build_songs", _stop)
+    argv = ["train_phrase_model", str(MINI), "--songs", str(songs)]
+    monkeypatch.setattr("sys.argv", [*argv, "--out", str(tmp_path / "m.npz"), *given])
+    with pytest.raises(SystemExit) as exc:
+        script.main()
+    assert exc.value.code == 2
+    assert "YouTube defaults would be wrong" in capsys.readouterr().err
+
+
+def test_build_tune_stats_needs_source_line_without_youtube_songs(tmp_path, monkeypatch, capsys):
+    songs = _records(tmp_path / "songs", ["lmd-a"])
+    script = _script("build_tune_stats")
+    monkeypatch.setattr(script, "build_stats", _stop)
+    out = tmp_path / "stats.json"
+    argv = ["build_tune_stats", "--pop909", str(MINI), "--out", str(out), "--songs", str(songs)]
+    monkeypatch.setattr("sys.argv", argv)
+    with pytest.raises(SystemExit) as exc:
+        script.main()
+    assert exc.value.code == 2
+    assert "YouTube defaults would be wrong" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_train_script_reports_a_refused_aim_in_one_line(tmp_path, monkeypatch, capsys):
+    songs = _records(tmp_path / "songs", ["yt-aaaaaaaaaaa"])
+    script = _script("train_phrase_model")
+
+    def refuse(*_a, **_k):
+        raise PhraseModelError("aimed held-out windows: major 3, short of 30")
+
+    monkeypatch.setattr(script, "build_songs", refuse)
+    argv = ["train_phrase_model", str(MINI), "--songs", str(songs)]
+    monkeypatch.setattr("sys.argv", [*argv, "--out", str(tmp_path / "m.npz")])
+    with pytest.raises(SystemExit) as exc:
+        script.main()
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "aimed held-out windows: major 3, short of 30" in err and "Traceback" not in err
 
 
 def test_train_script_refuses_labels_naming_no_song_as_good(tmp_path, monkeypatch, capsys):
@@ -425,7 +481,7 @@ def test_train_script_refuses_labels_naming_no_song_as_good(tmp_path, monkeypatc
 
     monkeypatch.setattr(script, "build_songs", never)
     argv = ["train_phrase_model", str(MINI), "--songs", str(songs), "--good", str(good)]
-    monkeypatch.setattr("sys.argv", [*argv, "--out", str(tmp_path / "m.npz")])
+    monkeypatch.setattr("sys.argv", [*argv, "--out", str(tmp_path / "m.npz"), *_LAKH_META])
     with pytest.raises(SystemExit) as exc:
         script.main()
     assert exc.value.code != 0

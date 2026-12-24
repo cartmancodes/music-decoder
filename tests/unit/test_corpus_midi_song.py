@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import mido
 import numpy as np
 import pretty_midi
 import pytest
@@ -126,6 +127,18 @@ def test_time_signature_change_is_meter(tmp_path: Path) -> None:
     path = tmp_path / "waltz.mid"
     _write(path, three_four_at_s=40.0)
     assert _reason(path) == "meter"
+
+
+def test_no_time_signature_counts_as_four_four(tmp_path: Path) -> None:
+    path = tmp_path / "unsigned.mid"
+    written = _write(path)
+    midi = mido.MidiFile(str(path))  # pretty_midi writes a 4/4 event by itself: drop it
+    for track in midi.tracks:
+        track[:] = [m for m in track if m.type != "time_signature"]
+    midi.save(str(path))
+    assert pretty_midi.PrettyMIDI(str(path)).time_signature_changes == []
+    song, _ = midi_to_song(path, "lmd-unsigned")
+    assert len(song.notes) == written
 
 
 def test_thirty_seconds_is_short(tmp_path: Path) -> None:

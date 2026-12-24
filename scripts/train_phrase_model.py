@@ -8,10 +8,11 @@
 aimed songs train and half are held out, every other song is split 80/10/10 with the same
 seed, and the surprise target comes from the held-out aimed songs. The aimed songs are the
 YouTube ones (``yt-…``), or with ``--good`` the songs the labels file marks ``good``; then
-a mode with fewer than 30 aimed held-out windows stops the run before training.
+a mode with fewer than 30 aimed held-out windows stops the run before training. With no
+``yt-`` record and no ``--good`` nothing is aimed at.
 ``--source-line`` and ``--licence`` replace the YouTube corpus's source line and licence in
-the metadata. Such weights are not redistributed: write them outside the package and point
-``MUSIC_DECODER_PHRASE_MODEL`` at them.
+the metadata; with no ``yt-`` record both are required. Such weights are not redistributed:
+write them outside the package and point ``MUSIC_DECODER_PHRASE_MODEL`` at them.
 
 The settings below come from the 2026-11-25 spike (spikes/phrase-model/findings.json):
 the network size with the best validation bits, 1,500 steps, copy-check length 11 and
@@ -26,7 +27,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 
-from music_decoder.compose.phrase_model import WEIGHTS_PATH
+from music_decoder.compose.phrase_model import WEIGHTS_PATH, PhraseModelError
 from music_decoder.compose.phrase_train import (
     LICENCE,
     SOURCES,
@@ -77,11 +78,17 @@ def main() -> None:
     extra = read_records(args.songs.expanduser()) if args.songs is not None else {}
     if args.songs is not None and not extra:
         ap.error(f"no song records in {args.songs}")
+    youtube = any(_youtube_song(n) for n in extra)
+    if extra and not youtube and (args.source_line is None or args.licence is None):
+        ap.error(
+            f"no record in {args.songs} is a YouTube one (yt-...): give --source-line and"
+            " --licence, the YouTube defaults would be wrong for these records"
+        )
     aim: Callable[[str], bool] | None = None
     require_aim = False
     sources, licence = list(SOURCES), LICENCE
     if extra:
-        aim = _youtube_song
+        aim = _youtube_song if youtube else None
         if args.good is not None:
             labels = read_labels(args.good.expanduser())
             good = frozenset(n for n, label in labels.items() if label == "good")
@@ -93,20 +100,23 @@ def main() -> None:
         )
         licence = args.licence if args.licence is not None else YOUTUBE_LICENCE
     songs = {**pop909_songs(args.pop909.expanduser()), **extra}
-    meta = build_songs(
-        songs,
-        args.out,
-        aim=aim,
-        sources=sources,
-        licence=licence,
-        arch=ARCH,
-        steps=args.steps,
-        seed=SEED,
-        temperature=TEMPERATURE,
-        nucleus=NUCLEUS,
-        figure_length=FIGURE_LENGTH,
-        require_aim=require_aim,
-    )
+    try:
+        meta = build_songs(
+            songs,
+            args.out,
+            aim=aim,
+            sources=sources,
+            licence=licence,
+            arch=ARCH,
+            steps=args.steps,
+            seed=SEED,
+            temperature=TEMPERATURE,
+            nucleus=NUCLEUS,
+            figure_length=FIGURE_LENGTH,
+            require_aim=require_aim,
+        )
+    except PhraseModelError as e:
+        ap.error(str(e))
     print(json.dumps(asdict(meta), indent=1))
     print(f"wrote {args.out} ({args.out.stat().st_size / 1e6:.2f} MB)")
 

@@ -11,8 +11,9 @@ takes one or more JSON-lines files of vocal lines (``spikes/preference-pilot/
 extract_vocal_lines.py``): their ``pilot_stats`` are stored under ``"pilot"``
 and, from 100 songs on, merged into the pitch statistics. ``--songs`` (alias
 ``--youtube``) adds a corpus's song records to the songs counted, and its sources line
-(``--source-line``, by default the YouTube corpus's) to the metadata; the tables have no
-licence field, so that line carries the corpus's licence. Such a file is not shipped: write
+(``--source-line``, by default the YouTube corpus's, required when no record is a YouTube
+one, ``yt-…``) to the metadata; the tables have no licence field, so that line carries the
+corpus's licence. Such a file is not shipped: write
 it outside the package and point ``MUSIC_DECODER_TUNE_STATS`` at it.
 """
 
@@ -48,6 +49,11 @@ def main() -> None:
     extra = read_records(args.songs.expanduser()) if args.songs is not None else {}
     if args.songs is not None and not extra:
         parser.error(f"no song records in {args.songs}")
+    if extra and args.source_line is None and not any(n.startswith("yt-") for n in extra):
+        parser.error(
+            f"no record in {args.songs} is a YouTube one (yt-...): give --source-line, the"
+            " YouTube defaults would be wrong for these records"
+        )
 
     folders = sorted(p for p in args.pop909.expanduser().iterdir() if p.is_dir())
     songs: list[Song] = []

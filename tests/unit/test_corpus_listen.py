@@ -30,7 +30,7 @@ def test_first_phrase_bar_is_the_first_capital_letter_phrase() -> None:
     assert first_phrase_bar(song) == 2
 
 
-def test_first_phrase_bar_without_phrases_is_the_earliest_notes_bar() -> None:
+def test_first_phrase_bar_with_only_a_lower_case_phrase_is_the_earliest_notes_bar() -> None:
     song = _song((SongNote(16 * 5 + 3, 4, 62), SongNote(16 * 3 + 8, 4, 60)), phrases=(("x", 0, 4),))
     assert first_phrase_bar(song) == 3
 
