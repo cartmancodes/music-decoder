@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import pickle
 from pathlib import Path
+from typing import Any
 
 import mido
 import numpy as np
 import pretty_midi
 import pytest
 
+from music_decoder.corpus import midi_song
 from music_decoder.corpus.extract import extract
 from music_decoder.corpus.midi_song import (
     MAX_BYTES,
     MidiRejected,
     analysis_from_midi,
+    first_song,
     midi_to_song,
     monophony,
     pick_melody,
@@ -217,3 +221,53 @@ def test_pick_melody_prefers_the_named_track_with_most_notes(tmp_path: Path) -> 
     pm.instruments.append(short)
     track, signal = pick_melody(pm)
     assert (track.name, signal) == ("Melody", "name")
+
+
+def _four_files(raw: Path) -> list[str]:
+    """A missing file, an unreadable one, then two that convert."""
+    (raw / "bad.mid").write_bytes(b"not a midi file")
+    _write(raw / "good.mid")
+    _write(raw / "good2.mid", transpose=2)
+    return ["gone.mid", "bad.mid", "good.mid", "good2.mid"]
+
+
+def test_first_song_returns_the_first_file_that_converts(tmp_path: Path) -> None:
+    result = first_song(tmp_path, "lmd-0123456789ab", _four_files(tmp_path))
+    assert (result.outcome, result.index, result.file) == ("converted", 2, "good.mid")
+    assert result.song is not None and result.song.name == "lmd-0123456789ab"
+    assert result.facts == {"melody_signal": "name", "melody_track": "Melody"}
+
+
+def test_first_song_reports_the_last_reason(tmp_path: Path) -> None:
+    _write(tmp_path / "anon.mid", melody_name="")
+    result = first_song(tmp_path, "lmd-anon", ["gone.mid", "anon.mid"])
+    assert (result.outcome, result.index, result.file) == ("no-melody-track", 1, "anon.mid")
+    assert result.song is None
+    assert result.facts == {}
+
+
+def test_first_song_with_no_files(tmp_path: Path) -> None:
+    result = first_song(tmp_path, "lmd-none", [])
+    assert (result.outcome, result.index, result.file) == ("missing", -1, None)
+    assert result.song is None
+
+
+def test_first_song_records_an_unexpected_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path / "good.mid")
+
+    def broken(path: Path, sid: str, *args: Any, **kw: Any) -> Any:
+        raise ValueError("no downbeat")
+
+    monkeypatch.setattr(midi_song, "midi_to_song", broken)
+    result = first_song(tmp_path, "lmd-broken", ["good.mid"])
+    assert (result.outcome, result.index, result.file) == ("error:ValueError", 0, "good.mid")
+    assert result.song is None
+
+
+def test_first_song_result_pickles(tmp_path: Path) -> None:
+    _write(tmp_path / "good.mid")
+    result = first_song(tmp_path, "lmd-pickled", ["good.mid"])
+    assert result.song is not None
+    assert pickle.loads(pickle.dumps(result)) == result

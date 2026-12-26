@@ -7,7 +7,8 @@ grid snapping of :func:`~music_decoder.corpus.extract.extract` keeps every one, 
 the file's own sixteenth grid. The key comes from the pitch-class profile of every pitched note,
 the chords from the accompaniment's profile in each half bar. All of it goes into the
 :class:`Analysis` the audio route produces, so the one extraction path (tempo fold, grid, bars,
-phrase labels, gates) makes and judges the song.
+phrase labels, gates) makes and judges the song. :func:`first_song` tries a song's files in
+turn; it lives here, in a package module, so worker processes can be handed it.
 """
 
 from __future__ import annotations
@@ -344,3 +345,38 @@ def midi_to_song(
     if not result.passed:
         raise MidiRejected("gates:" + "+".join(result.reasons))
     return song, {"melody_signal": signal, "melody_track": melody.name}
+
+
+@dataclasses.dataclass(frozen=True)
+class FirstSong:
+    """What :func:`first_song` found: ``outcome`` is ``converted``, else the last file's reason
+    (``missing``, a :class:`MidiRejected` reason or ``error:<ExceptionName>``); ``file`` and
+    ``index`` name the file it is about (``None`` and -1 with no files); ``song`` and ``facts``
+    are those of :func:`midi_to_song` when converted."""
+
+    outcome: str
+    file: str | None
+    index: int
+    song: Song | None = None
+    facts: dict[str, Any] = dataclasses.field(default_factory=dict)
+
+
+def first_song(raw: Path, song_id: str, files: Sequence[str]) -> FirstSong:
+    """Try the files (paths under ``raw``) in order: the first that converts, else the last
+    one's reason. Never raises for a bad file."""
+    result = FirstSong("missing", None, -1)
+    for index, rel in enumerate(files):
+        path = raw / rel
+        if not path.is_file():
+            result = FirstSong("missing", rel, index)
+            continue
+        try:
+            song, facts = midi_to_song(path, song_id)
+        except MidiRejected as e:
+            result = FirstSong(e.reason, rel, index)
+            continue
+        except Exception as e:  # one bad file must not stop the run
+            result = FirstSong(f"error:{type(e).__name__}", rel, index)
+            continue
+        return FirstSong("converted", rel, index, song, facts)
+    return result

@@ -414,6 +414,69 @@ def test_a_song_kept_from_a_file_past_named_has_identity_score(tmp_path: Path) -
     assert (record["extra"]["midi"], record["extra"]["identity"]) == ("lmd_matched/b.mid", "score")
 
 
+def _six_songs(root: Path) -> None:
+    """Six songs covering every path of convert: kept from the first file, kept from the second
+    after an unreadable first, no file converting, an exact duplicate, a transposed copy (same
+    tune) and a full-set song."""
+    lay = layout(root)
+    raw = lay.raw
+    _write_midi(raw / "clean_midi/A/First.mid", tune=1)
+    (raw / "clean_midi/B").mkdir(parents=True)
+    (raw / "clean_midi/B/Second.mid").write_bytes(b"not a midi file")
+    _write_midi(raw / "clean_midi/B/Second.1.mid", tune=2)
+    _write_midi(raw / "clean_midi/C/None.mid", melody_name="Strings", tune=3)
+    _write_midi(raw / "lmd_matched/d.mid", tune=1)
+    _write_midi(raw / "lmd_matched/e.mid", tune=2, transpose=3)
+    _write_midi(raw / "lmd_full/f/f.mid", tune=4)
+    entries = [
+        Entry("lmd-00000000000f", "", "Full", ("lmd_full/f/f.mid",), 0, "lakh-full"),
+        Entry("lmd-00000000000d", "D", "Copy", ("lmd_matched/d.mid",), 0, "lakh-matched"),
+        Entry("lmd-00000000000a", "A", "First", ("clean_midi/A/First.mid",), 1, "lakh-clean"),
+        Entry(
+            "lmd-00000000000b",
+            "B",
+            "Second",
+            ("clean_midi/B/Second.mid", "clean_midi/B/Second.1.mid"),
+            2,
+            "lakh-clean",
+        ),
+        Entry("lmd-00000000000c", "C", "None", ("clean_midi/C/None.mid",), 1, "lakh-clean"),
+        Entry("lmd-00000000000e", "E", "Up", ("lmd_matched/e.mid",), 0, "lakh-matched"),
+    ]
+    write_catalogue(entries, lay.catalogue)
+
+
+def test_two_jobs_give_the_same_records_and_outcomes_as_one(tmp_path: Path) -> None:
+    one, two = tmp_path / "one", tmp_path / "two"
+    _six_songs(one)
+    _six_songs(two)
+    assert _run("convert", "--root", str(one), "--jobs", "1") == 0
+    assert _run("convert", "--root", str(two), "--jobs", "2") == 0
+    rows = (one / "outcomes.jsonl").read_bytes()
+    assert (two / "outcomes.jsonl").read_bytes() == rows
+    outcomes = {r["song_id"]: r["outcome"] for r in map(json.loads, rows.splitlines())}
+    assert outcomes == {
+        "lmd-00000000000a": "kept",
+        "lmd-00000000000b": "kept",
+        "lmd-00000000000c": "no-melody-track",
+        "lmd-00000000000d": "duplicate",
+        "lmd-00000000000e": "same-tune",
+        "lmd-00000000000f": "kept",
+    }
+    names = sorted(p.name for p in (one / "songs").glob("*.json"))
+    assert names == sorted(p.name for p in (two / "songs").glob("*.json"))
+    assert len(names) == 3
+    for name in names:
+        assert (two / "songs" / name).read_bytes() == (one / "songs" / name).read_bytes()
+
+
+def test_jobs_below_one_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as info:
+        _run("convert", "--root", str(tmp_path / "root"), "--jobs", "0")
+    assert info.value.code == 2
+    assert "--jobs: must be at least 1" in capsys.readouterr().err
+
+
 def test_convert_starts_a_new_line_after_a_row_cut_short(tmp_path: Path) -> None:
     root = _raw(tmp_path / "root")
     assert _run("catalogue", "--root", str(root)) == 0

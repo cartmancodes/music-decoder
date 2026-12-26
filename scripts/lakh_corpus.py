@@ -1,7 +1,7 @@
 """Build the corpus of song melodies from the Lakh MIDI Dataset, labelled by YouTube votes.
 
     python scripts/lakh_corpus.py catalogue
-    python scripts/lakh_corpus.py convert [--limit N]
+    python scripts/lakh_corpus.py convert [--limit N] [--jobs N]
     python scripts/lakh_corpus.py label [--limit N]
     python scripts/lakh_corpus.py status
     python scripts/lakh_corpus.py listen --n N --out DIR [--seed S]
@@ -18,7 +18,8 @@ never labelled), else "score" (its title rests on the audio match alone). A song
 equal those of a record already written is not written again: its outcome is "duplicate". Nor
 is a song that is the same tune as a record already written (corpus.same_tune: in another key,
 sequencing or arrangement): its outcome is "same-tune", the row's "same_as" naming that record.
-A rerun tries neither again.
+A rerun tries neither again. --jobs N reads and converts the files in N worker processes; the
+main process alone compares and writes, so the records and outcomes are the same for any N.
 label gives each song whose record has identity "name" a good-song label from the votes of its
 YouTube uploads (at most 10,000 vote lookups a UTC day); status prints the counts, records by
 identity among them; listen renders random records on piano for a listening check.
@@ -39,7 +40,9 @@ import os
 import random
 import sys
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import IO, Any
 
@@ -65,6 +68,7 @@ EXIT_BLOCKED = 3
 EXIT_FAILING = 4
 LISTEN_SEED = 0
 PROGRESS_EVERY = 1000  # songs between two progress lines of convert
+CHUNK = 16  # songs handed to a worker process at a time
 
 
 def _lock(path: Path) -> IO[str] | None:
@@ -96,6 +100,12 @@ def _parser() -> argparse.ArgumentParser:
         " arrangement is same-tune",
     )
     p.add_argument("--limit", type=int, help="handle at most this many songs")
+    p.add_argument(
+        "--jobs",
+        type=_at_least_one,
+        default=1,
+        help="worker processes that read and convert the files (default 1)",
+    )
     p = sub.add_parser(
         "label",
         parents=[common],
@@ -108,6 +118,13 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--seed", type=int, default=LISTEN_SEED)
     return ap
+
+
+def _at_least_one(text: str) -> int:
+    n = int(text)
+    if n < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return n
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -133,7 +150,7 @@ def _command(args: argparse.Namespace, lay: Layout) -> int:
         return EXIT_BUSY
     try:
         if args.command == "convert":
-            return convert(lay, limit=args.limit)
+            return convert(lay, limit=args.limit, jobs=args.jobs)
         return label(lay, limit=args.limit)
     finally:
         lock.close()
@@ -198,47 +215,49 @@ def _identity_of(entry: Entry, index: int) -> str:
 
 
 def _convert_song(
-    lay: Layout, entry: Entry, written: set[str], tunes: TuneIndex
+    lay: Layout, entry: Entry, found: midi_song.FirstSong, written: set[str], tunes: TuneIndex
 ) -> tuple[str, str | None, str | None]:
-    """Try the song's files in order; the outcome (``kept``, ``duplicate``, ``same-tune`` or
-    the last file's reason), the file it is about, and for ``same-tune`` the kept song it is.
-    A kept song's record is written here and the song added to ``written`` and ``tunes``; a
-    song whose notes are in ``written`` already is a ``duplicate``, else one that ``tunes``
-    matches is ``same-tune``."""
-    outcome, tried = "missing", None
-    for index, rel in enumerate(entry.files):
-        tried, path = rel, lay.raw / rel
-        if not path.is_file():
-            outcome = "missing"
-            continue
-        try:
-            song, facts = midi_song.midi_to_song(path, entry.song_id)
-        except midi_song.MidiRejected as e:
-            outcome = e.reason
-            continue
-        except Exception as e:  # one bad file must not stop the run
-            outcome = f"error:{type(e).__name__}"
-            continue
-        key = _notes_key(song)
-        if key in written:
-            return "duplicate", rel, None
-        same_as = tunes.match(song)
-        if same_as is not None:
-            return "same-tune", rel, same_as
-        extra = {
-            "source": entry.source,
-            "artist": entry.artist,
-            "title": entry.title,
-            "midi": rel,
-            "method": "midi",
-            **facts,
-            "identity": _identity_of(entry, index),
-        }
-        write_record(lay.songs / f"{entry.song_id}.json", song, extra)
-        written.add(key)
-        tunes.add(entry.song_id, song)
-        return "kept", rel, None
-    return outcome, tried, None
+    """The outcome of the song whose files gave ``found`` (``kept``, ``duplicate``,
+    ``same-tune`` or the last file's reason), the file it is about, and for ``same-tune`` the
+    kept song it is. A kept song's record is written here and the song added to ``written``
+    and ``tunes``; a song whose notes are in ``written`` already is a ``duplicate``, else one
+    that ``tunes`` matches is ``same-tune``."""
+    song, rel = found.song, found.file
+    if song is None or rel is None:
+        return found.outcome, rel, None
+    key = _notes_key(song)
+    if key in written:
+        return "duplicate", rel, None
+    same_as = tunes.match(song)
+    if same_as is not None:
+        return "same-tune", rel, same_as
+    extra = {
+        "source": entry.source,
+        "artist": entry.artist,
+        "title": entry.title,
+        "midi": rel,
+        "method": "midi",
+        **found.facts,
+        "identity": _identity_of(entry, found.index),
+    }
+    write_record(lay.songs / f"{entry.song_id}.json", song, extra)
+    written.add(key)
+    tunes.add(entry.song_id, song)
+    return "kept", rel, None
+
+
+def _first_songs(
+    lay: Layout, todo: list[Entry], executor: ProcessPoolExecutor | None
+) -> Iterator[midi_song.FirstSong]:
+    """``first_song`` of each entry, in order: here with no executor, else in its processes."""
+    if executor is None:
+        return (midi_song.first_song(lay.raw, e.song_id, e.files) for e in todo)
+    return executor.map(
+        partial(midi_song.first_song, lay.raw),
+        [e.song_id for e in todo],
+        [e.files for e in todo],
+        chunksize=CHUNK,
+    )
 
 
 def _ends_mid_line(path: Path) -> bool:
@@ -250,10 +269,12 @@ def _ends_mid_line(path: Path) -> bool:
         return f.read(1) != b"\n"
 
 
-def convert(lay: Layout, *, limit: int | None) -> int:
+def convert(lay: Layout, *, limit: int | None, jobs: int = 1) -> int:
     """Convert the songs without an outcome: songs with a named file first, then the other
     non-full-set songs, then the full-set songs, each group in catalogue order. The notes and
-    tunes of the records on disk, in file-name order, count as written before the run."""
+    tunes of the records on disk, in file-name order, count as written before the run. With
+    ``jobs`` > 1 the files are read in that many worker processes; this process alone compares
+    and writes, in the same order."""
     entries = _catalogue_or_none(lay)
     if entries is None:
         return 1
@@ -274,19 +295,25 @@ def convert(lay: Layout, *, limit: int | None) -> int:
         tunes.add(p.stem, song)
     counts: Counter[str] = Counter()
     cut_short = _ends_mid_line(lay.outcomes)
-    with lay.outcomes.open("a", encoding="utf-8") as out:
-        if cut_short:
-            out.write("\n")
-        for i, entry in enumerate(todo, start=1):
-            outcome, rel, same_as = _convert_song(lay, entry, written, tunes)
-            row = {"song_id": entry.song_id, "outcome": outcome, "file": rel}
-            if same_as is not None:
-                row["same_as"] = same_as
-            out.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
-            out.flush()
-            counts[outcome] += 1
-            if i % PROGRESS_EVERY == 0:
-                print(f"{i} of {len(todo)} songs, {counts['kept']} kept", file=sys.stderr)
+    executor = ProcessPoolExecutor(jobs) if jobs > 1 else None
+    try:
+        with lay.outcomes.open("a", encoding="utf-8") as out:
+            if cut_short:
+                out.write("\n")
+            found_all = _first_songs(lay, todo, executor)
+            for i, (entry, found) in enumerate(zip(todo, found_all, strict=True), start=1):
+                outcome, rel, same_as = _convert_song(lay, entry, found, written, tunes)
+                row = {"song_id": entry.song_id, "outcome": outcome, "file": rel}
+                if same_as is not None:
+                    row["same_as"] = same_as
+                out.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+                out.flush()
+                counts[outcome] += 1
+                if i % PROGRESS_EVERY == 0:
+                    print(f"{i} of {len(todo)} songs, {counts['kept']} kept", file=sys.stderr)
+    finally:
+        if executor is not None:
+            executor.shutdown(cancel_futures=True)  # a stopped run waits only for running work
     print(f"kept {counts['kept']} of {len(todo)} songs")
     _print_counts("failures", Counter({k: n for k, n in counts.items() if k != "kept"}))
     return 0
