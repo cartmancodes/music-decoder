@@ -14,7 +14,7 @@ Design: `docs/superpowers/specs/2026-12-26-lakh-full-corpus-design.md`. The firs
 | Eighth-only 8-bar windows | 34,382 | 76,298 |
 
 The corpus is 2.3 times the distinct tunes of the first run. A second pass with a melody-track picker adds
-3,138 tunes for training only (11,002 in all). The picker trained with them (`phrase_model_picked.npz`,
+3,138 tunes for training only (11,002 in all; about nine in ten of the picked ones are the song's tune). The picker trained with them (`phrase_model_picked.npz`,
 validation 10.483 bits per bar against 10.658) is the current candidate; see "Picked melodies" below.
 
 ## Inputs
@@ -168,6 +168,31 @@ files on 2026-12-26; among them Cascada's "Evacuate the Dancefloor", Clout's "Su
 "Dans les yeux d'Émilie", Céline Dion's "C'est pour toi", Dido's "Thank You" and a Bach air. Verdict:
 pending.
 
+### Accuracy on files without a named melody track
+
+The 98 to 99% above is measured on files that have a named or lyric-aligned melody track, which are not
+the files the picker is used on. A check on the right kind of file, run after the merge: 1,910 songs of the
+certain corpus have other MIDI files of the same catalogue song (3,922 files). Each was converted with the
+picker allowed, and the melody it gave was compared with the certain record of that song by shared 7-note
+figures (two unrelated songs share none: 0 of 1,288 random pairs reached a tenth).
+
+| Melody track of the other file found by | Files | Share at least 0.5 | at least 0.25 | at least 0.1 |
+|---|---|---|---|---|
+| Track name | 477 | 81.3% | 86.6% | 88.9% |
+| Lyric alignment | 309 | 75.7% | 81.9% | 87.4% |
+| The picker (no named track) | 502 | 61.0% | 70.9% | 80.1% |
+
+Two certain transcriptions of one song agree only 88% of the time (other sections, other arrangements,
+wrong song matches), so that is the ceiling. The picker's tracks reach 80%: 20% share nothing with the
+song's certain melody against 12% for certain tracks. Read against the ceiling, about nine in ten picked
+tracks are the song's tune (0.80 / 0.88 = 0.91; 0.84 at the 0.25 bar), not 98 to 99 in a hundred. Of the
+3,138 picked records roughly 300 are then likely not the tune: a second voice, a riff or an instrumental
+line. The clean subset and LMD-matched give the same picture (82% and 78% against 89% and 88%). Rows:
+`~/.music-decoder/datasets/lakh/checks/picker-siblings.jsonl`, with the two scripts beside it.
+
+This does not undo the adoption below, which rests on certain melodies only (validation and held-out songs
+have named tracks), but it qualifies the count: about 2,800 of the picked tunes can be taken as tunes.
+
 ### Relatives of validation songs
 
 The final review asked whether picked songs that are another transcription of a validation or held-out
@@ -246,6 +271,6 @@ of the larger picker's arms. The larger picker's arms are the candidates; the ru
 - The certain corpus is 7,864 tunes. With the picked melodies there are 11,002, of which the adopted
   picker uses 10,829 (the 7,864 split into training, validation and held-out parts as before, and 2,965
   picked ones for training only), but how many of the 3,138 picked tracks are not the song's tune is
-  unknown: the picker is right 98 to 99% of the time on files where the answer is known, and the files it
-  was used on are the ones without such an answer.
+  not known song by song: the sibling check puts it at about one in ten (see "Accuracy on files without a
+  named melody track"). A stricter rule for the picker, tuned on those sibling files, has not been tried.
 - The tune tables (`tune_stats_full.json`) are still built from the 7,864 certain records only.
