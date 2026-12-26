@@ -1,4 +1,5 @@
-"""The Lakh MIDI catalogue: one row per song, joining the dataset's two subsets by artist and title.
+"""The Lakh MIDI catalogue: one row per song, from the dataset's two named subsets joined by
+artist and title, and from its full set.
 
 The clean subset names its files ``clean_midi/<Artist>/<Title>[.<n>].mid``. LMD-matched names
 them by Million Song Dataset track and MIDI md5; ``unique_tracks.txt`` gives each track's artist
@@ -14,6 +15,12 @@ whose title its original names confirm (``title_confirmed``) first, then the hig
 then the smaller track id. A row lists its clean files, then its confirmed matched files, then
 its other matched files (each group best score first), at most ``MAX_FILES``; ``named`` counts
 the leading clean or confirmed ones. A row left with no file is dropped.
+
+The full set names its files ``lmd_full/<first md5 character>/<md5>.mid``. Each one whose md5 is
+neither a clean file's content nor a matched file given to a song (listed or left out by the
+cap) is a song of its own: ``song_id`` ``lmf-`` plus the md5's first 16 characters, no artist,
+the title of the first of its sorted original names (base name without extension, empty when it
+has none), the one file, ``named`` 0.
 """
 
 from __future__ import annotations
@@ -33,6 +40,7 @@ from music_decoder.errors import MusicDecoderError
 DEFAULT_ROOT = Path.home() / ".music-decoder" / "datasets" / "lakh"
 MIN_MATCH_SCORE = 0.6
 MAX_FILES = 4
+FULL_PREFIX = "lmf-"
 
 _BRACKETED = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 _NOT_ALNUM = re.compile(r"[^a-z0-9]+")
@@ -41,6 +49,7 @@ _SEP = "<SEP>"
 # match_scores.json is untrusted input: only these shapes become paths under lmd_matched/.
 _TRACK_ID = re.compile(r"TR[A-Z0-9]{16}")
 _MD5 = re.compile(r"[0-9a-f]{32}")
+_FULL_NAME = re.compile(rf"({_MD5.pattern})\.mid")
 _WORD = re.compile(r"[a-z0-9]+")
 DATASET_PAGE = "https://colinraffel.com/projects/lmd/"
 
@@ -52,8 +61,8 @@ class CatalogueError(MusicDecoderError):
 @dataclass(frozen=True)
 class Layout:
     root: Path
-    raw: Path  # downloads: clean_midi/, lmd_matched/, match_scores.json, unique_tracks.txt,
-    # md5_to_paths.json
+    raw: Path  # downloads: clean_midi/, lmd_matched/, lmd_full/, match_scores.json,
+    # unique_tracks.txt, md5_to_paths.json
     catalogue: Path  # catalogue.jsonl
     songs: Path  # <song_id>.json
     labels: Path  # labels.jsonl
@@ -88,7 +97,12 @@ class Entry:
     title: str
     files: tuple[str, ...]  # POSIX paths relative to raw, best first, at most MAX_FILES
     named: int  # leading files that are clean or have a title confirmed by their names
-    source: str  # "lakh-clean" when it has a clean-subset file, else "lakh-matched"
+    source: str  # "lakh-clean" when it has a clean-subset file, "lakh-full" for a full-set
+    # song, else "lakh-matched"
+
+
+def full_song_id(md5: str) -> str:
+    return FULL_PREFIX + md5[:16]
 
 
 def norm(text: str) -> str:
@@ -161,11 +175,12 @@ def _track_names(path: Path, wanted: set[str]) -> dict[str, tuple[str, str]]:
 
 def _original_names(raw: Path) -> dict[str, list[str]]:
     """``md5_to_paths.json``: md5 -> the names the file had when collected. Required when
-    ``lmd_matched/`` is present; entries of another shape are ignored."""
+    ``lmd_matched/`` or ``lmd_full/`` is present; entries of another shape are ignored."""
     path = raw / "md5_to_paths.json"
     if not path.is_file():
         raise CatalogueError(
-            f"{path} is missing: LMD-matched needs the dataset's md5_to_paths.json"
+            f"{path} is missing: LMD-matched and the full set need the dataset's"
+            " md5_to_paths.json"
             f" (download it from {DATASET_PAGE} into {raw})"
         )
     data: Any = json.loads(path.read_text(encoding="utf-8"))
@@ -178,12 +193,11 @@ def _original_names(raw: Path) -> dict[str, list[str]]:
     }
 
 
-def _matched_files(raw: Path) -> Iterator[_File]:
+def _matched_files(raw: Path, original: dict[str, list[str]]) -> Iterator[_File]:
     """Every LMD-matched (track, file) pair on disk scoring at least ``MIN_MATCH_SCORE`` whose
     track has a non-empty normalised title, in no particular order."""
     if not (raw / "lmd_matched").is_dir():
         return
-    original = _original_names(raw)
     scores_path, tracks_path = raw / "match_scores.json", raw / "unique_tracks.txt"
     if not scores_path.is_file() or not tracks_path.is_file():
         return
@@ -262,15 +276,55 @@ def _claim(file: _File) -> tuple[bool, float, str]:
     return (not file.confirmed, -file.score, file.track)
 
 
+def _full_entries(raw: Path, taken: set[str], original: dict[str, list[str]]) -> list[Entry]:
+    """One entry per full-set file ``lmd_full/<md5[0]>/<md5>.mid`` whose md5 is not ``taken``,
+    in no particular order; other names are skipped."""
+    folder = raw / "lmd_full"
+    if not folder.is_dir():
+        return []
+    entries = []
+    for path in folder.glob("*/*"):
+        match = _FULL_NAME.fullmatch(path.name)
+        if match is None or path.parent.name != path.name[0] or not path.is_file():
+            continue
+        md5 = match.group(1)
+        if md5 in taken:
+            continue
+        entries.append(
+            Entry(
+                song_id=full_song_id(md5),
+                artist="",
+                title=_full_title(original.get(md5, [])),
+                files=(f"lmd_full/{md5[0]}/{md5}.mid",),
+                named=0,
+                source="lakh-full",
+            )
+        )
+    return entries
+
+
+def _full_title(names: Sequence[str]) -> str:
+    """The base name, without extension, of the first of ``names`` in sorted order; empty
+    when there is none."""
+    if not names:
+        return ""
+    base = min(names).split("/")[-1]
+    stem, dot, _ = base.rpartition(".")
+    return stem if dot else base
+
+
 def build_catalogue(raw: Path) -> list[Entry]:
     """One entry per song under ``raw``, sorted by ``song_id``. Absent sources add nothing.
 
-    Raises :class:`CatalogueError` when ``lmd_matched/`` is present without
+    Raises :class:`CatalogueError` when ``lmd_matched/`` or ``lmd_full/`` is present without
     ``md5_to_paths.json``."""
+    needs_names = (raw / "lmd_matched").is_dir() or (raw / "lmd_full").is_dir()
+    original = _original_names(raw) if needs_names else {}
     clean = _clean_rows(_clean_files(raw))
     clean_md5s = {f.md5 for row in clean.values() for f in row if f.md5 is not None}
-    matched = _matched_rows(_matched_files(raw), clean_md5s)
-    entries = []
+    matched = _matched_rows(_matched_files(raw, original), clean_md5s)
+    given = {f.md5 for row in matched.values() for f in row if f.md5 is not None}
+    entries = _full_entries(raw, clean_md5s | given, original)
     for sid in sorted(clean.keys() | matched.keys()):
         files = (clean.get(sid, []) + matched.get(sid, []))[:MAX_FILES]
         named = next((i for i, f in enumerate(files) if not f.confirmed), len(files))
@@ -285,7 +339,7 @@ def build_catalogue(raw: Path) -> list[Entry]:
                 source="lakh-clean" if sid in clean else "lakh-matched",
             )
         )
-    return entries
+    return sorted(entries, key=lambda e: e.song_id)
 
 
 def write_catalogue(entries: Sequence[Entry], path: Path) -> None:

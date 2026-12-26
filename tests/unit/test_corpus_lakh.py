@@ -1,4 +1,5 @@
-"""The Lakh MIDI catalogue: one row per song, joining the clean subset and LMD-matched."""
+"""The Lakh MIDI catalogue: one row per song, joining the clean subset and LMD-matched, plus
+one row per full-set file in neither."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from music_decoder.corpus.lakh import (
     CatalogueError,
     Entry,
     build_catalogue,
+    full_song_id,
     layout,
     norm,
     read_catalogue,
@@ -222,11 +224,12 @@ def test_catalogue_round_trip(tmp_path: Path) -> None:
     entries = [
         Entry(song_id("A", "Song"), "A", "Song", ("clean_midi/A/Song.mid",), 1, "lakh-clean"),
         Entry(song_id("Bänd", "Tune"), "Bänd", "Tune", ("lmd_matched/x.mid",), 0, "lakh-matched"),
+        Entry(full_song_id("a" * 32), "", "Tüne", (f"lmd_full/a/{'a' * 32}.mid",), 0, "lakh-full"),
     ]
     path = tmp_path / "catalogue.jsonl"
     write_catalogue(entries, path)
     assert read_catalogue(path) == entries
-    assert len(path.read_text(encoding="utf-8").splitlines()) == 2
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 3
     assert json.loads(path.read_text(encoding="utf-8").splitlines()[0])["named"] == 1
 
 
@@ -445,3 +448,108 @@ def test_one_matched_index_alone_gives_no_rows(tmp_path: Path, keep: str) -> Non
     other = {"match_scores.json", "unique_tracks.txt"} - {keep}
     (raw / other.pop()).unlink()
     assert build_catalogue(raw) == []
+
+
+def _full(raw: Path, md5: str) -> str:
+    """Write the full-set file of ``md5``; its path relative to ``raw``."""
+    rel = f"lmd_full/{md5[0]}/{md5}.mid"
+    _touch(raw / rel)
+    return rel
+
+
+def _names(raw: Path, names: dict[str, list[str]]) -> None:
+    raw.mkdir(parents=True, exist_ok=True)
+    (raw / "md5_to_paths.json").write_text(json.dumps(names), encoding="utf-8")
+
+
+def test_full_song_id() -> None:
+    assert full_song_id("0123456789abcdef0123456789abcdef") == "lmf-0123456789abcdef"
+
+
+def test_a_full_file_in_no_subset_gets_a_row(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    md5 = _md5("full")
+    _names(raw, {md5: ["z/Song B.mid", "A/song a.MID"]})
+    _full(raw, md5)
+    assert build_catalogue(raw) == [
+        Entry(
+            song_id=full_song_id(md5),
+            artist="",
+            title="song a",
+            files=(f"lmd_full/{md5[0]}/{md5}.mid",),
+            named=0,
+            source="lakh-full",
+        )
+    ]
+
+
+def test_a_full_file_without_original_names_has_an_empty_title(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    md5 = _md5("full")
+    _names(raw, {_md5("other"): ["x/Other.mid"]})
+    _full(raw, md5)
+    (entry,) = build_catalogue(raw)
+    assert (entry.song_id, entry.title, entry.source) == (full_song_id(md5), "", "lakh-full")
+
+
+def test_a_full_copy_of_a_clean_file_gets_no_row(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    clean = raw / "clean_midi" / "Band" / "Tune.mid"
+    clean.parent.mkdir(parents=True)
+    clean.write_bytes(b"MThd same bytes")
+    copy = hashlib.md5(b"MThd same bytes").hexdigest()
+    _names(raw, {copy: ["Band/Tune.mid"]})
+    _full(raw, copy)
+    (entry,) = build_catalogue(raw)
+    assert entry.files == ("clean_midi/Band/Tune.mid",)
+
+
+def test_a_full_copy_of_a_matched_file_given_to_a_song_gets_no_row(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    one, two = "TRAAAGR128F425B14B", "TRBBBXX128F425B14C"
+    five = {f"m{i}": 0.9 - i / 100 for i in range(5)}
+    _matched(raw, {one: ("Band", "Tune", {"x": 0.8}), two: ("Band", "Many", five)})
+    for tag in ["x", *five]:
+        _full(raw, _md5(tag))
+    entries = build_catalogue(raw)
+    assert [e.source for e in entries] == ["lakh-matched", "lakh-matched"]
+    many = next(e for e in entries if e.title == "Many")
+    assert _matched_path(two, "m4") not in many.files  # left out by the cap, still no full row
+
+
+def test_a_full_copy_of_a_matched_file_scoring_under_the_minimum_gets_a_row(
+    tmp_path: Path,
+) -> None:
+    raw = tmp_path / "raw"
+    track = "TRAAAGR128F425B14B"
+    _matched(raw, {track: ("Band", "Tune", {"good": 0.9, "low": MIN_MATCH_SCORE - 0.1})})
+    _full(raw, _md5("good"))
+    rel = _full(raw, _md5("low"))
+    entries = build_catalogue(raw)
+    assert [(e.source, e.files) for e in entries] == [
+        ("lakh-matched", (_matched_path(track, "good"),)),
+        ("lakh-full", (rel,)),
+    ]
+
+
+def test_odd_full_file_names_are_skipped(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    md5 = _md5("full")
+    _names(raw, {})
+    _touch(raw / "lmd_full" / "a" / "notes.txt")
+    _touch(raw / "lmd_full" / "a" / "ABC.mid")
+    _touch(raw / "lmd_full" / "a" / f"{md5.upper()}.mid")
+    _touch(raw / "lmd_full" / "a" / f"{md5}.MID")
+    other = "b" if md5[0] != "b" else "c"
+    _touch(raw / "lmd_full" / other / f"{md5}.mid")  # not in its first character's folder
+    (raw / "lmd_full" / md5[0] / f"{md5}.mid").mkdir(parents=True)
+    assert build_catalogue(raw) == []
+
+
+def test_lmd_full_without_md5_to_paths_is_an_error(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    _full(raw, _md5("full"))
+    with pytest.raises(CatalogueError) as info:
+        build_catalogue(raw)
+    assert "md5_to_paths.json" in str(info.value)
+    assert "https://colinraffel.com/projects/lmd/" in str(info.value)

@@ -6,8 +6,10 @@
     python scripts/lakh_corpus.py status
     python scripts/lakh_corpus.py listen --n N --out DIR [--seed S]
 
-catalogue lists the songs of raw/ in catalogue.jsonl, each MIDI file in one song only (LMD-matched
-needs raw/md5_to_paths.json); a song's "named" files are those whose title is known from a name.
+catalogue lists the songs of raw/ in catalogue.jsonl, each MIDI file in one song only: those of
+the clean subset and LMD-matched, and each full-set file (raw/lmd_full/) in neither as a song of
+its own, with no artist (LMD-matched and the full set need raw/md5_to_paths.json); a song's
+"named" files are those whose title is known from a name.
 convert makes a song record from the first of each song's MIDI files that converts, songs with
 a named file first, noting every song's outcome in outcomes.jsonl so a rerun goes on where the
 last stopped. A record's "identity" is "name" when it comes from a named file, else "score"
@@ -77,7 +79,9 @@ def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     sub = ap.add_subparsers(dest="command", required=True)
     sub.add_parser(
-        "catalogue", parents=[common], help="list the songs of raw/, each file in one song"
+        "catalogue",
+        parents=[common],
+        help="list the songs of raw/ (clean subset, LMD-matched, full set), each file in one song",
     )
     p = sub.add_parser(
         "convert",
