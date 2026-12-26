@@ -88,7 +88,8 @@ The `catalogue` subcommand's summary already counts songs by source; it now show
   two figure sets, the song is the same tune: no record is written and its outcome is `same-tune`, with
   `same_as` naming the kept record. A song with no figure is never the same tune as anything. The exact
   `duplicate` check of the base spec runs first and stays. At the start of a run the index is rebuilt from
-  the records on disk, in name order.
+  the records on disk in the order they were written (the `kept` rows of `outcomes.jsonl`), then any record
+  without such a row in name order, so a resumed run decides as an uninterrupted one does.
 - **Processes.** `convert --jobs N` (default 1) reads and converts files in N worker processes. The main
   process alone compares, writes records and writes outcomes, in the order above, so the records and
   outcomes are the same for every N.
@@ -101,7 +102,7 @@ The `catalogue` subcommand's summary already counts songs by source; it now show
    `superseded-run-2/` and run `convert --jobs 8` from nothing, so the same-tune rule applies to every song.
    Song ids of the named subsets do not change, so `labels.jsonl` stays valid.
 2. `label`, for any named record without a label.
-3. `listen`: ten random full-set records, sent to the user as individual MP3 files.
+3. `listen --source lakh-full`: ten random full-set records, sent to the user as individual MP3 files.
 4. Train the picker (`--good`, steps doubled until validation stops improving) and build the tune tables on
    POP909 plus the new records. Report the counts, validation and held-out bits, the surprise target and its
    windows.
