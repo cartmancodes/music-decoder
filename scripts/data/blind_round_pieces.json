@@ -1,0 +1,10 @@
+[
+ {"scale": "G:major", "progression": "G Em C D", "tempo": 76, "bars_per_chord": 2, "seed": 1222001},
+ {"scale": "D#:major", "progression": "D# Cm G# A# D# Cm Fm A#", "tempo": 90, "bars_per_chord": 1, "seed": 1222002},
+ {"scale": "F#:major", "progression": "D#m B F# C#", "tempo": 104, "bars_per_chord": 2, "seed": 1222003},
+ {"scale": "C:major", "progression": "Fmaj7 G7 Em7 Am7", "tempo": 118, "bars_per_chord": 2, "seed": 1222004},
+ {"scale": "E:minor", "progression": "Em Am Em B", "tempo": 78, "bars_per_chord": 2, "seed": 1222005},
+ {"scale": "G:minor", "progression": "Gm F D# F", "tempo": 92, "bars_per_chord": 2, "seed": 1222006},
+ {"scale": "G#:minor", "progression": "G#m7 C#m7 F# Bmaj7", "tempo": 106, "bars_per_chord": 2, "seed": 1222007},
+ {"scale": "A:minor", "progression": "Am Dm E7 Am", "tempo": 120, "bars_per_chord": 2, "seed": 1222008}
+]

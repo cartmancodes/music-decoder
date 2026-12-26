@@ -8,11 +8,15 @@ tuples and ints.
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
+import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 from importlib import resources
+from pathlib import Path
 from typing import Any, Literal, cast, get_args
 
 from music_decoder.compose.tune_metrics import Band, Mode
@@ -21,6 +25,7 @@ Pattern = tuple[int, ...]  # eighth slots with an onset, ascending, never empty
 MetricClass = Literal["strong", "beat", "off"]  # slots 0,4 / 2,6 / odd
 Role = Literal["open", "body", "cadence"]
 START = 99  # "previous move" of a chain's first move
+STATS_ENV = "MUSIC_DECODER_TUNE_STATS"  # a statistics file to use instead of the shipped one
 
 ROLES: tuple[Role, ...] = get_args(Role)
 METRIC_CLASSES: tuple[MetricClass, ...] = get_args(MetricClass)
@@ -49,6 +54,8 @@ class TuneStats:
     notes_per_second: Band
     bands: Mapping[Mode, Mapping[str, Band]]
     meta: Mapping[str, Any]
+    # the file read, for the take record: {"file": "shipped" or its path, "sha256": 12 hex}
+    source: Mapping[str, str] = field(default_factory=dict, compare=False)
 
 
 def pattern_key(pattern: Pattern) -> str:
@@ -99,7 +106,15 @@ def tune_stats_from_dict(raw: Mapping[str, Any]) -> TuneStats:
 
 @cache
 def load_tune_stats() -> TuneStats:
-    """The shipped statistics, read once from ``compose/data/tune_stats.json``."""
-    path = resources.files("music_decoder.compose") / "data" / "tune_stats.json"
-    raw = cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
-    return tune_stats_from_dict(raw)
+    """The statistics, read once: the file named by ``MUSIC_DECODER_TUNE_STATS`` when that
+    environment variable is set, else the shipped ``compose/data/tune_stats.json``."""
+    override = os.environ.get(STATS_ENV)
+    if override:
+        path = Path(override).expanduser().resolve()
+        file, data = str(path), path.read_bytes()
+    else:
+        shipped = resources.files("music_decoder.compose") / "data" / "tune_stats.json"
+        file, data = "shipped", shipped.read_bytes()
+    raw = cast(dict[str, Any], json.loads(data.decode("utf-8")))
+    source = {"file": file, "sha256": hashlib.sha256(data).hexdigest()[:12]}
+    return dataclasses.replace(tune_stats_from_dict(raw), source=source)

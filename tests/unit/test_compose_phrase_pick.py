@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from importlib import resources
 from unittest import mock
 
 import numpy as np
@@ -319,3 +320,31 @@ def test_candidates_are_scored_in_one_model_call(tiny, monkeypatch):
         melody_pick="phrase",
     )
     assert calls == [12]  # 16 bars: two windows for each of six candidates
+
+
+def test_metadata_records_the_tune_stats_in_use(tmp_path, fake_wav, tiny, monkeypatch):
+    """M3: an overridden statistics file is named in the take record; the music is not
+    changed by recording it, and the take folder keeps its name."""
+    from music_decoder.compose.tune_stats import STATS_ENV, load_tune_stats
+
+    shipped = compose_with_options(SCALE, PROG, seed=3, out_dir=tmp_path / "a", candidates=3)
+    assert shipped.metadata["tune_stats"] == load_tune_stats().source
+    assert shipped.metadata["tune_stats"]["file"] == "shipped"
+
+    copy = tmp_path / "stats.json"
+    copy.write_bytes(
+        (resources.files("music_decoder.compose") / "data" / "tune_stats.json").read_bytes()
+    )
+    monkeypatch.setenv(STATS_ENV, str(copy))
+    load_tune_stats.cache_clear()
+    try:
+        other = compose_with_options(SCALE, PROG, seed=3, out_dir=tmp_path / "b", candidates=3)
+    finally:
+        load_tune_stats.cache_clear()
+    assert other.metadata["tune_stats"] == {
+        "file": str(copy.resolve()),
+        "sha256": shipped.metadata["tune_stats"]["sha256"],
+    }
+    assert other.melody_notes == shipped.melody_notes and _tag(other) == _tag(shipped)
+    manifest = (other.midi_path.parent / api.MANIFEST_NAME).read_text()
+    assert str(copy.resolve()) in manifest

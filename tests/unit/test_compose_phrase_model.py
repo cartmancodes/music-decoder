@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 
@@ -11,7 +12,7 @@ import pytest
 from music_decoder.compose import phrase_model as pm
 from music_decoder.compose.phrase_tokens import encode_piece
 from music_decoder.types import ChordSymbol, Note, Scale
-from tests.compose_phrase_helpers import TINY_RUN, tiny_model
+from tests.compose_phrase_helpers import TINY_RUN, tiny_meta, tiny_model
 
 
 def _enc():
@@ -140,3 +141,17 @@ def test_batched_bits_match_one_at_a_time(tmp_path):
     for got, one in zip(many, [enc, half, enc], strict=True):
         assert np.allclose(got, m.slot_bits(one), atol=1e-9)
     assert m.slot_bits_many([]) == []
+
+
+def test_the_environment_variable_picks_another_weights_file(tmp_path, monkeypatch):
+    other = tiny_model(tmp_path, name="other.npz")
+    monkeypatch.setenv(pm.WEIGHTS_ENV, str(other.path))
+    assert pm.WEIGHTS_ENV == "MUSIC_DECODER_PHRASE_MODEL"
+    assert pm.load_phrase_model() is other
+    assert pm.load_phrase_model(pm.WEIGHTS_PATH).path == pm.WEIGHTS_PATH.resolve()
+
+
+def test_old_meta_without_aim_reads_with_the_default():
+    raw = json.loads(tiny_meta().to_json())
+    del raw["aim"]
+    assert pm.PhraseMeta.from_json(json.dumps(raw)).aim == "all held-out songs"

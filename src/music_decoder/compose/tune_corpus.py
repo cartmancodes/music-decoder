@@ -338,7 +338,7 @@ def _count_tones(
             finals[mode][(last.pitch - tonic) % 12] += 1
 
 
-def _window_starts(song: Song) -> list[int]:
+def window_starts(song: Song) -> list[int]:
     """Bars that start an 8-bar phrase or two back-to-back 4-bar phrases (paired greedily)."""
     phrases = _capital(song)
     starts: list[int] = []
@@ -357,10 +357,13 @@ def _window_starts(song: Song) -> list[int]:
     return starts
 
 
+_window_starts = window_starts  # the old private name, kept for its callers
+
+
 def _windows(song: Song) -> list[tuple[Mode, dict[str, float]]]:
     out: list[tuple[Mode, dict[str, float]]] = []
     onsets = _bar_onsets(song)
-    for start in _window_starts(song):
+    for start in window_starts(song):
         bars = range(start, start + WINDOW_BARS)
         if any(onsets.get(b) and _pattern(onsets[b]) is None for b in bars):
             continue
