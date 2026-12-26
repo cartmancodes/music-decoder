@@ -140,7 +140,7 @@ accuracy can be measured.
 
 ### Conversion
 
-`convert-picked --jobs 6`, 27 minutes.
+`convert-picked --jobs 6`, 14 minutes.
 
 | Outcome | Songs |
 |---|---|
