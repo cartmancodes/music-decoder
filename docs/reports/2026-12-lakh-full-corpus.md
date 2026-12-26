@@ -78,9 +78,45 @@ the Chief" and Shakira's "Gypsy". Verdict: pending.
 Tune tables (`tune_stats_full.json`): POP909 plus the 7,864 records, 8,773 songs; windows major 17,068, minor
 4,496 (first run: 7,257 and 2,230).
 
-Picker: pending.
+Picker (`phrase_model_full.npz`, sha256 4ad8b8f98a17…; same network as v8: d 128, 6 layers, 4 heads), trained
+with `--good` on POP909 plus the 7,864 records:
+
+| Run | Best validation (bits per bar) | at step | Held-out |
+|---|---|---|---|
+| First corpus, 12,000 steps | 11.69 | 6,250 | 11.93 |
+| This corpus, 12,000 steps | 10.675 | 11,500 | 10.50 |
+| This corpus, 24,000 steps | 10.658 | 11,500 | 10.49 |
+
+The 24,000-step run did not improve after step 11,500 (10.73 at the end), so the length is settled at about
+12,000 steps and more of the same data is what moved the number, not more steps. The trainer keeps its best
+state; the 24,000-step run's (10.658) is the picker used below. The two runs' best states differ by 0.02 bits,
+which is noise.
+
+Surprise target from the held-out good songs: major 11.09 bits per bar (IQR 4.88) from 328 windows in 31
+songs; minor 11.86 (IQR 4.69) from 211 windows in 8 songs. The shipped v8 picker's target is 14.88 and 14.16;
+the first run's was 11.28 and 13.20. The minor target still rests on 8 songs.
+
+Good against not-good songs under this picker, held-out windows: major medians 11.09 and 11.12 (p = 0.67; per
+song p = 0.57, 31 against 115 songs), minor 11.86 and 11.85 (p = 0.64; per song p = 0.71, 8 against 27
+songs). As in the first run the label does not separate melodies, so "aim at good" sets about the same target
+as "aim at all" would. POP909's held-out windows are more surprising to this picker (median 14.20 major, 12.51
+minor) than Lakh's: the two collections differ in style more than good and not-good songs do.
 
 ## Blind round
 
-Pending. It replaces the round of 2026-12-24, of which the user scored six clips (clips 1 to 6: 4, 6, 7, 7,
-7, 4).
+`scripts/blind_round.py --out blind-round-full --phrase-model phrase_model_full.npz --tune-stats
+tune_stats_full.json`: 8 pieces, each as v8, arm A (new picker, shipped tune tables) and arm B (new picker,
+new tune tables), 24 clips in shuffled order, sent to the user as MP3 files on 2026-12-26. In 2 of the 8
+pieces v8 and arm A are the same clip (both pickers chose the same candidate). Key:
+`~/.music-decoder/datasets/lakh/blind-round-full/key.json`. Scores: pending. Rule: an arm replaces v8 only if
+its mean is at least 1.0 point above v8's.
+
+This round replaces the one of 2026-12-24, of which the user scored six clips (clips 1 to 6: 4, 6, 7, 7, 7,
+4); those scores are not carried over, since the clips differ.
+
+## Not done
+
+- Nothing is shipped into `src/music_decoder/compose/data/`: that waits for the scores and the listening
+  verdict.
+- The corpus is 7,864 tunes, not 10,000. The name-free melody-track picker would add roughly 3,000 at the
+  price of some bass lines taken for melodies.
