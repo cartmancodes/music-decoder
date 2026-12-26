@@ -41,6 +41,7 @@ DEFAULT_ROOT = Path.home() / ".music-decoder" / "datasets" / "lakh"
 MIN_MATCH_SCORE = 0.6
 MAX_FILES = 4
 FULL_PREFIX = "lmf-"
+FULL_SOURCE = "lakh-full"  # the source of a full-set song
 
 _BRACKETED = re.compile(r"\([^)]*\)|\[[^\]]*\]")
 _NOT_ALNUM = re.compile(r"[^a-z0-9]+")
@@ -297,7 +298,7 @@ def _full_entries(raw: Path, taken: set[str], original: dict[str, list[str]]) ->
                 title=_full_title(original.get(md5, [])),
                 files=(f"lmd_full/{md5[0]}/{md5}.mid",),
                 named=0,
-                source="lakh-full",
+                source=FULL_SOURCE,
             )
         )
     return entries

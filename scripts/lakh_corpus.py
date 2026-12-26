@@ -4,7 +4,7 @@
     python scripts/lakh_corpus.py convert [--limit N] [--jobs N]
     python scripts/lakh_corpus.py label [--limit N]
     python scripts/lakh_corpus.py status
-    python scripts/lakh_corpus.py listen --n N --out DIR [--seed S]
+    python scripts/lakh_corpus.py listen --n N --out DIR [--seed S] [--source SOURCE]
 
 catalogue lists the songs of raw/ in catalogue.jsonl, each MIDI file in one song only: those of
 the clean subset and LMD-matched, and each full-set file (raw/lmd_full/) in neither as a song of
@@ -22,7 +22,8 @@ A rerun tries neither again. --jobs N reads and converts the files in N worker p
 main process alone compares and writes, so the records and outcomes are the same for any N.
 label gives each song whose record has identity "name" a good-song label from the votes of its
 YouTube uploads (at most 10,000 vote lookups a UTC day); status prints the counts, records by
-identity among them; listen renders random records on piano for a listening check.
+identity among them; listen renders random records, of one source with --source, on piano
+for a listening check.
 Every subcommand takes --root (default ~/.music-decoder/datasets/lakh/). convert and label
 hold the root's lock: a second one exits 1. Exit code 3: YouTube refused the searches (sign-in
 or rate limit), or ten searches in a row failed (check the network first); exit code 4: the
@@ -42,6 +43,7 @@ import sys
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from functools import partial
 from pathlib import Path
 from typing import IO, Any
@@ -50,6 +52,7 @@ from music_decoder.compose.tune_corpus import SIXTEENTHS_PER_BAR, Song
 from music_decoder.corpus import labels, midi_song
 from music_decoder.corpus.lakh import (
     DEFAULT_ROOT,
+    FULL_SOURCE,
     CatalogueError,
     Entry,
     Layout,
@@ -117,13 +120,22 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--n", type=int, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--seed", type=int, default=LISTEN_SEED)
+    p.add_argument(
+        "--source",
+        choices=("lakh-clean", "lakh-matched", FULL_SOURCE),
+        help="sample only the records of this source",
+    )
     return ap
 
 
 def _at_least_one(text: str) -> int:
-    n = int(text)
+    message = "must be a whole number of at least 1"
+    try:
+        n = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(message) from None
     if n < 1:
-        raise argparse.ArgumentTypeError("must be at least 1")
+        raise argparse.ArgumentTypeError(message)
     return n
 
 
@@ -143,7 +155,7 @@ def _command(args: argparse.Namespace, lay: Layout) -> int:
     if args.command == "status":
         return status(lay)
     if args.command == "listen":
-        return listen(lay, n=args.n, out=args.out, seed=args.seed)
+        return listen(lay, n=args.n, out=args.out, seed=args.seed, source=args.source)
     lock = _lock(lay.lock)
     if lock is None:
         print(f"another process is working in {lay.root}", file=sys.stderr)
@@ -209,7 +221,7 @@ def _record_extra(path: Path) -> dict[str, Any]:
 
 def _identity_of(entry: Entry, index: int) -> str:
     """The ``identity`` of a record made from the entry's file number ``index``."""
-    if entry.source == "lakh-full":
+    if entry.source == FULL_SOURCE:
         return "none"
     return "name" if index < entry.named else "score"
 
@@ -260,6 +272,22 @@ def _first_songs(
     )
 
 
+def _written_order(lay: Layout) -> list[Path]:
+    """The records on disk in the order a run wrote them: those with a ``kept`` row in
+    outcomes.jsonl in the order of those rows (a song's later row wins), then any other record
+    in name order."""
+    last: dict[str, str] = {}
+    for row in _read_jsonl(lay.outcomes):
+        if "song_id" in row and "outcome" in row:
+            sid = str(row["song_id"])
+            last.pop(sid, None)  # a later row moves the song to its place
+            last[sid] = str(row["outcome"])
+    on_disk = {p.stem: p for p in lay.songs.glob("*.json")}
+    kept = [on_disk[sid] for sid, outcome in last.items() if outcome == "kept" and sid in on_disk]
+    seen = {p.stem for p in kept}
+    return kept + [on_disk[sid] for sid in sorted(on_disk) if sid not in seen]
+
+
 def _ends_mid_line(path: Path) -> bool:
     """Whether ``path`` exists and its last byte is not a newline (a row cut short)."""
     if not path.exists() or path.stat().st_size == 0:
@@ -272,9 +300,11 @@ def _ends_mid_line(path: Path) -> bool:
 def convert(lay: Layout, *, limit: int | None, jobs: int = 1) -> int:
     """Convert the songs without an outcome: songs with a named file first, then the other
     non-full-set songs, then the full-set songs, each group in catalogue order. The notes and
-    tunes of the records on disk, in file-name order, count as written before the run. With
-    ``jobs`` > 1 the files are read in that many worker processes; this process alone compares
-    and writes, in the same order."""
+    tunes of the records on disk count as written before the run, in the order a run wrote them
+    (``_written_order``), so a resumed run decides as an uninterrupted one. With ``jobs`` > 1
+    the files are read in that many worker processes; this process alone compares and writes,
+    in the same order. A worker process that dies stops the run with exit code 1, naming the
+    first song without an outcome."""
     entries = _catalogue_or_none(lay)
     if entries is None:
         return 1
@@ -282,14 +312,14 @@ def convert(lay: Layout, *, limit: int | None, jobs: int = 1) -> int:
     todo = [e for e in entries if e.song_id not in done]
     todo = (
         [e for e in todo if e.named > 0]
-        + [e for e in todo if e.named == 0 and e.source != "lakh-full"]
-        + [e for e in todo if e.named == 0 and e.source == "lakh-full"]
+        + [e for e in todo if e.named == 0 and e.source != FULL_SOURCE]
+        + [e for e in todo if e.named == 0 and e.source == FULL_SOURCE]
     )
     if limit is not None:
         todo = todo[: max(limit, 0)]
     written: set[str] = set()
     tunes = TuneIndex()
-    for p in sorted(lay.songs.glob("*.json")):
+    for p in _written_order(lay):
         song = song_from_dict(json.loads(p.read_text(encoding="utf-8")))[0]
         written.add(_notes_key(song))
         tunes.add(p.stem, song)
@@ -301,21 +331,35 @@ def convert(lay: Layout, *, limit: int | None, jobs: int = 1) -> int:
             if cut_short:
                 out.write("\n")
             found_all = _first_songs(lay, todo, executor)
-            for i, (entry, found) in enumerate(zip(todo, found_all, strict=True), start=1):
-                outcome, rel, same_as = _convert_song(lay, entry, found, written, tunes)
-                row = {"song_id": entry.song_id, "outcome": outcome, "file": rel}
-                if same_as is not None:
-                    row["same_as"] = same_as
-                out.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
-                out.flush()
-                counts[outcome] += 1
-                if i % PROGRESS_EVERY == 0:
-                    print(f"{i} of {len(todo)} songs, {counts['kept']} kept", file=sys.stderr)
+            handled = 0
+            try:
+                for entry, found in zip(todo, found_all, strict=True):
+                    outcome, rel, same_as = _convert_song(lay, entry, found, written, tunes)
+                    row = {"song_id": entry.song_id, "outcome": outcome, "file": rel}
+                    if same_as is not None:
+                        row["same_as"] = same_as
+                    out.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+                    out.flush()
+                    counts[outcome] += 1
+                    handled += 1
+                    if handled % PROGRESS_EVERY == 0:
+                        print(
+                            f"{handled} of {len(todo)} songs, {counts['kept']} kept",
+                            file=sys.stderr,
+                        )
+            except BrokenProcessPool:
+                print(
+                    f"stopped: a worker process died after {handled} of {len(todo)} songs; the"
+                    f" first song without an outcome is {todo[handled].song_id}. A rerun goes on"
+                    " from there; convert --jobs 1 --limit 1 shows that song's own error.",
+                    file=sys.stderr,
+                )
+                return 1
     finally:
         if executor is not None:
             executor.shutdown(cancel_futures=True)  # a stopped run waits only for running work
     print(f"kept {counts['kept']} of {len(todo)} songs")
-    _print_counts("failures", Counter({k: n for k, n in counts.items() if k != "kept"}))
+    _print_counts("other outcomes", Counter({k: n for k, n in counts.items() if k != "kept"}))
     return 0
 
 
@@ -376,7 +420,7 @@ def _identity(lay: Layout, sid: str) -> str | None:
 def status(lay: Layout) -> int:
     n_catalogue = len(read_catalogue(lay.catalogue)) if lay.catalogue.exists() else 0
     identities = Counter(
-        str(_record_extra(p).get("identity", "none")) for p in lay.songs.glob("*.json")
+        str(_record_extra(p).get("identity", "unset")) for p in lay.songs.glob("*.json")
     )
     print(f"catalogue songs: {n_catalogue}")
     print(f"records: {identities.total()}")
@@ -388,10 +432,13 @@ def status(lay: Layout) -> int:
     return 0
 
 
-def listen(lay: Layout, *, n: int, out: Path, seed: int) -> int:
-    """Render the first melodic phrase of ``n`` random records as solo piano
-    (``corpus.listen.render_passage``), with ``index.md`` naming each one's artist and title."""
+def listen(lay: Layout, *, n: int, out: Path, seed: int, source: str | None = None) -> int:
+    """Render the first melodic phrase of ``n`` random records, of ``source`` only when given,
+    as solo piano (``corpus.listen.render_passage``), with ``index.md`` naming each one's artist
+    and title (the title alone when the artist is empty) and MIDI file."""
     paths = sorted(lay.songs.glob("*.json"))
+    if source is not None:
+        paths = [p for p in paths if _record_extra(p).get("source") == source]
     picks = random.Random(seed).sample(paths, min(max(n, 0), len(paths)))
     out.mkdir(parents=True, exist_ok=True)
     lines = ["# Lakh melodies, solo piano", ""]
@@ -400,7 +447,8 @@ def listen(lay: Layout, *, n: int, out: Path, seed: int) -> int:
         wav = out / f"{i:02d}-{song.name}.wav"
         bar = render_passage(song, wav) // SIXTEENTHS_PER_BAR
         artist, title, midi_file = (extra.get(k, "?") for k in ("artist", "title", "midi"))
-        lines.append(f"{i}. `{wav.name}` {artist} - {title} (from bar {bar + 1}, {midi_file})")
+        name = f"{artist} - {title}" if artist else title
+        lines.append(f"{i}. `{wav.name}` {name} (from bar {bar + 1}, {midi_file})")
     (out / "index.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"wrote {len(picks)} renderings and index.md to {out}")
     return 0

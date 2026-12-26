@@ -6,6 +6,8 @@ import fcntl
 import importlib.util
 import json
 import random
+from collections.abc import Iterator
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -61,14 +63,15 @@ def _write_midi(
     bars: int = 40,
     tune: int = 0,
     transpose: int = 0,
+    notes: list[tuple[int, int, int]] | None = None,
 ) -> None:
-    """A 4/4 file at 120 bpm: melody ``tune`` (see ``_tune``) on a track named ``melody_name``
-    over piano triads, all ``transpose`` semitones up."""
+    """A 4/4 file at 120 bpm: melody ``notes`` (as ``_tune`` gives them), by default tune
+    ``tune``, on a track named ``melody_name`` over piano triads, all ``transpose`` semitones up."""
     path.parent.mkdir(parents=True, exist_ok=True)
     pm = pretty_midi.PrettyMIDI(initial_tempo=_BPM)
     pm.time_signature_changes.append(pretty_midi.TimeSignature(4, 4, 0.0))
     melody = pretty_midi.Instrument(program=0, name=melody_name)
-    for onset, length, pitch in _tune(bars, tune):
+    for onset, length, pitch in _tune(bars, tune) if notes is None else notes:
         start, end = onset * _EIGHTH, (onset + length) * _EIGHTH
         melody.notes.append(pretty_midi.Note(90, pitch + transpose, start, end))
     piano = pretty_midi.Instrument(program=0, name="Piano")
@@ -128,6 +131,7 @@ def test_catalogue_then_convert_keeps_the_good_files(
     # the first version fails, the second converts
     assert rows[four] == {"song_id": four, "outcome": "kept", "file": "clean_midi/Beta/Four.1.mid"}
     assert "kept 2 of 4" in out and "no-melody-track: 1" in out and "unreadable: 1" in out
+    assert "other outcomes:\n" in out and "failures" not in out
 
     song, extra = song_from_dict(json.loads((root / "songs" / f"{four}.json").read_text()))
     assert song.name == four
@@ -446,12 +450,16 @@ def _six_songs(root: Path) -> None:
     write_catalogue(entries, lay.catalogue)
 
 
-def test_two_jobs_give_the_same_records_and_outcomes_as_one(tmp_path: Path) -> None:
+def test_two_jobs_give_the_same_records_and_outcomes_as_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     one, two = tmp_path / "one", tmp_path / "two"
     _six_songs(one)
     _six_songs(two)
-    assert _run("convert", "--root", str(one), "--jobs", "1") == 0
-    assert _run("convert", "--root", str(two), "--jobs", "2") == 0
+    script = _script()
+    monkeypatch.setattr(script, "CHUNK", 1)  # six chunks, so the order spans chunks and workers
+    assert script.main(["convert", "--root", str(one), "--jobs", "1"]) == 0
+    assert script.main(["convert", "--root", str(two), "--jobs", "2"]) == 0
     rows = (one / "outcomes.jsonl").read_bytes()
     assert (two / "outcomes.jsonl").read_bytes() == rows
     outcomes = {r["song_id"]: r["outcome"] for r in map(json.loads, rows.splitlines())}
@@ -470,11 +478,46 @@ def test_two_jobs_give_the_same_records_and_outcomes_as_one(tmp_path: Path) -> N
         assert (two / "songs" / name).read_bytes() == (one / "songs" / name).read_bytes()
 
 
-def test_jobs_below_one_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("jobs", ["0", "x", "1.5"])
+def test_jobs_below_one_or_not_a_whole_number_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], jobs: str
+) -> None:
     with pytest.raises(SystemExit) as info:
-        _run("convert", "--root", str(tmp_path / "root"), "--jobs", "0")
+        _run("convert", "--root", str(tmp_path / "root"), "--jobs", jobs)
     assert info.value.code == 2
-    assert "--jobs: must be at least 1" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "--jobs: must be a whole number of at least 1" in err
+    assert "_at_least_one" not in err
+
+
+def test_a_dead_worker_process_stops_convert_with_the_song_to_look_at(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _raw(tmp_path / "root")
+    assert _run("catalogue", "--root", str(root)) == 0
+    script = _script()
+    real = script._first_songs
+
+    def dies_after_two(*args: Any) -> Iterator[midi_song.FirstSong]:
+        found = real(*args)
+        yield next(found)
+        yield next(found)
+        raise BrokenProcessPool("A process in the process pool was terminated abruptly")
+
+    monkeypatch.setattr(script, "_first_songs", dies_after_two)
+    capsys.readouterr()
+    assert script.main(["convert", "--root", str(root), "--jobs", "2"]) == 1
+    rows = (root / "outcomes.jsonl").read_text().splitlines()
+    assert len(rows) == 2  # the rows written so far stay
+    done = {json.loads(row)["song_id"] for row in rows}
+    order = [e.song_id for e in read_catalogue(root / "catalogue.jsonl")]
+    next_song = next(sid for sid in order if sid not in done)
+    err = capsys.readouterr().err
+    assert "a worker process died" in err
+    assert next_song in err
+    assert "--jobs 1 --limit 1" in err and "Traceback" not in err
+    assert _run("convert", "--root", str(root)) == 0  # a rerun goes on from there
+    assert len(_outcomes(root)) == 4
 
 
 def test_convert_starts_a_new_line_after_a_row_cut_short(tmp_path: Path) -> None:
@@ -552,6 +595,16 @@ def test_status_counts_same_tune_and_identity_none(
     assert "records by identity:\n  name: 1\n  none: 1\n" in out
 
 
+def test_status_counts_a_record_without_identity_as_unset(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _converted(tmp_path)
+    _set_identity(root, song_id("Alpha", "One"), None)  # a record from before identity
+    capsys.readouterr()
+    assert _run("status", "--root", str(root)) == 0
+    assert "records by identity:\n  name: 1\n  unset: 1\n" in capsys.readouterr().out
+
+
 def test_status_on_an_empty_root(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert _run("status", "--root", str(tmp_path / "root")) == 0
     out = capsys.readouterr().out
@@ -581,3 +634,111 @@ def test_listen_renders_one_record_with_its_artist_and_title(
     index = (out / "index.md").read_text(encoding="utf-8")
     assert wavs[0] in index
     assert ("Alpha" in index and "One" in index) or ("Beta" in index and "Four" in index)
+
+
+def _fake_render(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_render(midi: Path, out: Path, **kw: object) -> Path:
+        out.write_bytes(b"wav")
+        return out
+
+    import music_decoder.synth
+
+    monkeypatch.setattr(music_decoder.synth, "render_wav", fake_render)
+
+
+def test_listen_source_samples_only_that_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "root"
+    _tunes(root, [_TUNE, _FULL], **{_FULL.song_id: {"tune": 1}})
+    assert _run("convert", "--root", str(root)) == 0
+    assert _records(root) == sorted([_TUNE.song_id, _FULL.song_id])
+    _fake_render(monkeypatch)
+    out = tmp_path / "listen"
+    argv = ["listen", "--root", str(root), "--n", "5", "--out", str(out)]
+    assert _run(*argv, "--source", "lakh-full") == 0
+    wavs = [p.name for p in out.glob("*.wav")]
+    assert wavs == [f"01-{_FULL.song_id}.wav"]
+    index = (out / "index.md").read_text(encoding="utf-8").splitlines()
+    assert index[2:] == [f"1. `{wavs[0]}` Full (from bar 1, lmd_full/0/01.mid)"]
+
+
+def test_listen_without_source_samples_every_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "root"
+    _tunes(root, [_TUNE, _FULL], **{_FULL.song_id: {"tune": 1}})
+    assert _run("convert", "--root", str(root)) == 0
+    _fake_render(monkeypatch)
+    out = tmp_path / "listen"
+    assert _run("listen", "--root", str(root), "--n", "5", "--out", str(out)) == 0
+    assert len(list(out.glob("*.wav"))) == 2
+    index = (out / "index.md").read_text(encoding="utf-8")
+    assert "A - Tune (from bar" in index and "` Full (from bar" in index
+
+
+def test_listen_refuses_an_unknown_source(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["listen", "--root", str(tmp_path / "root"), "--n", "1", "--out", str(tmp_path / "o")]
+    with pytest.raises(SystemExit) as info:
+        _run(*argv, "--source", "lakh-other")
+    assert info.value.code == 2
+    assert "--source: invalid choice" in capsys.readouterr().err
+
+
+def _beats(seed: int, bars: int) -> list[tuple[int, int]]:
+    """(length in eighths, pitch) of a random walk on ``_SCALE``, each beat one quarter or two
+    eighths, so no note crosses a beat and the walk's figures hold wherever a bar starts it."""
+    rng = random.Random(seed)
+    out, step = [], 4
+    for _ in range(bars * 4):
+        for length in rng.choice(((2,), (1, 1))):
+            step = min(max(step + rng.choice((-2, -1, 1, 2)), 0), len(_SCALE) - 1)
+            out.append((length, _SCALE[step]))
+    return out
+
+
+def _joined(*parts: list[tuple[int, int]]) -> list[tuple[int, int, int]]:
+    """The parts one after another, as (onset, length, pitch) in eighths."""
+    out, onset = [], 0
+    for part in parts:
+        for length, pitch in part:
+            out.append((onset, length, pitch))
+            onset += length
+    return out
+
+
+def _owner_order_case(root: Path) -> tuple[Entry, Entry, Entry]:
+    """Three named songs, converted in catalogue order ``first``, ``second``, ``third``, where
+    ``second`` sorts before ``first`` by name. ``first`` is parts a+s+b and ``second`` c+s: they
+    share s, too little to be one tune. ``third`` is s+a+d: with s owned by ``first`` (the write
+    order) it is the same tune as ``first``; with s owned by ``second`` (name order) no song
+    owns half of its figures and it is kept."""
+    s, a, b, c, d = (_beats(100 + i, bars) for i, bars in enumerate((12, 12, 12, 18, 6)))
+    first = Entry("lmd-000000000022", "X", "First", ("clean_midi/X/First.mid",), 1, "lakh-clean")
+    second = Entry("lmd-000000000021", "Y", "Second", ("clean_midi/Y/Second.mid",), 1, "lakh-clean")
+    third = Entry("lmd-000000000023", "Z", "Third", ("clean_midi/Z/Third.mid",), 1, "lakh-clean")
+    lay = layout(root)
+    for entry, parts in ((first, (a, s, b)), (second, (c, s)), (third, (s, a, d))):
+        notes = _joined(*parts)
+        bars = (notes[-1][0] + notes[-1][1]) // 8 + 2
+        _write_midi(lay.raw / entry.files[0], bars=bars, notes=notes)
+    write_catalogue([first, second, third], lay.catalogue)
+    return first, second, third
+
+
+def test_a_resumed_convert_decides_as_an_uninterrupted_one(tmp_path: Path) -> None:
+    whole, resumed = tmp_path / "whole", tmp_path / "resumed"
+    first, _, third = _owner_order_case(whole)
+    _owner_order_case(resumed)
+    assert _run("convert", "--root", str(whole)) == 0
+    assert _run("convert", "--root", str(resumed), "--limit", "2") == 0
+    assert _run("convert", "--root", str(resumed)) == 0
+    row = _outcomes(whole)[third.song_id]
+    assert (row["outcome"], row["same_as"]) == ("same-tune", first.song_id)
+    assert (resumed / "outcomes.jsonl").read_bytes() == (whole / "outcomes.jsonl").read_bytes()
+    assert _records(resumed) == _records(whole)
+    for name in _records(whole):
+        path = Path("songs") / f"{name}.json"
+        assert (resumed / path).read_bytes() == (whole / path).read_bytes()
