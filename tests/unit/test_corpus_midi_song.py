@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pickle
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from music_decoder.corpus.midi_song import (
     MAX_BYTES,
     MidiRejected,
     analysis_from_midi,
+    candidates,
     first_song,
     midi_to_song,
     monophony,
@@ -221,6 +223,25 @@ def test_pick_melody_prefers_the_named_track_with_most_notes(tmp_path: Path) -> 
     pm.instruments.append(short)
     track, signal = pick_melody(pm)
     assert (track.name, signal) == ("Melody", "name")
+
+
+def test_candidates_are_the_monophonic_pitched_tracks_in_order() -> None:
+    def track(name: str, chords: Sequence[Sequence[int]], *, is_drum: bool = False) -> Any:
+        inst = pretty_midi.Instrument(program=0, name=name, is_drum=is_drum)
+        for i, chord in enumerate(chords):
+            for p in chord:
+                inst.notes.append(pretty_midi.Note(90, p, i * 0.5, i * 0.5 + 0.4))
+        return inst
+
+    pm = pretty_midi.PrettyMIDI()
+    pm.instruments = [
+        track("Drums", [[38]] * 40, is_drum=True),
+        track("A", [[60 + i % 5] for i in range(40)]),
+        track("Triads", [[48, 52, 55]] * 40),
+        track("Short", [[67]] * 10),
+        track("B", [[72]] * 30),
+    ]
+    assert [inst.name for inst in candidates(pm)] == ["A", "B"]
 
 
 def _four_files(raw: Path) -> list[str]:

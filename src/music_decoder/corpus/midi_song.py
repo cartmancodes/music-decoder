@@ -83,33 +83,38 @@ def _lyric_share(onsets: F64, lyric_times: F64) -> float:
     return float(np.count_nonzero(gap <= LYRIC_WINDOW_S + _EPS)) / len(lyric_times)
 
 
-def pick_melody(pm: pretty_midi.PrettyMIDI) -> tuple[pretty_midi.Instrument, MelodySignal]:
-    """The melody track and the signal that found it; raises ``MidiRejected("no-melody-track")``.
-
-    Candidates are pitched tracks of at least ``MIN_NOTES`` notes with monophony at least
-    ``MIN_MONOPHONY``. A candidate whose name matches ``MELODY_NAME`` wins (the one with most
-    notes); else, with at least ``MIN_LYRICS`` lyric events, the candidate with the highest share
-    of them within ``LYRIC_WINDOW_S`` of its onsets, if that share is at least ``LYRIC_HIT``.
-    """
-    candidates = [
+def candidates(pm: pretty_midi.PrettyMIDI) -> list[pretty_midi.Instrument]:
+    """The melody candidates, in track order: pitched tracks of at least ``MIN_NOTES`` notes
+    with monophony at least ``MIN_MONOPHONY``."""
+    return [
         inst
         for inst in pm.instruments
         if not inst.is_drum
         and len(inst.notes) >= MIN_NOTES
         and monophony(inst.notes) >= MIN_MONOPHONY
     ]
-    named = [inst for inst in candidates if MELODY_NAME.search(inst.name or "")]
+
+
+def pick_melody(pm: pretty_midi.PrettyMIDI) -> tuple[pretty_midi.Instrument, MelodySignal]:
+    """The melody track and the signal that found it; raises ``MidiRejected("no-melody-track")``.
+
+    Of the :func:`candidates`, one whose name matches ``MELODY_NAME`` wins (the one with most
+    notes); else, with at least ``MIN_LYRICS`` lyric events, the candidate with the highest share
+    of them within ``LYRIC_WINDOW_S`` of its onsets, if that share is at least ``LYRIC_HIT``.
+    """
+    found = candidates(pm)
+    named = [inst for inst in found if MELODY_NAME.search(inst.name or "")]
     if named:
         return max(named, key=lambda inst: len(inst.notes)), "name"
-    if len(pm.lyrics) >= MIN_LYRICS and candidates:
+    if len(pm.lyrics) >= MIN_LYRICS and found:
         lyric_times = np.asarray([ly.time for ly in pm.lyrics], dtype=np.float64)
         shares = [
             _lyric_share(np.sort(np.asarray([n.start for n in inst.notes])), lyric_times)
-            for inst in candidates
+            for inst in found
         ]
         best = int(np.argmax(shares))
         if shares[best] >= LYRIC_HIT:
-            return candidates[best], "lyrics"
+            return found[best], "lyrics"
     raise MidiRejected("no-melody-track")
 
 
