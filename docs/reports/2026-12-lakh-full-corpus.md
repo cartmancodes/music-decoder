@@ -13,8 +13,8 @@ Design: `docs/superpowers/specs/2026-12-26-lakh-full-corpus-design.md`. The firs
 | Records labelled good | 106 | 103 |
 | Eighth-only 8-bar windows | 34,382 | 76,298 |
 
-The corpus is 2.3 times the distinct tunes of the first run. It is not 10,000: reaching that needs melody
-tracks picked without a name, which was declined for the last round.
+The corpus is 2.3 times the distinct tunes of the first run. A second pass with a melody-track picker adds
+3,138 tunes for training only (11,002 in all); see "Picked melodies" below.
 
 ## Inputs
 
@@ -114,9 +114,82 @@ its mean is at least 1.0 point above v8's.
 This round replaces the one of 2026-12-24, of which the user scored six clips (clips 1 to 6: 4, 6, 7, 7, 7,
 4); those scores are not carried over, since the clips differ.
 
+## Picked melodies (second pass, 2026-12-26)
+
+Design: `docs/superpowers/specs/2026-12-26-lakh-picked-melodies-design.md`. 70,644 songs passed the length
+and meter checks and failed only for lack of a named or lyric-timed melody track. A trained picker now
+chooses a track in those songs when it is very sure. Its records are kept apart (`songs-picked/`,
+`outcomes-picked.jsonl`) and are used for training only.
+
+### The picker
+
+`scripts/train_melody_picker.py --jobs 6` on all 20,665 files with a known melody track (13,240 by name,
+7,425 by lyric timing; 75,288 candidate tracks): gradient boosting, 100 trees, stored as JSON
+(`models/melody_picker.json`, sha256 85c01e792c04…), evaluated with numpy at conversion time.
+
+| Rule: probability ≥ 0.8, margin ≥ 0.7, not a bass program, mean pitch ≥ 55, no accompaniment name | |
+|---|---|
+| Name truth, 5-fold by file | answers 29.9% of files, 98.9% right (3,914 of 3,959) |
+| Lyric truth, fitted on the name files only | answers 36.6% of files, 98.4% right (2,674 of 2,718) |
+| Most probable track is the melody, no thresholds | 83.3% |
+
+Both pass the floor of 98%. Two cautions. The truth files include duplicates and same-tune copies of one
+another, so files of one tune can sit on both sides of a fold and the two figures are somewhat optimistic.
+And every truth file has a melody track; the songs the picker is used on may have none, and for those no
+accuracy can be measured.
+
+### Conversion
+
+`convert-picked --jobs 6`, 27 minutes.
+
+| Outcome | Songs |
+|---|---|
+| kept | 3,138 |
+| the picker declined | 60,487 |
+| unquantised | 3,603 |
+| gates (any mix) | 1,875 |
+| duplicate (identical notes) | 821 |
+| same tune | 720 (534 of a certain record, 186 of an earlier picked one) |
+
+The picker answered for 14.4% of the songs. Records by source: 494 clean, 549 matched, 2,095 full-set.
+`songs/` and `outcomes.jsonl` are unchanged (7,864 files, the same names and bytes; same sha256). The
+training set is 7,864 certain tunes plus 3,138 picked ones: 11,002.
+
+Audit of the picked tracks (the pick run again on each record's file): program families reed 662, pipe
+653, piano 445 (300 of them program 0, the default of files that set no instrument), synth lead 324,
+chromatic percussion 223, guitar 215, brass 178, organ 112, ensemble 106, strings 90, others 130. Mean
+pitch: median 69, 5th to 95th percentile 59 to 77. Track names: 38% empty, then "untitled", "flute",
+"track", "staff", "canto", "mélodie", "trombone", "trumpet", "violin", "sax". The 534 picked songs dropped as
+the same tune as a certain record are picks that a certain melody confirms.
+
+Listening sample: ten random picked records (`listen --picked --n 10 --seed 26`), sent to the user as MP3
+files on 2026-12-26; among them Cascada's "Evacuate the Dancefloor", Clout's "Substitute", Joe Dassin's
+"Dans les yeux d'Émilie", Céline Dion's "C'est pour toi", Dido's "Thank You" and a Bach air. Verdict:
+pending.
+
+### Relatives of validation songs
+
+The final review asked whether picked songs that are another transcription of a validation or held-out
+song could flatter the comparison below. They could: counting 7-note figures shared with any validation or
+held-out song (POP909 included), 19 picked songs share at least half of the smaller figure set, 69 at least
+a quarter (29 with a validation song) and 173 at least a tenth (unrelated songs share about 2%). The
+same-tune rule missed them because it counts a figure for its first owner only and POP909 is not among the
+Lakh records. The training below therefore uses `songs-picked-train/`: the picked records minus those 173
+(2,965 songs; the list is `songs-picked-train.excluded.json`). A first training run on all 3,138 was
+stopped ten minutes in.
+
+### Training with the picked songs
+
+`train_phrase_model.py … --songs songs --good labels.jsonl --train-only songs-picked-train --steps 12000`.
+The split, the pitch range and so the validation and held-out passages are those of the 7,864-song run;
+only the training part grows. Adoption rule: the larger picker becomes the candidate only if its best
+validation is at least 0.05 bits per bar below 10.658.
+
+Result: pending.
+
 ## Not done
 
 - Nothing is shipped into `src/music_decoder/compose/data/`: that waits for the scores and the listening
   verdict.
-- The corpus is 7,864 tunes, not 10,000. The name-free melody-track picker would add roughly 3,000 at the
-  price of some bass lines taken for melodies.
+- The certain corpus is 7,864 tunes. With the picked melodies the training set is 11,002, but how many of
+  the 3,138 picked tracks are not the song's tune is unknown.

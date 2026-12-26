@@ -193,7 +193,10 @@ either.
    by track name; no record of `songs/` changed (same file list and sizes as before).
 3. `listen --picked --n 10`, sent to the user as MP3 files. The verdict does not gate training (the user
    reviews later); like every listening verdict it gates what ships into the composer.
-4. Train 12,000 steps with `--train-only songs-picked` and otherwise the command of the 7,864-song run.
+4. Before training, leave out the picked songs that share a tenth or more of the smaller set of 7-note
+   figures with any validation or held-out song (other transcriptions of those songs would flatter the
+   comparison; added after the final review, 2026-12-26). The rest are linked into `songs-picked-train/`.
+   Train 12,000 steps with `--train-only songs-picked-train` and otherwise the command of the 7,864-song run.
 5. Adoption rule: the larger picker replaces `phrase_model_full.npz` as the candidate only if its best
    validation is at least 0.05 bits per bar below 10.658 (two runs on the same data differed by 0.017).
    If it is adopted, a new blind round is rendered with it and replaces the round sent earlier on
