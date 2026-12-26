@@ -11,10 +11,14 @@ the clean subset and LMD-matched, and each full-set file (raw/lmd_full/) in neit
 its own, with no artist (LMD-matched and the full set need raw/md5_to_paths.json); a song's
 "named" files are those whose title is known from a name.
 convert makes a song record from the first of each song's MIDI files that converts, songs with
-a named file first, noting every song's outcome in outcomes.jsonl so a rerun goes on where the
-last stopped. A record's "identity" is "name" when it comes from a named file, else "score"
-(its title rests on the audio match alone). A song whose notes equal those of a record already
-written is not written again: its outcome is "duplicate", and a rerun does not try it again.
+a named file first, then the other clean and matched songs, then the full-set songs, noting
+every song's outcome in outcomes.jsonl so a rerun goes on where the last stopped. A record's
+"identity" is "name" when it comes from a named file, "none" for a full-set song (trained on,
+never labelled), else "score" (its title rests on the audio match alone). A song whose notes
+equal those of a record already written is not written again: its outcome is "duplicate". Nor
+is a song that is the same tune as a record already written (corpus.same_tune: in another key,
+sequencing or arrangement): its outcome is "same-tune", the row's "same_as" naming that record.
+A rerun tries neither again.
 label gives each song whose record has identity "name" a good-song label from the votes of its
 YouTube uploads (at most 10,000 vote lookups a UTC day); status prints the counts, records by
 identity among them; listen renders random records on piano for a listening check.
@@ -53,6 +57,7 @@ from music_decoder.corpus.lakh import (
 )
 from music_decoder.corpus.listen import render_passage
 from music_decoder.corpus.record import song_from_dict, write_record
+from music_decoder.corpus.same_tune import TuneIndex
 from music_decoder.ingest.youtube import BotBlocked
 
 EXIT_BUSY = 1
@@ -86,8 +91,9 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "convert",
         parents=[common],
-        help="song records from the MIDI files, songs with a named file first;"
-        " a repeated melody is a duplicate",
+        help="song records from the MIDI files, songs with a named file first and full-set"
+        " songs last; a repeated melody is a duplicate, a known tune in another key or"
+        " arrangement is same-tune",
     )
     p.add_argument("--limit", type=int, help="handle at most this many songs")
     p = sub.add_parser(
@@ -184,10 +190,21 @@ def _record_extra(path: Path) -> dict[str, Any]:
     return extra if isinstance(extra, dict) else {}
 
 
-def _convert_song(lay: Layout, entry: Entry, written: set[str]) -> tuple[str, str | None]:
-    """Try the song's files in order; the outcome (``kept``, ``duplicate`` or the last file's
-    reason) and the file it is about. A kept song's record is written here and its notes added
-    to ``written``; a song whose notes are in ``written`` already is a ``duplicate``."""
+def _identity_of(entry: Entry, index: int) -> str:
+    """The ``identity`` of a record made from the entry's file number ``index``."""
+    if entry.source == "lakh-full":
+        return "none"
+    return "name" if index < entry.named else "score"
+
+
+def _convert_song(
+    lay: Layout, entry: Entry, written: set[str], tunes: TuneIndex
+) -> tuple[str, str | None, str | None]:
+    """Try the song's files in order; the outcome (``kept``, ``duplicate``, ``same-tune`` or
+    the last file's reason), the file it is about, and for ``same-tune`` the kept song it is.
+    A kept song's record is written here and the song added to ``written`` and ``tunes``; a
+    song whose notes are in ``written`` already is a ``duplicate``, else one that ``tunes``
+    matches is ``same-tune``."""
     outcome, tried = "missing", None
     for index, rel in enumerate(entry.files):
         tried, path = rel, lay.raw / rel
@@ -204,7 +221,10 @@ def _convert_song(lay: Layout, entry: Entry, written: set[str]) -> tuple[str, st
             continue
         key = _notes_key(song)
         if key in written:
-            return "duplicate", rel
+            return "duplicate", rel, None
+        same_as = tunes.match(song)
+        if same_as is not None:
+            return "same-tune", rel, same_as
         extra = {
             "source": entry.source,
             "artist": entry.artist,
@@ -212,12 +232,13 @@ def _convert_song(lay: Layout, entry: Entry, written: set[str]) -> tuple[str, st
             "midi": rel,
             "method": "midi",
             **facts,
-            "identity": "name" if index < entry.named else "score",
+            "identity": _identity_of(entry, index),
         }
         write_record(lay.songs / f"{entry.song_id}.json", song, extra)
         written.add(key)
-        return "kept", rel
-    return outcome, tried
+        tunes.add(entry.song_id, song)
+        return "kept", rel, None
+    return outcome, tried, None
 
 
 def _ends_mid_line(path: Path) -> bool:
@@ -230,28 +251,37 @@ def _ends_mid_line(path: Path) -> bool:
 
 
 def convert(lay: Layout, *, limit: int | None) -> int:
-    """Convert the songs without an outcome: songs with a named file first, then the rest,
-    each group in catalogue order."""
+    """Convert the songs without an outcome: songs with a named file first, then the other
+    non-full-set songs, then the full-set songs, each group in catalogue order. The notes and
+    tunes of the records on disk, in file-name order, count as written before the run."""
     entries = _catalogue_or_none(lay)
     if entries is None:
         return 1
     done = _outcomes(lay)
     todo = [e for e in entries if e.song_id not in done]
-    todo = [e for e in todo if e.named > 0] + [e for e in todo if e.named == 0]
+    todo = (
+        [e for e in todo if e.named > 0]
+        + [e for e in todo if e.named == 0 and e.source != "lakh-full"]
+        + [e for e in todo if e.named == 0 and e.source == "lakh-full"]
+    )
     if limit is not None:
         todo = todo[: max(limit, 0)]
-    written = {
-        _notes_key(song_from_dict(json.loads(p.read_text(encoding="utf-8")))[0])
-        for p in lay.songs.glob("*.json")
-    }
+    written: set[str] = set()
+    tunes = TuneIndex()
+    for p in sorted(lay.songs.glob("*.json")):
+        song = song_from_dict(json.loads(p.read_text(encoding="utf-8")))[0]
+        written.add(_notes_key(song))
+        tunes.add(p.stem, song)
     counts: Counter[str] = Counter()
     cut_short = _ends_mid_line(lay.outcomes)
     with lay.outcomes.open("a", encoding="utf-8") as out:
         if cut_short:
             out.write("\n")
         for i, entry in enumerate(todo, start=1):
-            outcome, rel = _convert_song(lay, entry, written)
+            outcome, rel, same_as = _convert_song(lay, entry, written, tunes)
             row = {"song_id": entry.song_id, "outcome": outcome, "file": rel}
+            if same_as is not None:
+                row["same_as"] = same_as
             out.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
             out.flush()
             counts[outcome] += 1

@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import importlib.util
 import json
+import random
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -24,6 +25,7 @@ _BPM = 120.0
 _EIGHTH = 60.0 / _BPM / 2
 _LINE = (60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64, 62)
 _TRIADS = ((48, 52, 55), (43, 47, 55), (45, 48, 52), (41, 45, 48))
+_SCALE = (60, 62, 64, 65, 67, 69, 71, 72, 74, 76)
 
 
 def _script() -> ModuleType:
@@ -36,34 +38,57 @@ def _script() -> ModuleType:
     return mod
 
 
-def _write_midi(path: Path, *, melody_name: str = "Melody", bars: int = 40) -> None:
-    """A 4/4 file at 120 bpm: eighth notes on a track named ``melody_name`` over piano triads."""
+def _tune(bars: int, tune: int) -> list[tuple[int, int, int]]:
+    """(onset, length, pitch) of the melody, onset and length in eighths: tune 0 runs eighth
+    notes up and down ``_LINE``; any other is a random walk on ``_SCALE`` in eighths, quarters
+    and dotted quarters, seeded by ``tune``, so two tunes share none of their 7-note figures."""
+    if tune == 0:
+        return [(i, 1, _LINE[i % len(_LINE)]) for i in range(bars * 8)]
+    rng = random.Random(tune)
+    out, onset, step = [], 0, 4
+    while onset < bars * 8:
+        length = rng.choice((1, 1, 2, 2, 3))
+        step = min(max(step + rng.choice((-2, -1, 1, 2)), 0), len(_SCALE) - 1)
+        out.append((onset, min(length, bars * 8 - onset), _SCALE[step]))
+        onset += length
+    return out
+
+
+def _write_midi(
+    path: Path,
+    *,
+    melody_name: str = "Melody",
+    bars: int = 40,
+    tune: int = 0,
+    transpose: int = 0,
+) -> None:
+    """A 4/4 file at 120 bpm: melody ``tune`` (see ``_tune``) on a track named ``melody_name``
+    over piano triads, all ``transpose`` semitones up."""
     path.parent.mkdir(parents=True, exist_ok=True)
     pm = pretty_midi.PrettyMIDI(initial_tempo=_BPM)
     pm.time_signature_changes.append(pretty_midi.TimeSignature(4, 4, 0.0))
     melody = pretty_midi.Instrument(program=0, name=melody_name)
-    for i in range(bars * 8):
-        start = i * _EIGHTH
-        pitch = _LINE[i % len(_LINE)]
-        melody.notes.append(pretty_midi.Note(90, pitch, start, start + _EIGHTH))
+    for onset, length, pitch in _tune(bars, tune):
+        start, end = onset * _EIGHTH, (onset + length) * _EIGHTH
+        melody.notes.append(pretty_midi.Note(90, pitch + transpose, start, end))
     piano = pretty_midi.Instrument(program=0, name="Piano")
     for h in range(bars * 2):
         for p in _TRIADS[h % len(_TRIADS)]:
-            piano.notes.append(pretty_midi.Note(70, p, h * 1.0, h * 1.0 + 1.0))
+            piano.notes.append(pretty_midi.Note(70, p + transpose, h * 1.0, h * 1.0 + 1.0))
     pm.instruments.extend([melody, piano])
     pm.write(str(path))
 
 
 def _raw(root: Path) -> Path:
     """Four clean-subset songs: one good, one with no melody track, one unreadable, and one
-    whose first version is unreadable and second good (its own notes, not the first's)."""
+    whose first version is unreadable and second good (its own tune, not the first's)."""
     clean = root / "raw" / "clean_midi"
     _write_midi(clean / "Alpha" / "One.mid")
     _write_midi(clean / "Alpha" / "Two.mid", melody_name="Strings")
     (clean / "Beta").mkdir(parents=True)
     (clean / "Beta" / "Three.mid").write_bytes(bytes(range(256)) * 4)
     (clean / "Beta" / "Four.mid").write_bytes(b"not a midi file")
-    _write_midi(clean / "Beta" / "Four.1.mid", bars=44)
+    _write_midi(clean / "Beta" / "Four.1.mid", bars=44, tune=1)
     return root
 
 
@@ -216,12 +241,14 @@ def test_label_passes_only_songs_whose_record_is_named(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = _raw(tmp_path / "root")
-    _write_midi(root / "raw" / "clean_midi" / "Gamma" / "Five.mid", bars=48)
-    _write_midi(root / "raw" / "clean_midi" / "Gamma" / "Six.mid", bars=52)
+    _write_midi(root / "raw" / "clean_midi" / "Gamma" / "Five.mid", bars=48, tune=2)
+    _write_midi(root / "raw" / "clean_midi" / "Gamma" / "Six.mid", bars=52, tune=3)
+    _write_midi(root / "raw" / "clean_midi" / "Gamma" / "Seven.mid", tune=4)
     assert _run("catalogue", "--root", str(root)) == 0
     assert _run("convert", "--root", str(root)) == 0
     _set_identity(root, song_id("Gamma", "Five"), "score")
     _set_identity(root, song_id("Gamma", "Six"), None)  # a record from before identity
+    _set_identity(root, song_id("Gamma", "Seven"), "none")  # as from a full-set song
     seen: list[tuple[list[str], int | None]] = []
 
     def fake(entries: list[Entry], lay: Any, *, limit: int | None = None) -> LabelReport:
@@ -303,6 +330,78 @@ def test_records_written_before_the_run_count_as_duplicates(tmp_path: Path) -> N
     assert _outcomes(root)[by_score.song_id]["outcome"] == "duplicate"
 
 
+_TUNE = Entry("lmd-000000000010", "A", "Tune", ("clean_midi/A/Tune.mid",), 1, "lakh-clean")
+_UP = Entry("lmd-000000000011", "B", "Up", ("clean_midi/B/Up.mid",), 1, "lakh-clean")
+_MATCHED = Entry("lmd-000000000012", "C", "Other", ("lmd_matched/c.mid",), 0, "lakh-matched")
+_FULL = Entry("lmf-0000000000000001", "", "Full", ("lmd_full/0/01.mid",), 0, "lakh-full")
+
+
+def _tunes(root: Path, entries: list[Entry], **kw_by_id: dict[str, int]) -> None:
+    """Each entry's file, written with the ``_write_midi`` keywords given under its song id;
+    then the catalogue of ``entries``."""
+    lay = layout(root)
+    for e in entries:
+        _write_midi(lay.raw / e.files[0], **kw_by_id.get(e.song_id, {}))
+    write_catalogue(entries, lay.catalogue)
+
+
+def _records(root: Path) -> list[str]:
+    return sorted(p.stem for p in (root / "songs").glob("*.json"))
+
+
+def test_a_transposed_copy_is_the_same_tune(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    _tunes(root, [_TUNE, _UP], **{_UP.song_id: {"transpose": 3}})
+    assert _run("convert", "--root", str(root)) == 0
+    assert _records(root) == [_TUNE.song_id]
+    assert _outcomes(root)[_UP.song_id] == {
+        "song_id": _UP.song_id,
+        "outcome": "same-tune",
+        "file": "clean_midi/B/Up.mid",
+        "same_as": _TUNE.song_id,
+    }
+    assert "same-tune: 1" in capsys.readouterr().out
+
+
+def test_same_tune_survives_a_rerun(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    _tunes(root, [_TUNE])
+    assert _run("convert", "--root", str(root)) == 0
+    _tunes(root, [_TUNE, _UP], **{_UP.song_id: {"transpose": 3}})
+    assert _run("convert", "--root", str(root)) == 0
+    row = _outcomes(root)[_UP.song_id]
+    assert (row["outcome"], row["same_as"]) == ("same-tune", _TUNE.song_id)
+    assert _records(root) == [_TUNE.song_id]
+
+
+def test_full_songs_convert_last_with_identity_none(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    tunes = {_MATCHED.song_id: {"tune": 1}, _FULL.song_id: {"tune": 2}}
+    _tunes(root, [_FULL, _MATCHED, _TUNE], **tunes)
+    assert _run("convert", "--root", str(root)) == 0
+    rows = [json.loads(line) for line in (root / "outcomes.jsonl").read_text().splitlines()]
+    assert [(r["song_id"], r["outcome"]) for r in rows] == [
+        (_TUNE.song_id, "kept"),
+        (_MATCHED.song_id, "kept"),
+        (_FULL.song_id, "kept"),
+    ]
+    _, extra = song_from_dict(json.loads((root / "songs" / f"{_FULL.song_id}.json").read_text()))
+    assert (extra["identity"], extra["source"]) == ("none", "lakh-full")
+
+
+def test_a_named_song_keeps_the_tune_over_a_full_copy(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    _tunes(root, [_FULL, _TUNE], **{_FULL.song_id: {"transpose": -2}})
+    assert _run("convert", "--root", str(root)) == 0
+    assert _records(root) == [_TUNE.song_id]
+    row = _outcomes(root)[_FULL.song_id]
+    assert (row["outcome"], row["same_as"]) == ("same-tune", _TUNE.song_id)
+    _, extra = song_from_dict(json.loads((root / "songs" / f"{_TUNE.song_id}.json").read_text()))
+    assert extra["identity"] == "name"
+
+
 def test_a_song_kept_from_a_file_past_named_has_identity_score(tmp_path: Path) -> None:
     root = tmp_path / "root"
     lay = layout(root)
@@ -375,6 +474,19 @@ def test_status_counts_duplicates_and_records_by_identity(
     out = capsys.readouterr().out
     assert "kept: 1" in out and "duplicate: 1" in out
     assert "records by identity:\n  name: 1\n" in out
+
+
+def test_status_counts_same_tune_and_identity_none(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    _tunes(root, [_TUNE, _UP, _FULL], **{_UP.song_id: {"transpose": 3}, _FULL.song_id: {"tune": 1}})
+    assert _run("convert", "--root", str(root)) == 0
+    capsys.readouterr()
+    assert _run("status", "--root", str(root)) == 0
+    out = capsys.readouterr().out
+    assert "kept: 2" in out and "same-tune: 1" in out
+    assert "records by identity:\n  name: 1\n  none: 1\n" in out
 
 
 def test_status_on_an_empty_root(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
