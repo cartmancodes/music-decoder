@@ -14,7 +14,8 @@ Design: `docs/superpowers/specs/2026-12-26-lakh-full-corpus-design.md`. The firs
 | Eighth-only 8-bar windows | 34,382 | 76,298 |
 
 The corpus is 2.3 times the distinct tunes of the first run. A second pass with a melody-track picker adds
-3,138 tunes for training only (11,002 in all); see "Picked melodies" below.
+3,138 tunes for training only (11,002 in all). The picker trained with them (`phrase_model_picked.npz`,
+validation 10.483 bits per bar against 10.658) is the current candidate; see "Picked melodies" below.
 
 ## Inputs
 
@@ -185,11 +186,66 @@ The split, the pitch range and so the validation and held-out passages are those
 only the training part grows. Adoption rule: the larger picker becomes the candidate only if its best
 validation is at least 0.05 bits per bar below 10.658.
 
-Result: pending.
+Result (`phrase_model_picked.npz`, sha256 84049eaaecef…): adopted.
+
+| Run, 12,000 steps | Best validation (bits per bar) | at step | Held-out |
+|---|---|---|---|
+| 7,864 certain records | 10.675 | 11,500 | 10.50 |
+| The same plus 2,965 picked, train-only | 10.483 | 11,250 | 10.32 |
+
+The best validation is 0.175 bits per bar below 10.658, so the rule (at least 0.05) is met by a wide margin,
+and the held-out passages, which the choice of state never saw, move the same way (10.49 to 10.32). The curve
+is flat from step 10,250 on (10.50 to 10.48), as in the 7,864-song runs, so no longer run was made.
+
+Is the gain broad? Scored song by song on the 8-bar eighth-only windows the picker measures (on these the
+numbers run about 0.7 higher than on the whole passages the trainer validates on):
+
+| | Songs | Old picker | New picker | Songs that improve |
+|---|---|---|---|---|
+| Validation, all | 530 | 11.32 | 11.15 | 65% |
+| Validation, Lakh | 493 | 11.23 | 11.05 | 68% |
+| Validation, POP909 | 37 | 13.82 | 13.95 | 30% |
+| Held-out, all | 629 | 11.29 | 11.14 | 68% |
+| Held-out, Lakh | 579 | 11.24 | 11.08 | 71% |
+| Held-out, POP909 | 50 | 12.92 | 13.15 | 38% |
+
+The median song improves by 0.14 bits per bar (Wilcoxon p below 1e-17 on both sets). The 5% of songs that
+gain most carry 40% of the total gain; without them the rest still gain 0.11 (validation) and 0.10
+(held-out), so the gain is not the work of a few near-copies that slipped past the relatives filter. The
+gain is on the Lakh songs. The POP909 songs get slightly worse (0.13 and 0.22 bits per bar, 37 and 50
+songs): 2,965 more Lakh-style tunes pull the picker further towards Lakh's style. Whether that matters for
+the composer is what the blind round measures.
+
+Surprise target from the held-out good songs under the new picker: major 10.72 bits per bar (IQR 4.73, 328
+windows in 31 songs), minor 11.83 (IQR 4.90, 211 windows in 8 songs). Good against not-good, held-out
+windows: major medians 10.72 and 10.90 (p = 0.66; per song p = 0.60), minor 11.83 and 11.47 (p = 0.96; per
+song p = 0.92). The label still does not separate melodies.
+
+The model file is 10.5 MB against 8.1 MB: the copy-check figures now include the picked songs.
+
+### Blind round with the larger picker
+
+`scripts/blind_round.py --out blind-round-picked --phrase-model phrase_model_picked.npz --tune-stats
+tune_stats_full.json --seed 2612` rendered the same 8 pieces. Compared file by file with the round sent
+earlier, the larger picker chose the same candidate as `phrase_model_full.npz` in 6 of 8 arm A clips and 7
+of 8 arm B clips; the v8 clips are the same 8. So 21 of its 24 clips are audio the user already has. The
+0.175-bit validation gain changes which of the 200 candidates is picked in 3 cases of 16.
+
+The design said a new round replaces the one sent. Sending 24 files of which 21 repeat, under the same
+names in a new order, would only confuse the scoring, so the round sent stands and is extended: the three
+clips that differ were added to `blind-round-full/` as clips 25 to 27 and sent on 2026-12-26, with a
+27-line `ratings.md`. `blind-round-full/key-extended.json` maps every piece to its five clips (v8, and arms
+A and B of each picker), so one set of 27 scores gives the means of v8, of the 7,864-song picker's arms and
+of the larger picker's arms. The larger picker's arms are the candidates; the rule stays a mean at least
+1.0 point above v8's. In 2 of the 8 pieces its arm A is the same clip as v8. Scores: pending.
 
 ## Not done
 
 - Nothing is shipped into `src/music_decoder/compose/data/`: that waits for the scores and the listening
   verdict.
-- The certain corpus is 7,864 tunes. With the picked melodies the training set is 11,002, but how many of
-  the 3,138 picked tracks are not the song's tune is unknown.
+- The certain corpus is 7,864 tunes. With the picked melodies there are 11,002, of which the adopted
+  picker uses 10,829 (the 7,864 split into training, validation and held-out parts as before, and 2,965
+  picked ones for training only), but how many of the 3,138 picked tracks are not the song's tune is
+  unknown: the picker is right 98 to 99% of the time on files where the answer is known, and the files it
+  was used on are the ones without such an answer.
+- The tune tables (`tune_stats_full.json`) are still built from the 7,864 certain records only.

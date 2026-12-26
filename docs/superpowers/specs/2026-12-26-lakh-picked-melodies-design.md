@@ -200,7 +200,9 @@ either.
 5. Adoption rule: the larger picker replaces `phrase_model_full.npz` as the candidate only if its best
    validation is at least 0.05 bits per bar below 10.658 (two runs on the same data differed by 0.017).
    If it is adopted, a new blind round is rendered with it and replaces the round sent earlier on
-   2026-12-26; if not, that round stands and the picked records stay unused.
+   2026-12-26; if not, that round stands and the picked records stay unused. (Amended 2026-12-26 after the
+   render: the adopted picker chose the same clip as the earlier picker in 13 of 16 arm clips, so the round
+   sent stands and is extended by the three clips that differ, clips 25 to 27.)
 6. Yield: whatever the rule gives is accepted and reported; the thresholds are not loosened to reach a
    count.
 7. Report: a new section in `docs/reports/2026-12-lakh-full-corpus.md`.
