@@ -532,17 +532,32 @@ def test_a_full_copy_of_a_matched_file_scoring_under_the_minimum_gets_a_row(
     ]
 
 
-def test_odd_full_file_names_are_skipped(tmp_path: Path) -> None:
-    raw = tmp_path / "raw"
-    md5 = _md5("full")
+_FULL_MD5 = hashlib.md5(b"full").hexdigest()  # begins with a letter, so its case can change
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        # each in the folder of its own first character, so only the name rule rejects it
+        f"lmd_full/{_FULL_MD5[0].upper()}/{_FULL_MD5.upper()}.mid",
+        f"lmd_full/{_FULL_MD5[0]}/{_FULL_MD5}.MID",
+        "lmd_full/n/notes.txt",
+        "lmd_full/A/ABC.mid",
+        # a well-named file outside its first character's folder
+        f"lmd_full/{'b' if _FULL_MD5[0] != 'b' else 'c'}/{_FULL_MD5}.mid",
+    ],
+)
+def test_odd_full_file_names_are_skipped(tmp_path: Path, rel: str) -> None:
+    raw = tmp_path / "raw"  # one root per name: the file system may ignore case
     _names(raw, {})
-    _touch(raw / "lmd_full" / "a" / "notes.txt")
-    _touch(raw / "lmd_full" / "a" / "ABC.mid")
-    _touch(raw / "lmd_full" / "a" / f"{md5.upper()}.mid")
-    _touch(raw / "lmd_full" / "a" / f"{md5}.MID")
-    other = "b" if md5[0] != "b" else "c"
-    _touch(raw / "lmd_full" / other / f"{md5}.mid")  # not in its first character's folder
-    (raw / "lmd_full" / md5[0] / f"{md5}.mid").mkdir(parents=True)
+    _touch(raw / rel)
+    assert build_catalogue(raw) == []
+
+
+def test_a_folder_with_a_full_file_name_is_skipped(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    _names(raw, {})
+    (raw / "lmd_full" / _FULL_MD5[0] / f"{_FULL_MD5}.mid").mkdir(parents=True)
     assert build_catalogue(raw) == []
 
 
