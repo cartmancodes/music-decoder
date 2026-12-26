@@ -274,3 +274,8 @@ of the larger picker's arms. The larger picker's arms are the candidates; the ru
   not known song by song: the sibling check puts it at about one in ten (see "Accuracy on files without a
   named melody track"). A stricter rule for the picker, tuned on those sibling files, has not been tried.
 - The tune tables (`tune_stats_full.json`) are still built from the 7,864 certain records only.
+- 10,000 certain tunes: not reachable from Lakh. A sample of 1,500 songs from each bucket shows that of the
+  34,047 rejected for metre about 2,200 have a certain melody track and a 4/4 stretch of a minute or more,
+  and of the 22,229 rejected as short about 700 have one and run 30 seconds or more; after the other gates
+  that is roughly 1,100 more records, about 9,000 in all. The user chose on 2026-12-26 to accept the corpus
+  as it is (7,864 certain plus 3,138 picked) and not to build that pass.
