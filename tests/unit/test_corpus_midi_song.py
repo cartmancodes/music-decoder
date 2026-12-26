@@ -292,3 +292,53 @@ def test_first_song_result_pickles(tmp_path: Path) -> None:
     result = first_song(tmp_path, "lmd-pickled", ["good.mid"])
     assert result.song is not None
     assert pickle.loads(pickle.dumps(result)) == result
+
+
+def _first_candidate(
+    pm: pretty_midi.PrettyMIDI, found: Sequence[pretty_midi.Instrument]
+) -> pretty_midi.Instrument | None:
+    return found[0]
+
+
+def _declines(
+    pm: pretty_midi.PrettyMIDI, found: Sequence[pretty_midi.Instrument]
+) -> pretty_midi.Instrument | None:
+    return None
+
+
+def test_a_picker_is_asked_only_after_name_and_lyrics(tmp_path: Path) -> None:
+    path = tmp_path / "anon.mid"
+    _write(path, melody_name="")
+    pm = pretty_midi.PrettyMIDI(str(path))
+    with pytest.raises(MidiRejected) as info:
+        pick_melody(pm)
+    assert info.value.reason == "no-melody-track"
+    assert pick_melody(pm, _first_candidate) == (candidates(pm)[0], "picked")
+    with pytest.raises(MidiRejected) as info:
+        pick_melody(pm, _declines)
+    assert info.value.reason == "no-melody-track"
+
+    named = tmp_path / "named.mid"
+    _write(named)
+    asked: list[int] = []
+
+    def counting(
+        pm: pretty_midi.PrettyMIDI, found: Sequence[pretty_midi.Instrument]
+    ) -> pretty_midi.Instrument | None:
+        asked.append(len(found))
+        return found[-1]
+
+    track, signal = pick_melody(pretty_midi.PrettyMIDI(str(named)), counting)
+    assert (track.name, signal) == ("Melody", "name")
+    assert asked == []
+
+
+def test_midi_to_song_and_first_song_pass_the_picker(tmp_path: Path) -> None:
+    _write(tmp_path / "anon.mid", melody_name="")
+    song, facts = midi_to_song(tmp_path / "anon.mid", "lmd-picked", picker=_first_candidate)
+    assert facts == {"melody_signal": "picked", "melody_track": ""}
+    assert len(song.notes) == 320
+    found = first_song(tmp_path, "s", ["anon.mid"], _first_candidate)
+    assert found.outcome == "converted"
+    assert found.facts["melody_signal"] == "picked"
+    assert first_song(tmp_path, "s", ["anon.mid"]).outcome == "no-melody-track"

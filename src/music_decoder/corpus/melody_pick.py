@@ -5,12 +5,14 @@ Each candidate of :func:`~music_decoder.corpus.midi_song.candidates` becomes a r
 JSON and evaluated here with numpy alone (:class:`TreeModel`), gives each row the probability that
 it is the melody. :func:`decision` takes the most probable candidate only when it is sure, clearly
 ahead of the next and not a bass, low or accompaniment-named track; :class:`MelodyPicker` puts the
-three together and :func:`load_picker` reads one from a file.
+three together and :func:`load_picker` reads one from a file. :func:`first_song_picked` is
+:func:`~music_decoder.corpus.midi_song.first_song` with the picker of a file, for worker processes.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import functools
 import json
 import re
 from collections.abc import Mapping, Sequence
@@ -20,7 +22,7 @@ from typing import Any
 import numpy as np
 import pretty_midi
 
-from music_decoder.corpus.midi_song import F64, I64, monophony
+from music_decoder.corpus.midi_song import F64, I64, FirstSong, first_song, monophony
 from music_decoder.errors import MusicDecoderError
 
 FEATURES_VERSION = 1
@@ -277,3 +279,16 @@ def load_picker(path: Path) -> MelodyPicker:
         return MelodyPicker(TreeModel.from_dict(d))
     except MelodyPickError as e:
         raise MelodyPickError(f"{path}: {e}") from e
+
+
+@functools.lru_cache(maxsize=4)
+def _picker_of(path: Path) -> MelodyPicker:
+    """:func:`load_picker` of ``path``, read once per process."""
+    return load_picker(path)
+
+
+def first_song_picked(picker: Path, raw: Path, song_id: str, files: Sequence[str]) -> FirstSong:
+    """:func:`~music_decoder.corpus.midi_song.first_song` with the picker of the model file
+    ``picker``, which each process reads once; a module function, so worker processes can be
+    handed it."""
+    return first_song(raw, song_id, files, _picker_of(picker))

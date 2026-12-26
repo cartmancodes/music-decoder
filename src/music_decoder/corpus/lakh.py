@@ -66,9 +66,11 @@ class Layout:
     # unique_tracks.txt, md5_to_paths.json
     catalogue: Path  # catalogue.jsonl
     songs: Path  # <song_id>.json
+    songs_picked: Path  # <song_id>.json, the melody track picked by a model
     labels: Path  # labels.jsonl
     lookups: Path  # lookups.json
     outcomes: Path  # outcomes.jsonl
+    outcomes_picked: Path  # outcomes-picked.jsonl
     models: Path
     lock: Path  # .lock
 
@@ -80,13 +82,15 @@ def layout(root: Path) -> Layout:
         raw=root / "raw",
         catalogue=root / "catalogue.jsonl",
         songs=root / "songs",
+        songs_picked=root / "songs-picked",
         labels=root / "labels.jsonl",
         lookups=root / "lookups.json",
         outcomes=root / "outcomes.jsonl",
+        outcomes_picked=root / "outcomes-picked.jsonl",
         models=root / "models",
         lock=root / ".lock",
     )
-    for folder in (out.root, out.raw, out.songs, out.models):
+    for folder in (out.root, out.raw, out.songs, out.songs_picked, out.models):
         folder.mkdir(parents=True, exist_ok=True)
     return out
 

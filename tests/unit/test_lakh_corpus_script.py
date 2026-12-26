@@ -64,21 +64,31 @@ def _write_midi(
     tune: int = 0,
     transpose: int = 0,
     notes: list[tuple[int, int, int]] | None = None,
+    line_below: bool = False,
+    late_s: float = 0.0,
 ) -> None:
     """A 4/4 file at 120 bpm: melody ``notes`` (as ``_tune`` gives them), by default tune
-    ``tune``, on a track named ``melody_name`` over piano triads, all ``transpose`` semitones up."""
+    ``tune``, on a track named ``melody_name`` over piano triads, all ``transpose`` semitones up.
+    With ``line_below``, an unnamed track of quarter notes alternating 59 and 61 (mean pitch 60,
+    a second melody candidate below the first); ``late_s`` delays every melody note."""
     path.parent.mkdir(parents=True, exist_ok=True)
     pm = pretty_midi.PrettyMIDI(initial_tempo=_BPM)
     pm.time_signature_changes.append(pretty_midi.TimeSignature(4, 4, 0.0))
     melody = pretty_midi.Instrument(program=0, name=melody_name)
     for onset, length, pitch in _tune(bars, tune) if notes is None else notes:
-        start, end = onset * _EIGHTH, (onset + length) * _EIGHTH
+        start, end = onset * _EIGHTH + late_s, (onset + length) * _EIGHTH + late_s
         melody.notes.append(pretty_midi.Note(90, pitch + transpose, start, end))
     piano = pretty_midi.Instrument(program=0, name="Piano")
     for h in range(bars * 2):
         for p in _TRIADS[h % len(_TRIADS)]:
             piano.notes.append(pretty_midi.Note(70, p + transpose, h * 1.0, h * 1.0 + 1.0))
     pm.instruments.extend([melody, piano])
+    if line_below:
+        line = pretty_midi.Instrument(program=0, name="")
+        for q in range(bars * 4):
+            pitch = (59, 61)[q % 2] + transpose
+            line.notes.append(pretty_midi.Note(70, pitch, q * 2 * _EIGHTH, (q + 1) * 2 * _EIGHTH))
+        pm.instruments.append(line)
     pm.write(str(path))
 
 
@@ -742,3 +752,268 @@ def test_a_resumed_convert_decides_as_an_uninterrupted_one(tmp_path: Path) -> No
     for name in _records(whole):
         path = Path("songs") / f"{name}.json"
         assert (resumed / path).read_bytes() == (whole / path).read_bytes()
+
+
+_STUMP = {"feature": [20, -2, -2], "threshold": [0.5, 0.0, 0.0], "left": [1, -1, -1]}
+_STUMP |= {"right": [2, -1, -1], "value": [0.0, -10.0, 10.0]}
+
+
+def _stump_picker(path: Path) -> Path:
+    """A picker model of one stump on the rank of a track's mean pitch: the highest of two or
+    more candidates is picked, a lone candidate (rank 0) is declined."""
+    model = {"features_version": 1, "init": 0.0, "rate": 1.0, "trees": [_STUMP], "card": {}}
+    path.write_text(json.dumps(model))
+    return path
+
+
+_ANON = Entry("lmd-000000000030", "P", "Anon", ("clean_midi/P/Anon.mid",), 1, "lakh-clean")
+_ANON_UP = Entry("lmd-000000000031", "Q", "Up", ("lmd_matched/q.mid",), 0, "lakh-matched")
+_NAMED: dict[str, Any] = {"melody_name": "Melody", "line_below": False}  # a certain record
+
+
+def _anon_tunes(root: Path, entries: list[Entry], **kw_by_id: dict[str, Any]) -> None:
+    """Each entry's file with an unnamed melody over a lower unnamed line (a melody the stump
+    picks), changed by the ``_write_midi`` keywords given under its song id; then the
+    catalogue of ``entries``."""
+    lay = layout(root)
+    for e in entries:
+        kw = {"melody_name": "", "line_below": True} | kw_by_id.get(e.song_id, {})
+        _write_midi(lay.raw / e.files[0], **kw)
+    write_catalogue(entries, lay.catalogue)
+
+
+def _picked_rows(root: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in (root / "outcomes-picked.jsonl").read_text().splitlines()]
+
+
+def _picked_records(root: Path) -> list[str]:
+    return sorted(p.stem for p in (root / "songs-picked").glob("*.json"))
+
+
+def _convert_picked(root: Path, picker: Path, *argv: str) -> int:
+    return _run("convert-picked", "--root", str(root), "--picker", str(picker), *argv)
+
+
+def test_convert_picked_keeps_a_no_melody_song_apart(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    _anon_tunes(root, [_ANON])
+    assert _run("convert", "--root", str(root)) == 0
+    assert _outcomes(root)[_ANON.song_id]["outcome"] == "no-melody-track"
+    before = (root / "outcomes.jsonl").read_bytes()
+    picker = _stump_picker(tmp_path / "picker.json")
+    capsys.readouterr()
+    assert _convert_picked(root, picker) == 0
+    out = capsys.readouterr().out
+    assert "kept 1 of 1 songs" in out and "other outcomes: none" in out
+    song, extra = song_from_dict(
+        json.loads((root / "songs-picked" / f"{_ANON.song_id}.json").read_text())
+    )
+    assert song.name == _ANON.song_id
+    assert extra == {
+        "source": "lakh-clean",
+        "artist": "P",
+        "title": "Anon",
+        "midi": "clean_midi/P/Anon.mid",
+        "method": "midi",
+        "melody_signal": "picked",
+        "melody_track": "",
+        "identity": "name",
+    }
+    assert _records(root) == []
+    assert (root / "outcomes.jsonl").read_bytes() == before
+    assert _picked_rows(root) == [
+        {"song_id": _ANON.song_id, "outcome": "kept", "file": "clean_midi/P/Anon.mid"}
+    ]
+
+
+def test_convert_picked_leaves_other_outcomes_alone(tmp_path: Path) -> None:
+    ids = [f"lmd-00000000004{i}" for i in range(6)]
+    entries = [Entry(sid, "X", sid, (f"clean_midi/X/{sid}.mid",), 1, "lakh-clean") for sid in ids]
+    root = tmp_path / "root"
+    _anon_tunes(root, entries, **{sid: {"tune": i + 1} for i, sid in enumerate(ids)})
+    latest = ["kept", "short", "meter", "no-melody-track", "short", "no-melody-track"]
+    rows = [
+        {"song_id": sid, "outcome": o, "file": None} for sid, o in zip(ids, latest, strict=True)
+    ]
+    rows[4:4] = [{"song_id": ids[4], "outcome": "no-melody-track", "file": None}]  # then short
+    rows[:0] = [{"song_id": ids[5], "outcome": "short", "file": None}]  # then no-melody-track
+    (root / "outcomes.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert _convert_picked(root, _stump_picker(tmp_path / "picker.json")) == 0
+    assert [r["song_id"] for r in _picked_rows(root)] == [ids[3], ids[5]]
+    assert _picked_records(root) == [ids[3], ids[5]]
+
+
+def test_a_declined_song_is_no_melody_track_again_and_not_retried(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    _anon_tunes(root, [_ANON], **{_ANON.song_id: {"line_below": False}})
+    assert _run("convert", "--root", str(root)) == 0
+    picker = _stump_picker(tmp_path / "picker.json")
+    assert _convert_picked(root, picker) == 0
+    assert _picked_rows(root) == [
+        {"song_id": _ANON.song_id, "outcome": "no-melody-track", "file": "clean_midi/P/Anon.mid"}
+    ]
+    assert _picked_records(root) == []
+    capsys.readouterr()
+    assert _convert_picked(root, picker) == 0
+    assert "kept 0 of 0 songs" in capsys.readouterr().out
+    assert len(_picked_rows(root)) == 1
+
+
+def test_a_picked_copy_of_a_certain_record_is_the_same_tune(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    by_id = {_TUNE.song_id: _NAMED, _ANON_UP.song_id: {"transpose": 3}}
+    _anon_tunes(root, [_TUNE, _ANON_UP], **by_id)
+    assert _run("convert", "--root", str(root)) == 0
+    assert _records(root) == [_TUNE.song_id]
+    assert _outcomes(root)[_ANON_UP.song_id]["outcome"] == "no-melody-track"
+    certain = (root / "songs" / f"{_TUNE.song_id}.json").read_bytes()
+    assert _convert_picked(root, _stump_picker(tmp_path / "picker.json")) == 0
+    assert _picked_rows(root) == [
+        {
+            "song_id": _ANON_UP.song_id,
+            "outcome": "same-tune",
+            "file": "lmd_matched/q.mid",
+            "same_as": _TUNE.song_id,
+        }
+    ]
+    assert _picked_records(root) == []
+    assert (root / "songs" / f"{_TUNE.song_id}.json").read_bytes() == certain
+
+
+def test_two_picked_songs_of_one_tune_keep_the_first_also_after_a_rerun(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    _anon_tunes(root, [_ANON, _ANON_UP], **{_ANON_UP.song_id: {"transpose": 3}})
+    assert _run("convert", "--root", str(root)) == 0
+    picker = _stump_picker(tmp_path / "picker.json")
+    assert _convert_picked(root, picker, "--limit", "1") == 0
+    assert [(r["song_id"], r["outcome"]) for r in _picked_rows(root)] == [(_ANON.song_id, "kept")]
+    assert _convert_picked(root, picker) == 0
+    row = _picked_rows(root)[-1]
+    assert (row["song_id"], row["outcome"], row["same_as"]) == (
+        _ANON_UP.song_id,
+        "same-tune",
+        _ANON.song_id,
+    )
+    assert _picked_records(root) == [_ANON.song_id]
+
+
+def _six_unnamed_songs(root: Path) -> None:
+    """Six songs with no melody track by name: kept, kept from a second file after an
+    unreadable first, a transposed copy of the first (same tune), a lone candidate the picker
+    declines, an unquantised melody, and a full-set song."""
+    raw = layout(root).raw
+    (raw / "clean_midi/B").mkdir(parents=True)
+    (raw / "clean_midi/B/Second.mid").write_bytes(b"not a midi file")
+    _write_midi(raw / "clean_midi/B/Second.1.mid", melody_name="", line_below=True, tune=2)
+    entries = [
+        Entry("lmd-00000000005a", "A", "First", ("clean_midi/A/First.mid",), 1, "lakh-clean"),
+        Entry(
+            "lmd-00000000005b",
+            "B",
+            "Second",
+            ("clean_midi/B/Second.mid", "clean_midi/B/Second.1.mid"),
+            2,
+            "lakh-clean",
+        ),
+        Entry("lmd-00000000005c", "C", "Copy", ("lmd_matched/c.mid",), 0, "lakh-matched"),
+        Entry("lmd-00000000005d", "D", "Lone", ("lmd_matched/d.mid",), 0, "lakh-matched"),
+        Entry("lmd-00000000005e", "E", "Late", ("lmd_matched/e.mid",), 0, "lakh-matched"),
+        Entry("lmf-00000000000f", "", "Full", ("lmd_full/f/f.mid",), 0, "lakh-full"),
+    ]
+    by_id: dict[str, dict[str, Any]] = {
+        "lmd-00000000005a": {"tune": 1},
+        "lmd-00000000005c": {"tune": 1, "transpose": 3},
+        "lmd-00000000005d": {"tune": 3, "line_below": False},
+        "lmd-00000000005e": {"tune": 4, "late_s": 0.05},
+        "lmf-00000000000f": {"tune": 5},
+    }
+    _anon_tunes(root, [e for e in entries if e.song_id in by_id], **by_id)
+    write_catalogue(entries, layout(root).catalogue)
+
+
+def test_convert_picked_two_jobs_equal_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    one, two = tmp_path / "one", tmp_path / "two"
+    picker = _stump_picker(tmp_path / "picker.json")
+    script = _script()
+    monkeypatch.setattr(script, "CHUNK", 1)  # six chunks, so the order spans chunks and workers
+    for root, jobs in ((one, "1"), (two, "2")):
+        _six_unnamed_songs(root)
+        assert script.main(["convert", "--root", str(root)]) == 0
+        argv = ["convert-picked", "--root", str(root), "--picker", str(picker), "--jobs", jobs]
+        assert script.main(argv) == 0
+    rows = (one / "outcomes-picked.jsonl").read_bytes()
+    assert (two / "outcomes-picked.jsonl").read_bytes() == rows
+    outcomes = {r["song_id"]: r["outcome"] for r in map(json.loads, rows.splitlines())}
+    assert outcomes == {
+        "lmd-00000000005a": "kept",
+        "lmd-00000000005b": "kept",
+        "lmd-00000000005c": "same-tune",
+        "lmd-00000000005d": "no-melody-track",
+        "lmd-00000000005e": "unquantised",
+        "lmf-00000000000f": "kept",
+    }
+    names = _picked_records(one)
+    assert names == _picked_records(two) and len(names) == 3
+    for name in names:
+        path = Path("songs-picked") / f"{name}.json"
+        assert (two / path).read_bytes() == (one / path).read_bytes()
+
+
+@pytest.mark.parametrize("content", [None, "not json", '{"features_version": 2}'])
+def test_convert_picked_refuses_a_picker_it_cannot_load(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str | None
+) -> None:
+    root = tmp_path / "root"
+    _anon_tunes(root, [_ANON])
+    assert _run("convert", "--root", str(root)) == 0
+    picker = tmp_path / "picker.json"
+    if content is not None:
+        picker.write_text(content)
+    capsys.readouterr()
+    assert _convert_picked(root, picker) == 1
+    assert str(picker) in capsys.readouterr().err
+    assert not (root / "outcomes-picked.jsonl").exists()
+
+
+def test_convert_picked_holds_the_lock(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = tmp_path / "root"
+    _anon_tunes(root, [_ANON])
+    assert _run("convert", "--root", str(root)) == 0
+    with (root / ".lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert _convert_picked(root, _stump_picker(tmp_path / "picker.json")) == 1
+    assert "another process" in capsys.readouterr().err
+    assert not (root / "outcomes-picked.jsonl").exists()
+
+
+def test_status_counts_picked_records(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = tmp_path / "root"
+    lone = {"lmd-00000000005d": {"line_below": False, "tune": 3}}
+    lone_entry = Entry("lmd-00000000005d", "D", "Lone", ("lmd_matched/d.mid",), 0, "lakh-matched")
+    _anon_tunes(root, [_ANON, lone_entry], **lone)
+    assert _run("convert", "--root", str(root)) == 0
+    assert _convert_picked(root, _stump_picker(tmp_path / "picker.json")) == 0
+    capsys.readouterr()
+    assert _run("status", "--root", str(root)) == 0
+    out = capsys.readouterr().out
+    assert "records: 0\n" in out and "picked records: 1\n" in out
+    assert "picked outcomes:\n  kept: 1\n  no-melody-track: 1\n" in out
+
+
+def test_listen_picked_samples_songs_picked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "root"
+    _anon_tunes(root, [_TUNE, _ANON], **{_TUNE.song_id: _NAMED, _ANON.song_id: {"tune": 1}})
+    assert _run("convert", "--root", str(root)) == 0
+    assert _convert_picked(root, _stump_picker(tmp_path / "picker.json")) == 0
+    assert _records(root) == [_TUNE.song_id] and _picked_records(root) == [_ANON.song_id]
+    _fake_render(monkeypatch)
+    out = tmp_path / "listen"
+    assert _run("listen", "--root", str(root), "--n", "5", "--out", str(out), "--picked") == 0
+    assert [p.name for p in out.glob("*.wav")] == [f"01-{_ANON.song_id}.wav"]
+    assert "P - Anon (from bar" in (out / "index.md").read_text(encoding="utf-8")

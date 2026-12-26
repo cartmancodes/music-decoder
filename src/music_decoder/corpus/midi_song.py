@@ -2,7 +2,8 @@
 
 A file is parsed with ``pretty_midi`` (only parsed: MIDI files are untrusted input), must last at
 least a minute and be 4/4 throughout. The melody is a monophonic pitched track picked by its
-name or, failing that, by the lyric events that fall on its onsets. Its notes are cleaned so the
+name or, failing that, by the lyric events that fall on its onsets, or else by a given picker
+(:class:`~music_decoder.corpus.melody_pick.MelodyPicker`). Its notes are cleaned so the
 grid snapping of :func:`~music_decoder.corpus.extract.extract` keeps every one, and must lie on
 the file's own sixteenth grid. The key comes from the pitch-class profile of every pitched note,
 the chords from the accompaniment's profile in each half bar. All of it goes into the
@@ -16,7 +17,7 @@ from __future__ import annotations
 import dataclasses
 import re
 import warnings
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, Literal
@@ -34,7 +35,10 @@ from music_decoder.errors import MusicDecoderError
 from music_decoder.key import estimate_key
 from music_decoder.types import FLAT_TO_SHARP, VALID_TONICS
 
-MelodySignal = Literal["name", "lyrics"]
+MelodySignal = Literal["name", "lyrics", "picked"]
+Picker = Callable[
+    [pretty_midi.PrettyMIDI, Sequence[pretty_midi.Instrument]], pretty_midi.Instrument | None
+]
 
 MELODY_NAME = re.compile(r"melod|vocal|voice|vox|lead|sing|chant", re.I)
 MIN_NOTES = 30
@@ -95,12 +99,16 @@ def candidates(pm: pretty_midi.PrettyMIDI) -> list[pretty_midi.Instrument]:
     ]
 
 
-def pick_melody(pm: pretty_midi.PrettyMIDI) -> tuple[pretty_midi.Instrument, MelodySignal]:
+def pick_melody(
+    pm: pretty_midi.PrettyMIDI, picker: Picker | None = None
+) -> tuple[pretty_midi.Instrument, MelodySignal]:
     """The melody track and the signal that found it; raises ``MidiRejected("no-melody-track")``.
 
     Of the :func:`candidates`, one whose name matches ``MELODY_NAME`` wins (the one with most
     notes); else, with at least ``MIN_LYRICS`` lyric events, the candidate with the highest share
-    of them within ``LYRIC_WINDOW_S`` of its onsets, if that share is at least ``LYRIC_HIT``.
+    of them within ``LYRIC_WINDOW_S`` of its onsets, if that share is at least ``LYRIC_HIT``;
+    else the track ``picker`` returns for the file and its candidates (signal ``"picked"``), when
+    a picker is given and returns one.
     """
     found = candidates(pm)
     named = [inst for inst in found if MELODY_NAME.search(inst.name or "")]
@@ -115,6 +123,9 @@ def pick_melody(pm: pretty_midi.PrettyMIDI) -> tuple[pretty_midi.Instrument, Mel
         best = int(np.argmax(shares))
         if shares[best] >= LYRIC_HIT:
             return found[best], "lyrics"
+    picked = None if picker is None else picker(pm, found)
+    if picked is not None:
+        return picked, "picked"
     raise MidiRejected("no-melody-track")
 
 
@@ -325,9 +336,10 @@ def _parse(path: Path) -> pretty_midi.PrettyMIDI:
 
 
 def midi_to_song(
-    path: Path, song_id: str, gates: GateConfig = DEFAULT_GATES
+    path: Path, song_id: str, gates: GateConfig = DEFAULT_GATES, picker: Picker | None = None
 ) -> tuple[Song, dict[str, Any]]:
-    """The song of one MIDI file, named ``song_id`` with phrases labelled, and its melody facts.
+    """The song of one MIDI file, named ``song_id`` with phrases labelled, and its melody facts;
+    ``picker`` is asked for the melody track when :func:`pick_melody`'s rules find none.
 
     Raises :class:`MidiRejected` with the first reason that holds: ``unreadable`` (over
     ``MAX_BYTES``, or ``pretty_midi`` fails), ``short``, ``meter``, ``no-melody-track``,
@@ -340,7 +352,7 @@ def midi_to_song(
         raise MidiRejected("short")
     if any(ts.numerator != 4 or ts.denominator != 4 for ts in pm.time_signature_changes):
         raise MidiRejected("meter")
-    melody, signal = pick_melody(pm)
+    melody, signal = pick_melody(pm, picker)
     cleaned = _cleaned(melody, timing)
     if on_grid_share(cleaned[:, 0], beats) < MIN_ON_GRID:
         raise MidiRejected("unquantised")
@@ -366,9 +378,11 @@ class FirstSong:
     facts: dict[str, Any] = dataclasses.field(default_factory=dict)
 
 
-def first_song(raw: Path, song_id: str, files: Sequence[str]) -> FirstSong:
-    """Try the files (paths under ``raw``) in order: the first that converts, else the last
-    one's reason. Never raises for a bad file."""
+def first_song(
+    raw: Path, song_id: str, files: Sequence[str], picker: Picker | None = None
+) -> FirstSong:
+    """Try the files (paths under ``raw``) in order, with ``picker`` for :func:`midi_to_song`:
+    the first that converts, else the last one's reason. Never raises for a bad file."""
     result = FirstSong("missing", None, -1)
     for index, rel in enumerate(files):
         path = raw / rel
@@ -376,7 +390,7 @@ def first_song(raw: Path, song_id: str, files: Sequence[str]) -> FirstSong:
             result = FirstSong("missing", rel, index)
             continue
         try:
-            song, facts = midi_to_song(path, song_id)
+            song, facts = midi_to_song(path, song_id, picker=picker)
         except MidiRejected as e:
             result = FirstSong(e.reason, rel, index)
             continue
