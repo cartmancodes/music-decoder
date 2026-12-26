@@ -2,7 +2,8 @@
 
     python scripts/train_phrase_model.py ~/.music-decoder/datasets/pop909-hsa/POP909 \
         [--out src/music_decoder/compose/data/phrase_model.npz] [--steps 1500] \
-        [--songs SONGS_DIR [--good LABELS_JSONL] [--source-line TEXT] [--licence TEXT]]
+        [--songs SONGS_DIR [--good LABELS_JSONL] [--source-line TEXT] [--licence TEXT]
+         [--train-only DIR]]
 
 ``--songs`` (alias ``--youtube``) adds a corpus's song records to the songs. Half of the
 aimed songs train and half are held out, every other song is split 80/10/10 with the same
@@ -13,6 +14,10 @@ a mode with fewer than 30 aimed held-out windows stops the run before training. 
 ``--source-line`` and ``--licence`` replace the YouTube corpus's source line and licence in
 the metadata; with no ``yt-`` record both are required. Such weights are not redistributed:
 write them outside the package and point ``MUSIC_DECODER_PHRASE_MODEL`` at them.
+``--train-only`` adds the song records of ``DIR`` to the training part only, after the split
+and the pitch range are made without them, so validation, the held-out songs and the surprise
+target are those of a run without it. It needs ``--songs``; describe its songs in
+``--source-line``.
 
 The settings below come from the 2026-11-25 spike (spikes/phrase-model/findings.json):
 the network size with the best validation bits, 1,500 steps, copy-check length 11 and
@@ -64,12 +69,14 @@ def main() -> None:
     )
     ap.add_argument("--source-line", metavar="TEXT", help="the corpus's sources line")
     ap.add_argument("--licence", metavar="TEXT", help="the weights' licence line")
+    ap.add_argument("--train-only", type=Path, metavar="DIR", help="song records that only train")
     args = ap.parse_args()
     if args.songs is None:
         for option, value in (
             ("--good", args.good),
             ("--source-line", args.source_line),
             ("--licence", args.licence),
+            ("--train-only", args.train_only),
         ):
             if value is not None:
                 ap.error(f"{option} needs --songs")
@@ -78,6 +85,9 @@ def main() -> None:
     extra = read_records(args.songs.expanduser()) if args.songs is not None else {}
     if args.songs is not None and not extra:
         ap.error(f"no song records in {args.songs}")
+    train_only = read_records(args.train_only.expanduser()) if args.train_only is not None else None
+    if args.train_only is not None and not train_only:
+        ap.error(f"no song records in {args.train_only}")
     youtube = any(_youtube_song(n) for n in extra)
     if extra and not youtube and (args.source_line is None or args.licence is None):
         ap.error(
@@ -114,6 +124,7 @@ def main() -> None:
             nucleus=NUCLEUS,
             figure_length=FIGURE_LENGTH,
             require_aim=require_aim,
+            train_only=train_only,
         )
     except PhraseModelError as e:
         ap.error(str(e))

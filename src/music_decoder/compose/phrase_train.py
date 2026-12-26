@@ -327,6 +327,7 @@ def build_songs(
     figure_length: int,
     device: str | None = None,
     require_aim: bool = False,
+    train_only: Mapping[str, Song] | None = None,
 ) -> PhraseMeta:
     """Split, measure the pitch range, train, measure, and save the weights file.
 
@@ -334,6 +335,11 @@ def build_songs(
     target comes from the held-out ones (all held-out songs when ``aim`` is None); see
     :func:`_surprise` for a mode with too few. With ``require_aim`` such a mode is instead a
     PhraseModelError, raised before training, and nothing is written.
+
+    ``train_only`` songs join the training part (and the copy-check figures) after the split
+    and the pitch range are made without them, so the vocabulary and the scored validation and
+    held-out passages are those of a run without them. A name in both sets is a
+    PhraseModelError, raised before training.
     """
     import torch
 
@@ -341,9 +347,16 @@ def build_songs(
         raise ValueError("require_aim needs an aim")
     dev = torch.device(device or ("mps" if torch.backends.mps.is_available() else "cpu"))
     songs = {n: s for n, s in songs.items() if s.notes}
+    extra = {n: s for n, s in (train_only or {}).items() if s.notes}
+    if both := sorted(songs.keys() & extra.keys()):
+        raise PhraseModelError(
+            f"{len(both)} songs are in both the corpus and the train-only set (first: {both[0]})"
+        )
     names = sorted(songs)
     parts = split(names, SPLIT_SEED) if aim is None else split_aimed(names, aim, SPLIT_SEED)
     lo, hi = pitch_range(np.concatenate([song_relative_pitches(songs[n]) for n in parts["train"]]))
+    parts["train"] = parts["train"] + sorted(extra)
+    songs = {**songs, **extra}
     vocab = hi - lo + 2
     pieces = {n: _Piece(s, encode_song(s, lo, hi), phrase_starts(s)) for n, s in songs.items()}
     windows = {n: _windows(pieces[n]) for n in parts["heldout"]}

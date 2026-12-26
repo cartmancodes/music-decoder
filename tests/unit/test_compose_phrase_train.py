@@ -520,3 +520,187 @@ def test_build_tune_stats_source_line_reaches_the_sources(tmp_path, monkeypatch)
     sources = json.loads(out.read_text())["meta"]["sources"]
     assert sources[-1] == "Lakh, CC BY 4.0, 2 songs"
     assert ptr.youtube_source(2) not in sources
+
+
+_REAL_BITS, _REAL_SPANS, _REAL_WINDOWS = ptr._bits, ptr._spans, ptr._windows
+
+
+def _untrained(arch, vocab: int, seed: int):
+    """The net :func:`ptr._train` starts from, untrained."""
+    import torch
+
+    from music_decoder.compose.phrase_model import init_arrays, make_net
+
+    net = make_net(arch, vocab, ptr.DROPOUT)
+    net.load_state_dict({k: torch.from_numpy(v) for k, v in init_arrays(arch, vocab, seed).items()})
+    return net
+
+
+def _watched_run(monkeypatch, songs, out: Path, *, aim=None, train_only=None) -> tuple:
+    """build_songs with an untrained net; returns (meta, what it handed on): the train and valid
+    spans given to _train, the held-out spans first given to _bits, the held-out song names
+    (those whose windows are cut) and the names whose spans were cut with overlap (training)."""
+    seen: dict = {"bits": [], "windows": [], "overlap": []}
+
+    def train(arch, train, valid, vocab, steps, seed, device):
+        seen.update(train=train, valid=valid)
+        return _untrained(arch, vocab, seed)
+
+    def bits(net, items, vocab, device):
+        seen["bits"].append(items)
+        return _REAL_BITS(net, items, vocab, device)
+
+    def spans(piece, overlap):
+        if overlap:
+            seen["overlap"].append(piece.song.name)
+        return _REAL_SPANS(piece, overlap)
+
+    def windows(piece):
+        seen["windows"].append(piece.song.name)
+        return _REAL_WINDOWS(piece)
+
+    monkeypatch.setattr(ptr, "_train", train)
+    monkeypatch.setattr(ptr, "_bits", bits)
+    monkeypatch.setattr(ptr, "_spans", spans)
+    monkeypatch.setattr(ptr, "_windows", windows)
+    meta = ptr.build_songs(songs, out, aim=aim, train_only=train_only, **TINY)
+    seen["held"] = seen["bits"][0]
+    return meta, seen
+
+
+def _same(spans) -> list:
+    """Spans in a form == compares."""
+    return [(tok.tobytes(), tuple((k, c[k].tobytes()) for k in sorted(c))) for tok, c in spans]
+
+
+def _corpus(n: int = 20) -> dict[str, Song]:
+    return {f"{i:03d}": _song(f"{i:03d}", minor=False, every=8) for i in range(n)}
+
+
+def _picked(names: list[str], *, every: int = 4, leap: int = 0) -> dict[str, Song]:
+    """Train-only songs: a note every ``every`` sixteenths, every other one ``leap`` semitones
+    up (pitches count from each song's own median, so only a leap within a song is wider)."""
+    out = {}
+    for n in names:
+        s = _song(n, minor=False, every=every)
+        notes = tuple(
+            SongNote(x.onset, x.duration, x.pitch + leap * (i % 2)) for i, x in enumerate(s.notes)
+        )
+        out[n] = Song(s.name, s.keys, s.tempo, s.phrases, notes, s.chords, s.bar_keys)
+    return out
+
+
+def test_train_only_songs_join_the_training_part_only(tmp_path, monkeypatch):
+    corpus = _corpus()
+    extra = _picked([f"pk-{i}" for i in range(5)])
+    silent = _picked(["pk-silent"])["pk-silent"]
+    silent = Song(silent.name, silent.keys, 100, silent.phrases, (), (), silent.bar_keys)
+    meta, without = _watched_run(monkeypatch, corpus, tmp_path / "a.npz")
+    _, with_ = _watched_run(
+        monkeypatch, corpus, tmp_path / "b.npz", train_only={**extra, "pk-silent": silent}
+    )
+    assert _same(with_["valid"]) == _same(without["valid"])
+    assert _same(with_["held"]) == _same(without["held"])
+    grown = [
+        x
+        for n in sorted(extra)
+        for x in _REAL_SPANS(
+            ptr._Piece(
+                extra[n],
+                encode_song(extra[n], meta.pitch_lo, meta.pitch_hi),
+                ptr.phrase_starts(extra[n]),
+            ),
+            overlap=True,
+        )
+    ]
+    assert grown
+    assert _same(with_["train"]) == _same(without["train"]) + _same(grown)
+    assert "pk-silent" not in with_["overlap"]  # a song without notes is dropped
+
+
+def test_train_only_does_not_move_the_surprise_target_songs(tmp_path, monkeypatch):
+    songs = _aim_songs(aimed_bars=BARS, minor_held=False)
+    extra = _picked(["yt-picked", "pk-0"])  # the aim accepts yt-picked
+    a, without = _watched_run(monkeypatch, songs, tmp_path / "a.npz", aim=_is_yt)
+    b, with_ = _watched_run(monkeypatch, songs, tmp_path / "b.npz", aim=_is_yt, train_only=extra)
+    assert with_["windows"] == without["windows"]
+    assert any(_is_yt(n) for n in without["windows"])
+    assert {"yt-picked", "pk-0"} <= set(with_["overlap"])
+    assert not {"yt-picked", "pk-0"} & set(with_["windows"])
+    assert _same(with_["valid"]) == _same(without["valid"])
+    assert (b.surprise, b.aim, b.heldout_bits) == (a.surprise, a.aim, a.heldout_bits)
+
+
+def test_a_name_in_both_sets_stops_before_training(tmp_path, monkeypatch):
+    monkeypatch.setattr(ptr, "_train", _stop)
+    extra = _picked(["011", "003", "pk-0"])
+    with pytest.raises(PhraseModelError) as exc:
+        ptr.build_songs(_corpus(), tmp_path / "m.npz", aim=None, train_only=extra, **TINY)
+    assert str(exc.value) == ("2 songs are in both the corpus and the train-only set (first: 003)")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_train_only_songs_do_not_move_the_pitch_range(tmp_path, monkeypatch):
+    corpus = _corpus()
+    high = _picked([f"pk-{i}" for i in range(5)], every=8, leap=24)
+    a, without = _watched_run(monkeypatch, corpus, tmp_path / "a.npz")
+    b, with_ = _watched_run(monkeypatch, corpus, tmp_path / "b.npz", train_only=high)
+    assert (b.pitch_lo, b.pitch_hi) == (a.pitch_lo, a.pitch_hi)
+    assert _same(with_["valid"]) == _same(without["valid"])
+    assert _same(with_["held"]) == _same(without["held"])
+    # every bar of the leaping songs has an out-of-range note, so none of their spans trains
+    assert _same(with_["train"]) == _same(without["train"])
+
+
+def test_train_only_songs_are_in_the_copy_check_figures(tmp_path, monkeypatch):
+    corpus = _corpus()
+    extra = _picked(["pk-0"], every=4)
+    song = extra["pk-0"]
+    hashes = ptr.figure_hashes(
+        [x.onset for x in song.notes], [x.pitch for x in song.notes], TINY["figure_length"]
+    )
+    _watched_run(monkeypatch, corpus, tmp_path / "a.npz")
+    _watched_run(monkeypatch, corpus, tmp_path / "b.npz", train_only=extra)
+    assert not np.isin(hashes, load_phrase_model(tmp_path / "a.npz").figures).all()
+    assert np.isin(hashes, load_phrase_model(tmp_path / "b.npz").figures).all()
+
+
+def test_script_train_only_needs_songs(tmp_path, monkeypatch, capsys):
+    picked = _records(tmp_path / "picked", ["lmd-p"])
+    script = _script("train_phrase_model")
+    monkeypatch.setattr(script, "build_songs", _stop)
+    argv = ["train_phrase_model", str(MINI), "--out", str(tmp_path / "m.npz")]
+    monkeypatch.setattr("sys.argv", [*argv, "--train-only", str(picked)])
+    with pytest.raises(SystemExit) as exc:
+        script.main()
+    assert exc.value.code == 2 and "--train-only needs --songs" in capsys.readouterr().err
+    assert not (tmp_path / "m.npz").exists()
+
+
+def test_script_train_only_with_no_records_is_refused(tmp_path, monkeypatch, capsys):
+    songs = _records(tmp_path / "songs", ["lmd-a"])
+    empty = tmp_path / "picked"
+    empty.mkdir()
+    script = _script("train_phrase_model")
+    monkeypatch.setattr(script, "build_songs", _stop)
+    argv = ["train_phrase_model", str(MINI), "--songs", str(songs), *_LAKH_META]
+    monkeypatch.setattr(
+        "sys.argv", [*argv, "--out", str(tmp_path / "m.npz"), "--train-only", str(empty)]
+    )
+    with pytest.raises(SystemExit) as exc:
+        script.main()
+    assert exc.value.code == 2 and f"no song records in {empty}" in capsys.readouterr().err
+    assert not (tmp_path / "m.npz").exists()
+
+
+def test_script_train_only_songs_reach_build_songs_apart_from_the_corpus(tmp_path, monkeypatch):
+    songs = _records(tmp_path / "songs", ["lmd-a"])
+    picked = _records(tmp_path / "picked", ["lmd-p", "lmd-q"])
+    seen = _run_trainer(
+        monkeypatch,
+        *("--songs", str(songs), "--out", str(tmp_path / "m.npz"), *_LAKH_META),
+        *("--train-only", str(picked)),
+    )
+    assert sorted(seen["train_only"]) == ["lmd-p", "lmd-q"]
+    assert "lmd-a" in seen["songs"] and not {"lmd-p", "lmd-q"} & set(seen["songs"])
+    assert seen["sources"] == [*ptr.SOURCES, "Lakh, 3 songs"]
