@@ -35,8 +35,12 @@ holds slots `8*b .. 8*b+7`, so 64 slots), `pitch` is a MIDI number. Rules, check
 - slots rise strictly (one voice); only the eighth grid exists, there are no sixteenths or triplets;
 - the last bar holds exactly one note, on its first slot (slot 56): the held cadence note. Use
   `spec.cadence_pitch(previous_pitch)` unless your method has its own view of the ending;
-- at least 8 notes; pitches within MIDI 36..96. Keep pitches within `spec.anchor - 12 .. spec.anchor + 19`,
-  and the whole tune within about an octave and a half, or the judge cannot read it;
+- at least 8 notes; pitches within MIDI 36..96;
+- both judges must be able to read the tune (corrected 2026-12-27, the earlier text gave a looser range):
+  they measure a tune from the tonic at or below the tune's own median pitch
+  (`contract.reading_anchor(spec, pitches)`) and read only -12 .. +17 semitones from it.
+  `contract.readable(spec, pitches)` tells you; `contract.problems` reports it. Staying near
+  `spec.anchor - 5 .. spec.anchor + 14` is always safe;
 - a note sounds until the next onset: there are no rests and no durations in this format.
 
 Write the 400 tunes with `contract.write_tunes(contract.ROOT / "out/<algo>/tunes.jsonl", rows)`, rows

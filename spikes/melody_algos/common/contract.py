@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
+import numpy as np
+
 from music_decoder.compose.harmony import chord_pcs, tonic_pc
 from music_decoder.compose.model import Piece
 from music_decoder.compose.phrase_tokens import QUALITIES, anchor_pitch, chord_code
@@ -25,7 +27,8 @@ REPO = Path(__file__).resolve().parents[3]
 PIECES_FILE = REPO / "scripts/data/blind_round_pieces.json"
 SLOTS_PER_BAR = 8  # eighths
 MIDDLE = 67  # the pitch the piece's anchor sits at or below
-REL_LO, REL_HI = -12, 19  # pitches relative to the anchor that the judge can read
+REL_LO, REL_HI = -12, 19  # pitches relative to the anchor that the training data holds
+READ_LO, READ_HI = -12, 17  # what both judges can read, from the tonic at or below the tune's median
 MIN_NOTES = 8
 TUNES_PER_PIECE = 50
 
@@ -107,7 +110,20 @@ def problems(spec: Spec, tune: Sequence[Sequence[int]]) -> list[str]:
         out.append("the last bar must hold one note on its first slot")
     if pitches and not (36 <= min(pitches) and max(pitches) <= 96):
         out.append("a pitch is outside MIDI 36..96")
+    if pitches and not readable(spec, pitches):
+        out.append("a pitch is outside what the judges read (-12..+17 from the tonic at or below the median)")
     return out
+
+
+def reading_anchor(spec: Spec, pitches: Sequence[int]) -> int:
+    """The pitch the judges measure a tune from: the tonic at or below the tune's median pitch."""
+    return anchor_pitch(spec.tonic_pc, int(np.median([int(p) for p in pitches])))
+
+
+def readable(spec: Spec, pitches: Sequence[int]) -> bool:
+    """Whether both judges can read these pitches (they place every tune by its own median)."""
+    anchor = reading_anchor(spec, pitches)
+    return READ_LO <= min(pitches) - anchor and max(pitches) - anchor <= READ_HI
 
 
 def to_notes(spec: Spec, tune: Sequence[Sequence[int]]) -> list[Note]:
@@ -138,7 +154,8 @@ def read_tunes(path: Path) -> list[dict]:
 
 
 __all__ = [
-    "MIDDLE", "MIN_NOTES", "QUALITIES", "REL_HI", "REL_LO", "ROOT", "SLOTS_PER_BAR",
-    "TUNES_PER_PIECE", "Spec", "from_notes", "pieces", "problems", "read_tunes", "to_notes",
+    "MIDDLE", "MIN_NOTES", "QUALITIES", "READ_HI", "READ_LO", "REL_HI", "REL_LO", "ROOT", "SLOTS_PER_BAR",
+    "TUNES_PER_PIECE", "Spec", "from_notes", "pieces", "problems", "read_tunes", "readable",
+    "reading_anchor", "to_notes",
     "write_tunes",
 ]  # fmt: skip
