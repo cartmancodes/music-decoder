@@ -2,6 +2,7 @@
 
     python spikes/melody_algos/common/evaluate.py reference      # held-out real passages
     python spikes/melody_algos/common/evaluate.py score ALGO     # ROOT/out/ALGO/tunes.jsonl
+    python spikes/melody_algos/common/evaluate.py table          # every scored algorithm, ranked
 
 Judges. ``new``: the phrase model trained on the larger corpus (``phrase_model_picked.npz``)
 with the larger corpus's feature bands (``tune_stats_full.json``). ``v8``: the shipped phrase
@@ -172,6 +173,124 @@ def reference() -> Path:
     return out
 
 
+RATING_SCALE = 10.0
+DUPLICATE_SHARE = 0.5
+OVERLAP_BINS = 20
+
+
+def rating(row: dict) -> float:
+    """A tune's rating, 0 to 10: ``10 * exp(-(d_new + d_v8) / 2)``, and 0 for a tune that
+    breaks the contract, that either judge cannot read, or that copies an 11-note run."""
+    if not row.get("ok", True) or row.get("copied") or row.get("d_new") is None or row.get("d_v8") is None:
+        return 0.0
+    return RATING_SCALE * float(np.exp(-(row["d_new"] + row["d_v8"]) / 2))
+
+
+def mark_duplicates(rows: list[dict]) -> None:
+    """Set ``duplicate`` on a tune that shares at least half of its 7-note runs (of the smaller
+    set) with an earlier tune of the same piece; such a tune's rating counts as 0."""
+    seen: dict[int, list[set[int]]] = {}
+    for row in sorted(rows, key=lambda r: (r["piece"], r["k"])):
+        mine = set(row.get("figs") or [])
+        earlier = seen.setdefault(row["piece"], [])
+        row["duplicate"] = bool(mine) and any(
+            len(mine & other) >= DUPLICATE_SHARE * min(len(mine), len(other)) for other in earlier if other
+        )
+        earlier.append(mine)
+
+
+def overlap(a, b) -> float:
+    """Overlapped area of two samples' histograms (shared bins over their joint range), 0..1."""
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+    lo, hi = min(a.min(), b.min()), max(a.max(), b.max())
+    if hi <= lo:
+        return 1.0
+    ha, _ = np.histogram(a, bins=OVERLAP_BINS, range=(lo, hi))
+    hb, _ = np.histogram(b, bins=OVERLAP_BINS, range=(lo, hi))
+    return float(np.minimum(ha / ha.sum(), hb / hb.sum()).sum())
+
+
+def feature_match(rows: list[dict], ref: list[dict]) -> float:
+    """Mean overlapped area, over the judge's features and ``S_new``, between the valid tunes
+    and the real passages of the same mode; the two modes weigh the same."""
+    specs = {s.index: s for s in contract.pieces()}
+    per_mode = []
+    for mode in ("major", "minor"):
+        mine = [r for r in rows if r.get("ok") and r.get("S_new") is not None and specs[r["piece"]].mode == mode]
+        real = [r for r in ref if r["mode"] == mode]
+        if not mine or not real:
+            continue
+        names = sorted(set(real[0]["features"]) & set(mine[0]["features"]))
+        areas = [overlap([r["S_new"] for r in mine], [r["S_new"] for r in real])]
+        for name in names:
+            a = [r["features"][name] for r in mine if name in r["features"]]
+            b = [r["features"][name] for r in real if name in r["features"]]
+            if a and b:
+                areas.append(overlap(a, b))
+        per_mode.append(float(np.mean(areas)))
+    return float(np.mean(per_mode)) if per_mode else 0.0
+
+
+def algo_summary(algo: str, ref: list[dict]) -> dict:
+    rows = [json.loads(line) for line in (ROOT / "out" / algo / "scores.jsonl").open()]
+    mark_duplicates(rows)
+    ratings = np.array([0.0 if r["duplicate"] else rating(r) for r in rows])
+    valid = [r for r in rows if r.get("ok") and r.get("d_new") is not None and r.get("d_v8") is not None]
+    best = {}
+    for r, x in zip(rows, ratings, strict=True):
+        if x > best.get(r["piece"], (0.0, None))[0]:
+            best[r["piece"]] = (float(x), r["k"])
+    top = sorted(((x, piece, k) for piece, (x, k) in best.items()), reverse=True)[:5]
+    return {
+        "algo": algo,
+        "tunes": len(rows),
+        "score": float(ratings.mean()),
+        "valid": len(valid) / max(len(rows), 1),
+        "copied": float(np.mean([bool(r.get("copied")) for r in rows])),
+        "duplicate": float(np.mean([r["duplicate"] for r in rows])),
+        "d_new": float(np.median([r["d_new"] for r in valid])) if valid else None,
+        "d_v8": float(np.median([r["d_v8"] for r in valid])) if valid else None,
+        "feature_match": feature_match(rows, ref),
+        "top5": [{"rating": round(x, 2), "piece": piece, "k": k} for x, piece, k in top],
+    }
+
+
+def reference_summary(ref: list[dict]) -> dict:
+    """The same numbers for the held-out real passages (no duplicate rule: they are different
+    songs), the feature match being that of two random halves."""
+    ratings = np.array([rating(r) for r in ref])
+    order = np.random.default_rng(0).permutation(len(ref))
+    half = [dict(ref[i], ok=True, piece=0 if ref[i]["mode"] == "major" else 4) for i in order[: len(ref) // 2]]
+    return {
+        "algo": "real held-out passages",
+        "tunes": len(ref),
+        "score": float(ratings.mean()),
+        "valid": 1.0,
+        "copied": float(np.mean([r["copied"] for r in ref])),
+        "duplicate": 0.0,
+        "d_new": float(np.median([r["d_new"] for r in ref])),
+        "d_v8": float(np.median([r["d_v8"] for r in ref])),
+        "feature_match": feature_match(half, [ref[i] for i in order[len(ref) // 2 :]]),
+        "top5": [],
+    }
+
+
+def table() -> list[dict]:
+    """Every algorithm with a ``scores.jsonl``, best score first, the real passages on top."""
+    ref = [json.loads(line) for line in (ROOT / "reference.jsonl").open()]
+    algos = sorted(p.parent.name for p in (ROOT / "out").glob("*/scores.jsonl"))
+    rows = sorted((algo_summary(a, ref) for a in algos), key=lambda r: (-r["score"], -r["feature_match"]))
+    rows.insert(0, reference_summary(ref))
+    (ROOT / "table.json").write_text(json.dumps(rows, indent=1))
+    print(f"{'algorithm':28s} score valid copied dupl  d_new  d_v8 feat")
+    for r in rows:
+        print(
+            f"{r['algo']:28s} {r['score']:5.2f} {r['valid']:5.0%} {r['copied']:6.1%} {r['duplicate']:4.0%} "
+            f"{r['d_new']:6.2f} {r['d_v8']:5.2f} {r['feature_match']:.2f}"
+        )
+    return rows
+
+
 def _summary(path: Path) -> None:
     rows = [json.loads(line) for line in path.open()]
     ok = [r for r in rows if r.get("ok", True)]
@@ -189,5 +308,7 @@ if __name__ == "__main__":
         _summary(reference())
     elif len(sys.argv) == 3 and sys.argv[1] == "score":
         _summary(score_algo(sys.argv[2]))
+    elif sys.argv[1:] == ["table"]:
+        table()
     else:
         raise SystemExit(__doc__)
