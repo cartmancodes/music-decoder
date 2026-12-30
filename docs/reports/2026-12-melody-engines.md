@@ -3,18 +3,9 @@
 Design: `docs/superpowers/specs/2026-12-29-melody-engines-design.md` (sections 7.3 and 7.4). Script:
 `spikes/melody_algos/engine_port_check.py`. Branch `feat/melody-engines`, run of 2026-12-30.
 
-## Result
+## Terms
 
-The port check passed: under the research conditions the three new melody engines, `imitation`,
-`diffusion` and `rhythm-pitch`, each rate within 0.08 of their research proofs of concept, and the pass
-line was 0.30. Limited to the pitches a guitar hand can reach in standard tuning, their rating did not
-fall but rose, by about 0.2 to 0.4 once the copied tunes that the copy guard replaces are allowed for;
-this run does not show why. A higher rating here is not evidence that the guitar-limited melodies are
-better, only that the limit did not push their surprise away from that of typical real tunes. The copy
-guard made 13 redraws for `diffusion` and 27 for `rhythm-pitch` over 400 melodies each, and none for
-`imitation`.
-
-Terms used below:
+Terms used in this report:
 
 - **Rating**: the research round's score of one tune, 0 to 10, from two judges (the project's two phrase
   models). For each judge, `d` is how far the tune's surprise per bar lies from that of a typical real
@@ -33,6 +24,23 @@ Terms used below:
   longer copies. A melody drawn again twice counts as two redraws.
 - **Phrase pick**: the composer's way of choosing one melody among its candidates (200 by default) with
   the project's phrase model.
+- **Seed passage** and **seed song**: the real training passage whose structure (rhythm, step
+  directions, repeated bars) an `imitation` melody takes, and the song it comes from.
+- **Realisation**: one drawing of new pitches over a seed passage's structure by `imitation`; a seed
+  passage none of whose tries fits is dropped for another.
+
+## Result
+
+The port check passed: under the research conditions the three new melody engines, `imitation`,
+`diffusion` and `rhythm-pitch`, each rate within 0.08 of their research proofs of concept, and the pass
+line was 0.30. Limited to the pitches a guitar hand can reach in standard tuning, their rating did not
+fall but rose, by about 0.2 to 0.4 once the copied tunes that the copy guard replaces are allowed for;
+this run does not show why. A higher rating here is not evidence that the guitar-limited melodies are
+better, only that the limit did not push their surprise away from that of typical real tunes. The copy
+guard made 13 redraws for `diffusion` and 27 for `rhythm-pitch` over 400 melodies each, and none for
+`imitation`. About half of `imitation`'s candidates (48% of 400) repeat six or more consecutive notes
+of their seed song's melody, transposed, while passing the 11-note copy check (see "What the numbers do
+not show").
 
 ## Research conditions: did the engines survive the port?
 
@@ -108,7 +116,10 @@ from the surprise of typical real tunes.
 - **Scoring.** Each melody becomes a research tune (eighth-note slots and pitches) and is scored by the
   research harness (`spikes/melody_algos/common/evaluate.py`) with the same judges, duplicate rule and
   rating as the research round. The numbers are in
-  `~/.music-decoder/research/melody-algos/out/engine_check_research.json` and `engine_check_guitar.json`.
+  `~/.music-decoder/research/melody-algos/out/engine_check_research.json`, `engine_check_guitar.json`
+  and `engine_check_overlap.json`; these files are not kept with the repository.
+- **Overlap with the seed song** (`engine_port_check.py overlap`). The conditions and the figures are in
+  the `imitation` item under "What the numbers do not show".
 - **Exactness checks made while porting.** With nothing masked, `diffusion`'s sampler and both of
   `rhythm-pitch`'s samplers gave the same tokens as the research samplers on the same inputs, and
   `imitation`'s realisations were identical to research in 800 cases.
@@ -122,15 +133,13 @@ Seconds to write 200 candidates, the engine alone with its weights loaded:
 | Engine | Seconds per 200 candidates |
 |---|---|
 | `imitation` | 0.48 |
-| `diffusion` | 4.8 (G major, 76 bpm, 27 copy redraws) |
+| `diffusion` | 4.8 (G major, 76 bpm; 27 rows drawn again for having fewer than 8 notes) |
 | `rhythm-pitch` | 2.6 (G major), 3.3 (E minor) |
 
 One whole compose from the command line with 200 candidates: `imitation` 2.83 s, `diffusion` 5.81 s,
 `rhythm-pitch` 4.90 s.
 
-`imitation` takes a real training passage, its seed passage, keeps its structure and draws new pitches
-over it; each such drawing is a realisation, and a seed passage none of whose tries fits is dropped for
-another. Per 200 candidates it dropped 5 to 9 seed passages and its copy check rejected 68 to 89
+Per 200 candidates `imitation` dropped 5 to 9 seed passages and its copy check rejected 68 to 89
 realisations. Its library holds 37,497 passages, each as rhythm, step directions and chord-change places
 only: no pitch and no chord.
 
@@ -142,8 +151,8 @@ Data files shipped under `src/music_decoder/compose/data/engines/`:
 | `copy_runs.npz` | 6,587,429 |
 | `diffusion.npz` | 3,006,687 |
 | `rhythm_pitch.npz` | 7,507,080 |
-| `imitation.npz` | 654,069 |
-| together | 17,756,047 (17.8 MB) |
+| `imitation.npz` | 601,512 |
+| together | 17,703,490 (17.7 MB) |
 
 ## What the numbers do not show
 
@@ -154,16 +163,34 @@ Data files shipped under `src/music_decoder/compose/data/engines/`:
 - **The rating favours sparse tunes.** Most generated tunes are more surprising than the target, so a tune
   with fewer notes lands closer to it. `diffusion` writes the sparsest tunes (23 notes per tune against
   about 28 for the other two), which flatters it against them.
-- **`imitation` reuses a real song's rhythm bar for bar.** It keeps no 11-note run of any training song,
-  but every melody it writes carries the rhythm, the step directions and the repeated bars of one real
-  passage.
+- **`imitation` reuses a real song's rhythm bar for bar, and often a stretch of its melody.** It keeps
+  no 11-note run of any training song, but every melody it writes carries the rhythm, the step
+  directions and the repeated bars of one real passage, and its new pitches often retrace the seed
+  song's own steps. Measured on 400 candidates over the guitar conditions' request (the eight pieces,
+  one `write` of the 50 seeds per piece, the bare engine, which gives the same melodies here as the
+  guarded one because the guard made no redraw for `imitation`; candidates before the phrase pick).
+  Each was compared with its own seed song and, as a baseline, with the next candidate's seed song of
+  the same piece. A run counts when its pitch steps and onset gaps (in sixteenths) equal those of a run
+  of the song, so a transposed run counts:
+
+  | Longest run of consecutive notes matching the song | Own seed song | Another candidate's seed song |
+  |---|---|---|
+  | Median | 5 notes | 3 notes |
+  | Maximum | 10 notes | 9 notes |
+  | 6 notes or more | 193 (48%) | 9 (2.2%) |
+  | 8 notes or more | 93 (23%) | 1 (0.2%) |
+  | 10 notes (the most the 11-note copy check lets through) | 30 (7.5%) | 0 |
+  | Onset gaps alone: median (minimum) | 27 notes (15) | 7 notes (2) |
+
 - **These are unpicked melodies.** The composer draws 200 candidates and keeps one; these numbers are for
   all candidates, not for the one kept.
 
 ## Decisions that stay the owner's
 
 - **`imitation` and selling.** It reuses a real song's rhythm bar for bar and ships a library of those
-  rhythms. It is marked experimental; whether music made with it is sold is the owner's call.
+  rhythms. About half of its candidates (48%) repeat six or more consecutive notes of their seed song's
+  melody, transposed, though none repeats 11. It is marked experimental; whether music made with it is
+  sold is the owner's call.
 - **The models' training data.** The three models and the copy table come from POP909 and the Lakh MIDI
   songs, the same data as the new picker that waits for the blind round. They ship in the package only if
   this branch is merged.

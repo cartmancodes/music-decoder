@@ -92,7 +92,9 @@ that learned from real melodies, each for pieces exactly 8 bars long:
 
 - `imitation` takes the rhythm, the up-and-down of the moves and the
   repeated bars of a real passage whose chords change in the same or nearly
-  the same places, and writes new pitches onto them.
+  the same places, and writes new pitches onto them, though about half of
+  its melodies still retrace six or more notes in a row of that song's tune,
+  moved up or down (see [the engines report](reports/2026-12-melody-engines.md)).
 - `diffusion` fills the eight bars with a small network that writes one
   eighth-note slot at a time, in a random order.
 - `rhythm-pitch` writes the rhythm with one small network, then the pitches
@@ -406,9 +408,9 @@ You give the tool a scale, a chord progression, and a few options
    new seed, up to 16 times. `imitation` also checks its own drafts the
    same way before handing them over.
 
-   The three engines' data ship with the tool, 17.8 MB in all: the
+   The three engines' data ship with the tool, 17.7 MB in all: the
    networks of `diffusion` (3.0 MB) and `rhythm-pitch` (7.5 MB), the
-   `imitation` count tables and rhythm library (0.7 MB; rhythms, up-and-down
+   `imitation` count tables and rhythm library (0.6 MB; rhythms, up-and-down
    moves and chord-change places of real passages, no pitch and no chord of
    any of them), the copy check's table (6.6 MB) and the frame's note
    histogram (under 1 kB).

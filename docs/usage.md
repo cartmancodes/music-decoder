@@ -317,7 +317,9 @@ music-decoder compose --scale TONIC:MODE --progression "CHORDS..."
   - `imitation` (experimental, 8-bar pieces only) keeps the rhythm, the up
     and down of the moves and the repeated bars of a real passage whose
     chords change in the same or nearly the same places, and writes new
-    pitches onto them.
+    pitches onto them; about half of its melodies still retrace six or more
+    notes in a row of that song's tune, transposed (see
+    [the engines report](reports/2026-12-melody-engines.md)).
   - `diffusion` (experimental, 8-bar pieces only) fills the eight bars with
     a small network that writes one eighth-note slot at a time, in a random
     order.
@@ -326,14 +328,14 @@ music-decoder compose --scale TONIC:MODE --progression "CHORDS..."
     rhythm.
 
   The three experimental engines write 8-bar pieces only (for example 4
-  chords with `--bars 2`, or 8 chords with `--bars 1`): any other length is refused with
-  an error, and so is `--melody-model`. A melody they write that repeats an
-  11-note run of a song they learned from is drawn again. The networks of
-  `diffusion` and `rhythm-pitch` run on the CPU; an engine's data loads on
-  the first compose that uses it. `strum` and `arpeggio` always use the
-  rules engine and ignore the option without a message. Every engine works
-  together with `--candidates` and `--rank-audio`; `tune` and `rules` also
-  with `--melody-model amt`.
+  chords with `--bars 2`, or 8 chords with `--bars 1`): any other length is
+  refused with an error, and so is `--melody-model`. A melody they write that
+  repeats an 11-note run of a song they learned from is drawn again. The
+  networks of `diffusion` and `rhythm-pitch` run on the CPU; an engine's data
+  loads on the first compose that uses it. `strum` and `arpeggio` always use
+  the rules engine and ignore the option without a message. Every engine
+  works together with `--candidates` and `--rank-audio`; `tune` and `rules`
+  also with `--melody-model amt`.
 - `--melody-pick bands | phrase` — `fingerstyle` with any engine but
   `rules`. How the best candidate is chosen. `phrase` (the default since composer
   version 8) keeps the one a small model trained on real pop melodies finds

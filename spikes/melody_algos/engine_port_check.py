@@ -2,6 +2,7 @@
 
     python spikes/melody_algos/engine_port_check.py research   # bare engines, research conditions
     python spikes/melody_algos/engine_port_check.py guitar     # guarded engines, standard tuning
+    python spikes/melody_algos/engine_port_check.py overlap    # imitation against its seed songs
 
 Each of the three engines writes 50 melodies on each of the eight test pieces (seeds
 ``spec.seed * 1000 + k``), scored as the research tunes were. ``research``: every bar may sound
@@ -14,6 +15,13 @@ distance; the mean rating (0 for a duplicate) is over the readable tunes. The re
 those of ``ROOT/table.json``; PASS when the port's mean is within 0.30 of it. Also over the
 readable tunes: the mean without the copied tunes, and per tune its pitch span (highest minus
 lowest) and mean step (mean absolute interval), in semitones.
+
+``overlap``: the bare ``imitation`` engine over the guitar request, one ``write`` of the 50
+seeds per piece. Each melody is compared with its own seed song (``last_seed_songs[i]``, that
+line of ``ROOT/data/songs_train.jsonl``) and, as a baseline, with the next melody's seed song
+of the same piece (cyclically): the longest run of consecutive notes whose pitch steps and onset
+gaps (sixteenths) both equal a run of the song, so a transposed run counts, and the longest
+whose onset gaps alone do. Writes ``ROOT/out/engine_check_overlap.json``.
 """
 
 from __future__ import annotations
@@ -158,10 +166,110 @@ def guitar() -> None:
     report("guitar", out, "redraws")
 
 
+def longest_shared_run(a: np.ndarray, b: np.ndarray) -> int:
+    """Notes in the longest run whose moves ``a`` [n, k] (one row per move into the next
+    note) equal consecutive moves of ``b`` [m, k]: the longest common substring, plus one."""
+    eq = (a[:, None, :] == b[None, :, :]).all(-1)
+    best, prev = 0, np.zeros(len(b) + 1, dtype=np.int64)
+    for row in eq:
+        cur = np.zeros_like(prev)
+        cur[1:] = np.where(row, prev[:-1] + 1, 0)
+        best, prev = max(best, int(cur.max())), cur
+    return best + 1
+
+
+def moves(onsets16, pitches) -> np.ndarray:
+    """[n - 1, 2]: the pitch step and onset gap into each note after the first."""
+    return np.stack([np.diff(np.asarray(pitches)), np.diff(np.asarray(onsets16))], axis=1)
+
+
+def overlap() -> None:
+    from music_decoder.compose.engines.imitation import ImitationEngine
+
+    class Counted(ImitationEngine):
+        """The engine, counting the rows of each ``_draw``."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.draws: list[int] = []
+
+        def _draw(self, grid, rngs):
+            self.draws.append(len(rngs))
+            return super()._draw(grid, rngs)
+
+    songs = []
+    with (ROOT / "data" / "songs_train.jsonl").open() as fh:
+        for line in fh:
+            notes = json.loads(line)["notes"]
+            songs.append(moves([n[0] for n in notes], [n[2] for n in notes]))
+    rows = []
+    for spec in contract.pieces():
+        engine = Counted()
+        request = guitar_request(spec)
+        engine.check(request)
+        seeds = [spec.seed * 1000 + k for k in range(TUNES_PER_PIECE)]
+        melodies = engine.write(request, seeds)
+        seed_songs = list(engine.last_seed_songs)
+        # one _draw of every seed: last_seed_songs[i] is melody i's seed song
+        assert engine.draws == [len(seeds)], engine.draws
+        assert len(seed_songs) == len(melodies) == len(seeds)
+        tempo = spec.piece.tempo_bpm
+        for k, melody in enumerate(melodies):
+            mine = moves([round(n.start_s * tempo / 15) for n in melody], [n.pitch for n in melody])
+            own, other = songs[seed_songs[k]], songs[seed_songs[(k + 1) % len(melodies)]]
+            rows.append(
+                {
+                    "piece": spec.index,
+                    "k": k,
+                    "notes": len(melody),
+                    "seed_song": seed_songs[k],
+                    "melodic": longest_shared_run(mine, own),
+                    "rhythm": longest_shared_run(mine[:, 1:], own[:, 1:]),
+                    "baseline_song": seed_songs[(k + 1) % len(melodies)],
+                    "baseline_melodic": longest_shared_run(mine, other),
+                    "baseline_rhythm": longest_shared_run(mine[:, 1:], other[:, 1:]),
+                }
+            )
+
+    def stats(key: str) -> dict:
+        x = np.array([r[key] for r in rows])
+        return {
+            "median": float(np.median(x)),
+            "max": int(x.max()),
+            "min": int(x.min()),
+            "share_6": float((x >= 6).mean()),
+            "share_8": float((x >= 8).mean()),
+            "share_10": float((x == 10).mean()),
+            "share_11": float((x >= 11).mean()),
+        }
+
+    keys = ("melodic", "baseline_melodic", "rhythm", "baseline_rhythm")
+    summary = {"melodies": len(rows), **{key: stats(key) for key in keys}}
+    out = {"summary": summary, "rows": rows}
+    (ROOT / "out" / "engine_check_overlap.json").write_text(json.dumps(out, indent=1) + "\n")
+    print(f"overlap mode, imitation, {len(rows)} melodies (guitar request, bare engine)")
+    print(f"{'longest run (notes)':28s} median  min  max  >=6    >=8    ==10   >=11")
+    labels = {
+        "melodic": "steps+gaps, own seed song",
+        "baseline_melodic": "steps+gaps, another's song",
+        "rhythm": "gaps only, own seed song",
+        "baseline_rhythm": "gaps only, another's song",
+    }
+    for key in keys:
+        st = summary[key]
+        print(
+            f"{labels[key]:28s} {st['median']:6.1f} {st['min']:4d} {st['max']:4d}"
+            f" {st['share_6']:6.1%} {st['share_8']:6.1%} {st['share_10']:6.1%}"
+            f" {st['share_11']:6.1%}"
+        )
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["research"]:
         research()
     elif sys.argv[1:] == ["guitar"]:
         guitar()
+    elif sys.argv[1:] == ["overlap"]:
+        overlap()
     else:
         raise SystemExit(__doc__)

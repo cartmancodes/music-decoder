@@ -1458,11 +1458,13 @@ experimental engines draw each row from its own seed's generator, but
 `diffusion` and `rhythm-pitch` pass the rows of a call through their
 networks as one batch, and with `imitation` the rows of one `write` share a
 pool of seed songs (each row takes its song from what the earlier rows
-left), so a seed's melody also depends on the other seeds of the call. Rows
-drawn again, by the frame or by the copy guard, are written by a further
-call with only those seeds. A candidate is rebuilt by repeating the whole
-call, never by writing its seed alone. `_ranked_candidates` calls `check` once, `write` once with every
-candidate seed, then `_arrange_around` per melody. The tune and rules engines
+left), so a seed's melody also depends on the other seeds of the call. The
+frame draws an incomplete row again with a further `_draw` over only those
+rows' generators; the copy guard draws a copying melody again with a further
+`write` over seeds derived from the copying ones. A candidate is rebuilt by
+repeating the whole call, never by writing its seed alone.
+`_ranked_candidates` calls `check` once, `write` once with every candidate
+seed, then `_arrange_around` per melody. The tune and rules engines
 ([engines/classic.py](../src/music_decoder/compose/engines/classic.py)) call
 `generate_tune` and `generate_melody` once per seed with the arguments the
 composer has always passed, so their seeds give the same music.
@@ -1492,32 +1494,38 @@ its first `write`.
 
 **The frame** ([engines/grid.py](../src/music_decoder/compose/engines/grid.py)).
 `GridEngine` is the base of the three experimental engines and does every
-step but the draw. `check` refuses a piece that is not exactly 8 bars with
-an `InvalidProgressionError` naming the engine and the bar count. `write`
-builds a `Grid`: 64 eighth slots, 32 pitches from 12 below to 19 above an
-anchor (the tonic in the octave whose reachable pitches cover the largest
-share of the training passages' notes), each slot's chord root and quality,
-the mode, the tempo, and a mask of the pitches each slot may sound (the bar's
-reachable pitches inside the 32; in slot 56, the held last note, only those
-of the cadence pitch class). A bar with no allowed pitch is a
+step but the draw. `check`, which `write` also runs first, refuses a piece
+that is not exactly 8 bars with an `InvalidProgressionError` naming the
+engine and the bar count. `write` builds a `Grid`: 64 eighth slots, 32
+pitches from 12 below to 19 above an anchor (the tonic in the octave whose
+reachable pitches cover the largest share of the training passages' notes),
+each slot's chord root and quality, the mode, the tempo, and a mask of the
+pitches each slot may sound (the bar's reachable pitches inside the 32; in
+slot 56, the held last note, only those of the cadence pitch class). A bar
+with no allowed pitch, or a last bar with no allowed cadence pitch, is a
 `CompositionError` that names it. The subclass's `_draw` fills one row per
 seed, each from its own `numpy` generator; a row with fewer than 8 onsets or
 without the held last note is drawn again from the same generator, up to 12
-draws in all. Every onset is checked against the mask, and the rows become notes by
-`tune.py`'s rule (a note lasts until the next onset or the bar line). Torch
-runs in float32, in `eval()` mode, on at most 4 threads while an engine
-draws (`limited_threads`, restored afterwards).
+draws in all. Every onset is checked against the mask, and the rows become
+notes by `tune.py`'s rule (a note lasts until the next onset or the bar
+line). Torch runs in float32, in `eval()` mode, on at most 4 threads while
+an engine draws (`limited_threads`, restored afterwards). Each data file is
+read by `engines/data.py`'s `read_npz`, which names the path when the file
+is missing or unreadable.
 
 - `imitation` ([engines/imitation.py](../src/music_decoder/compose/engines/imitation.py))
   takes a training passage of the piece's mode whose chords change in the
   same or nearly the same places (the pool widens to the nearest misses
-  until at least 60 songs have a passage) and keeps only its structure (onset slots of the seven sung
-  bars, the direction of every move, which bars repeat an earlier bar's
-  rhythm and contour), then draws the pitches exactly from a product of
-  count tables limited to the mask. It checks each realisation against the
-  copy table itself: a passage gets up to 8 realisations, and after 8
-  failures the row moves on to another passage, up to 50 passages per row
-  before the engine raises a `CompositionError`.
+  until at least 60 songs have a passage) and keeps only its structure
+  (onset slots of the seven sung bars, the direction of every move, which
+  bars repeat an earlier bar's rhythm and contour), then draws the pitches
+  exactly from a product of count tables limited to the mask; about half of
+  its melodies still retrace six or more consecutive notes of the passage's
+  song, transposed (see [the engines report](reports/2026-12-melody-engines.md)).
+  It checks each realisation against the copy table itself: a passage gets
+  up to 8 realisations, and after 8 failures the row moves on to another
+  passage, up to 50 passages per row before the engine raises a
+  `CompositionError`.
 - `diffusion` ([engines/diffusion.py](../src/music_decoder/compose/engines/diffusion.py))
   is masked (absorbing-state) diffusion: a bidirectional transformer writes
   one slot per step in a random order at temperature 0.95; the mask limits
@@ -1537,7 +1545,7 @@ table holds a 32-bit key of every 11-note run of the training songs, so a
 false match (rare) only costs a redraw.
 
 **Data files** (under [compose/data/engines/](../src/music_decoder/compose/data/engines/),
-`.npz` read with `allow_pickle=False`, 17.8 MB in all; rebuilt by
+`.npz` read with `allow_pickle=False`, 17.7 MB in all; rebuilt by
 `scripts/build_engine_data.py`, the only code that reads
 `~/.music-decoder/research/`):
 
@@ -1547,7 +1555,7 @@ false match (rare) only costs a redraw.
 | `copy_runs.npz` | 6,587,429 | the multipliers and the sorted distinct 32-bit keys of every 11-note run of the training songs |
 | `diffusion.npz` | 3,006,687 | the diffusion network's float32 weights and a JSON entry of its size, tempo edges and temperature |
 | `rhythm_pitch.npz` | 7,507,080 | the rhythm and pitch networks' float32 weights and a JSON entry of their sizes, tempo edges and slot cap |
-| `imitation.npz` | 654,069 | the count tables and the structure library: per training passage its mode, song, onsets, move directions and chord-change places; no pitch and no chord of any passage |
+| `imitation.npz` | 601,512 | the count tables and the structure library: per training passage its mode, song, onsets, move directions and chord-change places; no pitch and no chord of any passage |
 
 ### 5.4 ASCII tab for the composition
 
@@ -1793,7 +1801,8 @@ five subcommands:
   - `--seed INT` (optional).
   - `--tuning ...` (same set as `analyze`).
   - `--sound soundfont | plucked` (default `soundfont`).
-  - `--candidates INT` (default `12`; fingerstyle only).
+  - `--candidates INT` (default `200` with the phrase pick, else `12`;
+    fingerstyle only).
   - `--rank-audio` (fingerstyle only; needs the `ml` extra and weights).
   - `--melody-model none | amt` (default `none`; fingerstyle only; needs the
     `ml` extra and weights).
@@ -1802,6 +1811,9 @@ five subcommands:
     a message; the last three are experimental, 8-bar pieces only, and
     refuse `--melody-model`). The help of `--melody-engine`, `--melody-pick`
     and `--melody-model` is built from the engines' traits (§5.3.4).
+  - `--melody-pick bands | phrase` (default `phrase`, or `bands` with
+    `--melody-engine rules`; fingerstyle only; `phrase` with `rules` is
+    refused).
   - `--out DIR` (required).
   - `--format pretty | json`.
 - `ui` — launches Streamlit via `subprocess` on
