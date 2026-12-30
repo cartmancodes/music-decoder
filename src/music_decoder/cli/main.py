@@ -29,7 +29,12 @@ from click.core import ParameterSource
 
 from music_decoder.api import analyze
 from music_decoder.compose import engines
-from music_decoder.compose.api import compose_with_options
+from music_decoder.compose.api import (
+    DEFAULT_CANDIDATES,
+    PHRASE_PICK_CANDIDATES,
+    RANK_AUDIO_TOP_K,
+    compose_with_options,
+)
 from music_decoder.compose.ml import MLUnavailableError
 from music_decoder.compose.model import MelodyEngine, MelodyPick, Sound, Style
 from music_decoder.compose.phrase_model import PhraseModelError
@@ -242,7 +247,7 @@ def cli_analyze(
     default=None,
     help=(
         "fingerstyle pieces to generate; the best by the symbolic score is kept "
-        "[default: 200 with the phrase pick, else 12]"
+        f"[default: {PHRASE_PICK_CANDIDATES} with the phrase pick, else {DEFAULT_CANDIDATES}]"
     ),
 )
 @click.option(
@@ -250,7 +255,7 @@ def cli_analyze(
     is_flag=True,
     default=False,
     help=(
-        "fingerstyle: re-rank the top 4 candidates by Audiobox Aesthetics "
+        f"fingerstyle: re-rank the top {RANK_AUDIO_TOP_K} candidates by Audiobox Aesthetics "
         '(needs `pip install -e ".[ml]"` and `fetch-models --composer-models`)'
     ),
 )
