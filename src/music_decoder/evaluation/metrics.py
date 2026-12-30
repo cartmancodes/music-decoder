@@ -45,20 +45,16 @@ def note_f_measure(
 ) -> float:
     if len(pred_intervals) == 0 and len(gt_intervals) == 0:
         return 1.0
-    if len(pred_intervals) == 0 or len(gt_intervals) == 0:
-        return 0.0
-    pred_hz = _midi_to_hz(np.asarray(pred_pitches_midi))
-    gt_hz = _midi_to_hz(np.asarray(gt_pitches_midi))
-    _p, _r, f, _ = mir_eval.transcription.precision_recall_f1_overlap(
-        np.asarray(gt_intervals),
-        gt_hz,
-        np.asarray(pred_intervals),
-        pred_hz,
-        onset_tolerance=onset_tolerance_s,
-        pitch_tolerance=pitch_tolerance_cents,
-        offset_ratio=None,
+    _p, _r, f = note_onset_prf(
+        pred_intervals,
+        pred_pitches_midi,
+        gt_intervals,
+        gt_pitches_midi,
+        onset_tolerance_s=onset_tolerance_s,
+        pitch_tolerance_cents=pitch_tolerance_cents,
+        keep_dtype=True,
     )
-    return float(f)
+    return f
 
 
 def onset_f_measure(
@@ -329,17 +325,22 @@ def note_onset_prf(
     gt_midi: NDArray,
     *,
     onset_tolerance_s: float = 0.05,
+    pitch_tolerance_cents: float = 50.0,
+    keep_dtype: bool = False,
 ) -> tuple[float, float, float]:
-    """Onset-only note P/R/F (50 ms, ±50 cents) — the GuitarSet / GAPS protocol."""
+    """Onset-only note P/R/F (by default 50 ms, ±50 cents) — the GuitarSet / GAPS protocol;
+    0 when either side has no notes. The arrays are read as float64 unless ``keep_dtype``
+    (``note_f_measure`` computes in the dtype it is given)."""
     if len(pred_intervals) == 0 or len(gt_intervals) == 0:
         return 0.0, 0.0, 0.0
+    dtype = None if keep_dtype else float
     p, r, f, _ = mir_eval.transcription.precision_recall_f1_overlap(
-        np.asarray(gt_intervals, dtype=float),
-        _midi_to_hz(np.asarray(gt_midi, dtype=float)),
-        np.asarray(pred_intervals, dtype=float),
-        _midi_to_hz(np.asarray(pred_midi, dtype=float)),
+        np.asarray(gt_intervals, dtype=dtype),
+        _midi_to_hz(np.asarray(gt_midi, dtype=dtype)),
+        np.asarray(pred_intervals, dtype=dtype),
+        _midi_to_hz(np.asarray(pred_midi, dtype=dtype)),
         onset_tolerance=onset_tolerance_s,
-        pitch_tolerance=50.0,
+        pitch_tolerance=pitch_tolerance_cents,
         offset_ratio=None,
     )
     return float(p), float(r), float(f)

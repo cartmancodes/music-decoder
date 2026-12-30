@@ -17,14 +17,13 @@ import json
 import logging
 import random
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import fmean
 from typing import Any
 
-import mir_eval
 import numpy as np
 
 from music_decoder.compose.tune_corpus import SIXTEENTHS_PER_BAR, Song
@@ -33,6 +32,7 @@ from music_decoder.corpus.download import Cookies, download, song_tmp
 from music_decoder.corpus.extract import Grid, NoteMethod, build_grid, extract
 from music_decoder.corpus.pipeline import Analyze, Download, _Pacer
 from music_decoder.corpus.state import Layout
+from music_decoder.evaluation.metrics import note_onset_prf
 from music_decoder.ingest.youtube import BotBlocked
 
 log = logging.getLogger(__name__)
@@ -128,10 +128,6 @@ def load_reference(path: Path, n: int, seed: int = SEED) -> list[RefSection]:
     return random.Random(seed).sample(sections, min(n, len(sections)))
 
 
-def _hz(midi: Iterable[float]) -> Any:
-    return 440.0 * 2.0 ** ((np.asarray(list(midi), dtype=np.float64) - 69.0) / 12.0)
-
-
 def _estimated_notes(est: Song, grid: Grid) -> list[Note]:
     """The song's notes in seconds, with notes that extraction cut at a bar line joined again."""
     joined: list[list[int]] = []  # [onset, end, pitch] in sixteenths
@@ -170,16 +166,15 @@ def score(ref: RefSection, est: Song, grid: Grid) -> float:
     ref_pitch = np.asarray([p for _, _, p in ref.notes_s], dtype=np.float64)
     est_pitch = np.asarray([p for _, _, p in notes], dtype=np.float64)
     octaves = round(float(np.median(est_pitch) - np.median(ref_pitch)) / 12.0)
-    _, _, f, _ = mir_eval.transcription.precision_recall_f1_overlap(
-        np.asarray([(on, off) for on, off, _ in ref.notes_s], dtype=np.float64),
-        _hz(ref_pitch + 12 * octaves),
+    _, _, f = note_onset_prf(
         np.asarray([(on, off) for on, off, _ in notes], dtype=np.float64),
-        _hz(est_pitch),
-        onset_tolerance=ref.beat_s / 4,
-        pitch_tolerance=PITCH_TOLERANCE_CENTS,
-        offset_ratio=None,
+        est_pitch,
+        np.asarray([(on, off) for on, off, _ in ref.notes_s], dtype=np.float64),
+        ref_pitch + 12 * octaves,
+        onset_tolerance_s=ref.beat_s / 4,
+        pitch_tolerance_cents=PITCH_TOLERANCE_CENTS,
     )
-    return float(f)
+    return f
 
 
 def _analysis(
