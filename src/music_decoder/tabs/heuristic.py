@@ -1,4 +1,4 @@
-# src/music_decoder/tab_assignment/heuristic.py
+# src/music_decoder/tabs/heuristic.py
 from __future__ import annotations
 
 from collections.abc import Sequence

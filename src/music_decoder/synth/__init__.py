@@ -1,9 +1,10 @@
 """Synth package: MIDI -> WAV rendering.
 
-Exposes :func:`render_wav` as a thin alias over the existing
-:func:`fluidsynth_wrapper.synthesize_midi_to_wav` so callers (notably
-``compose.api``) can import a stable name regardless of the underlying
-backend implementation.
+:func:`render_wav` chooses the backend for
+:func:`fluidsynth_wrapper.synthesize_midi_to_wav`: FluidSynth when a
+soundfont resolves and the ``fluidsynth`` module imports, else the sine
+synthesizer. :func:`resolve_soundfont_path` finds the soundfont: the
+configured one, else pretty_midi's bundled ``TimGM6mb.sf2``.
 """
 
 from __future__ import annotations

@@ -1,10 +1,12 @@
-"""The melody rules both composer engines share.
+"""The melody rules the rules and tune engines share.
 
 The rules engine (:mod:`music_decoder.compose.melody`) and the tune engine
 (:mod:`music_decoder.compose.tune`) forbid the same intervals, end on the same
 cadence pitch, reach it by the same smooth moves, draw a bar's pitches from
-the same candidates and read a pitch prior the same way. The musicality
-metrics measure against the same interval limits and arch.
+the same candidates and read a pitch prior the same way. The experimental
+engines' shared grid (:mod:`music_decoder.compose.engines.grid`) ends on the
+same cadence pitch, and the musicality metrics measure against the same
+interval limits and arch.
 """
 
 from __future__ import annotations

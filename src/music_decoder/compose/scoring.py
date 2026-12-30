@@ -31,12 +31,14 @@ both are raised to +1.0, which keeps every musicality gate, and the F.M6
 targets with more room than the single candidate had (the plan lets this
 feature tune its own weights when a gate fails).
 
-That table is the score of the ``"rules"`` melody engine. For the v6
-``"tune"`` engine (v6 spec 5.4) the melody terms (M1, M2, rhythm, M3, M5,
+That table is the score of the ``"rules"`` melody engine. For the engines
+whose ``score_terms`` trait is ``"bands"`` (the v6 ``"tune"`` engine, v6 spec
+5.4, and the experimental engines) the melody terms (M1, M2, rhythm, M3, M5,
 M11b, hook, peak, arch, range) are replaced by
 ``-W_CORPUS x band_distance(tune_features(melody), bands[mode])``, the
 melody's distance from the 25-75% bands of real melodies in the scale's
-mode; the identity, melody-above, shape-move and fallback terms are kept.
+mode, or with ``melody_pick="phrase"`` by ``-W_PHRASE x`` its phrase
+distance; the identity, melody-above, shape-move and fallback terms are kept.
 """
 
 from __future__ import annotations
@@ -228,7 +230,8 @@ def _tune_score(
     melody_pick: MelodyPick = "bands",
     phrase_dist: float | None = None,
 ) -> float:
-    """The ``"tune"`` engine's score: v5's part terms minus ``W_CORPUS`` times
+    """The score of an engine with band terms (the ``"tune"`` engine and the
+    experimental engines): v5's part terms minus ``W_CORPUS`` times
     the melody's band distance (v6 spec 5.4), or minus ``W_PHRASE`` times its
     phrase distance with ``melody_pick="phrase"``."""
     if melody_pick == "phrase":

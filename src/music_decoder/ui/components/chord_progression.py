@@ -1,7 +1,9 @@
-"""Plain-Python renderers for the chord-progression UI tab.
+"""Renderers for the chord progression in the app's Analyze tab.
 
-Pure functions; no Streamlit imports here. The Streamlit page in
-ui/pages/03_Results.py composes these and feeds them to st.code / st.markdown.
+:func:`render_chord_progression_text` is a pure function.
+:func:`render_chord_timeline`, which the Analyze tab of
+:mod:`music_decoder.ui.streamlit_app` calls, shows that text with ``st.code``
+and imports Streamlit only when it runs.
 """
 
 from __future__ import annotations

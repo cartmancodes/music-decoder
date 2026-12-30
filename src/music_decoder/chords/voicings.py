@@ -1,4 +1,4 @@
-"""Canonical fingering for each of the 48 chord types.
+"""Canonical fingering for each of the 96 chord types, plus a muted no-chord.
 
 Each voicing is a 6-tuple, low-to-high (E, A, D, G, B, e), where -1 = muted,
 0 = open, and positive ints are fret numbers. Open-position voicings are used

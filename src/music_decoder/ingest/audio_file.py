@@ -60,10 +60,10 @@ def load_audio(source: AudioSource) -> LoadedAudio:
 def load_audio_file(path: Path | AudioSource) -> LoadedAudio:
     """Load audio from a filesystem path or a pre-built :class:`AudioSource`.
 
-    The v2 public ``analyze()`` entry point passes a bare :class:`Path`; the
-    surviving lower-level call sites still build an :class:`AudioSource` to
-    pin the requested quality. This wrapper accepts either and delegates to
-    :func:`load_audio` with sensible defaults.
+    A bare path is loaded at ``"standard"`` quality; an :class:`AudioSource`
+    pins its own requested quality. The callers in the package
+    (:func:`music_decoder.ingest.load` and the corpus analysis) pass a path.
+    Delegates to :func:`load_audio`.
     """
     if isinstance(path, AudioSource):
         return load_audio(path)

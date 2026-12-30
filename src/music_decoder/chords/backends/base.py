@@ -1,17 +1,20 @@
 """Backend protocol for chord recognition.
 
 The chord-detection module supports multiple recognition backends behind a
-common interface. v1 ships two:
+common interface:
 
-- ``template_hmm`` — chroma + 49 templates + Viterbi (pure NumPy).
+- ``template_hmm`` — chroma + 97 templates (96 chords and no-chord) + Viterbi
+  (pure NumPy).
 - ``madmom_deep_chroma`` — madmom's pre-trained DeepChromaProcessor
   + DeepChromaChordRecognitionProcessor.
+- ``madmom_cnn`` — madmom's CNN chord features + CRF, with the same output
+  conversion as ``madmom_deep_chroma``.
 
 Backends consume different inputs:
 
 - ``template_hmm`` takes the existing chroma matrix and beat grid.
-- ``madmom_deep_chroma`` reads the audio file directly through madmom's
-  pipeline and ignores ``chroma`` / ``beat_grid``.
+- the madmom backends read the audio file directly through madmom's
+  pipeline and ignore ``chroma`` / ``beat_grid``.
 
 The shared ``ChordBackend`` Protocol accepts both. Backend implementations
 must accept any combination of arguments and ignore what they don't need.

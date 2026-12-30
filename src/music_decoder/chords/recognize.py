@@ -1,4 +1,4 @@
-# src/music_decoder/chord_detection/recognize.py
+# src/music_decoder/chords/recognize.py
 """Beat-synchronous chord recognition: chroma + beats -> chord segments."""
 
 from __future__ import annotations

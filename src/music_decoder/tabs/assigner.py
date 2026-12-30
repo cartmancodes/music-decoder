@@ -1,4 +1,4 @@
-# src/music_decoder/tab_assignment/assigner.py
+# src/music_decoder/tabs/assigner.py
 from __future__ import annotations
 
 from collections.abc import Iterable

@@ -1,4 +1,4 @@
-# src/music_decoder/audio_io/ffmpeg.py
+# src/music_decoder/ingest/ffmpeg.py
 from __future__ import annotations
 
 import shutil

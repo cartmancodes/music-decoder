@@ -35,7 +35,7 @@ def detect_chords(
     audio_path: Path | None = None,
 ) -> ChordRecognitionResult:
     # Guard against config drift: the hardcoded QUALITIES tuple in templates.py
-    # is what actually drives the 48 chord templates. If hyperparameters.yaml
+    # is what actually drives the 96 chord templates. If hyperparameters.yaml
     # is edited to a different list, fail loudly rather than silently ignoring.
     if tuple(params.qualities) != QUALITIES:
         raise ValueError(

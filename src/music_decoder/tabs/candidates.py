@@ -1,4 +1,4 @@
-# src/music_decoder/tab_assignment/candidates.py
+# src/music_decoder/tabs/candidates.py
 from __future__ import annotations
 
 from itertools import product

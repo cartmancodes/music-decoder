@@ -6,8 +6,9 @@ mastered instrumental in one of two styles, chosen by
 
 - ``"boom-bap"`` (the default): a real multi-mic drum kit, a synthesized
   bass, a sampled grand piano and soundfont strings.
-- ``"pop-rap"``: synthesized trap drums, an 808, a pad, a pluck and a guitar
-  or synth lead, all generated, with no samples to fetch.
+- ``"pop-rap"``: synthesized drums and bass (a trap beat with an 808, or a
+  boom-bap beat), a pad, a pluck and a guitar, synth or piano lead. Only the
+  piano lead plays samples: the boom-bap grand's, fetched when missing.
 
 Either is mixed, mastered to a loudness target and checked against
 acceptance tests.

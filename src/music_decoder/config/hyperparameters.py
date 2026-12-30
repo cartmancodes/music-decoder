@@ -38,6 +38,8 @@ class PostProcessingParams:
 class KeyDetectionParams:
     # "profile" — Krumhansl-Kessler / Temperley consensus on mean chroma.
     # "cnn" — madmom CNNKeyRecognitionProcessor (falls back to "profile").
+    # "fusion" — late fusion of both profiles, madmom's CNN (given the samples)
+    # and the chords' diatonic fit (falls back to "profile" with no cue).
     backend: str = "profile"
 
 
@@ -54,10 +56,12 @@ class ChordDetectionParams:
     hmm_self_transition_prob: float
     no_chord_threshold: float
     min_segment_duration_s: float
-    # Default backend; the orchestrator may pass-through to the named backend.
-    # "template_hmm" — chroma + 49 templates + Viterbi (always available).
-    # "madmom_deep_chroma" — madmom's pre-trained pipeline (requires audio_path
-    # and an importable madmom; falls back to template_hmm if unavailable).
+    # A YAML without this key gets "template_hmm"; when the YAML cannot be
+    # loaded, analyze() uses "madmom_deep_chroma" (chords._resolve_backend).
+    # "template_hmm" — chroma + 97 templates (96 chords and no-chord) + Viterbi
+    # (always available).
+    # "madmom_deep_chroma", "madmom_cnn" — madmom's pre-trained pipelines (need
+    # audio_path and an importable madmom; fall back to template_hmm otherwise).
     backend: str = "template_hmm"
 
 

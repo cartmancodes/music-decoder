@@ -1,10 +1,13 @@
-"""Every number the production chain uses: grid, sections, levels, EQ.
+"""The production chain's numbers: grid, sections, levels, EQ.
 
 The defaults are the "Hisaab v3" recipe (boom-bap drums, sine bass, sampled
-grand piano, soundfont strings, clipper + true-peak limiter master). Nothing
-in the DSP, instrument, mix or master modules hard-codes a level, a filter
-frequency or a time constant: they all read one of the frozen dataclasses
-below, so a different sound is a different ``ProductionConfig``.
+grand piano, soundfont strings, clipper + true-peak limiter master). The DSP,
+mix and master modules and the instruments read their levels, filter
+frequencies and time constants from the frozen dataclasses below, so a
+different sound is a different ``ProductionConfig``. The exceptions are the
+synthesized drum voices of the pop-rap beats (``instruments/trap.py``,
+``instruments/boombap_kit.py``), whose sound-design constants live in their
+own modules; :data:`_BEATS` holds what differs between those beats.
 
 What is *not* here is the song itself (grid tempo, section list, notes):
 that is a :class:`music_decoder.productionize.song.Song`, built either from

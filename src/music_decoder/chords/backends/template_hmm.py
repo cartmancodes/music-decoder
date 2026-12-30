@@ -1,4 +1,4 @@
-"""Template-matching + 49-state HMM Viterbi backend.
+"""Template-matching + 97-state HMM Viterbi backend.
 
 This is the v1 algorithm extracted into a backend class so it can sit behind
 the same ``ChordBackend`` protocol as the madmom backend. Behaviour is
@@ -28,7 +28,7 @@ _MIN_BEATS = 4
 
 
 class TemplateHmmBackend:
-    """Chroma → 49-template scoring → Viterbi smoothing → segment merge."""
+    """Chroma → 97-template scoring → Viterbi smoothing → segment merge."""
 
     def detect(
         self,
@@ -60,7 +60,7 @@ class TemplateHmmBackend:
                 skipped_reason="audio_too_short_for_chord_window",
             )
 
-        scores = score_beats(beat_chroma)  # (B, 49)
+        scores = score_beats(beat_chroma)  # (B, 97)
         # Force "N" where the max similarity is below threshold.
         n_idx = label_index("N", "")
         max_per_beat = scores.max(axis=1)

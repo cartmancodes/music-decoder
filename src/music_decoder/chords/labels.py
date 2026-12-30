@@ -9,10 +9,11 @@ A JAMS chord label is one of:
 - ``"<root>:<quality>/<bass>"`` — slash chord; bass ignored, quality applied
 - ``"X"`` — unknown / unsupported (returned as None)
 
-This v1 chord vocabulary is restricted to ``{maj, min, 7, maj7}``. Unsupported
-qualities map to None unless they have a defensible downgrade
-(e.g. ``min7 → min``). The downgrade table is conservative: only mappings that
-preserve the dominant pitch-class profile are allowed.
+The chord vocabulary is the eight qualities of ``templates.QUALITIES``:
+``{maj, min, 7, maj7, min7, dim, sus4, aug}``. Other qualities map to None
+unless they have a defensible downgrade (e.g. ``min9 → min7``). The
+downgrade table is conservative: only mappings that preserve the dominant
+pitch-class profile are allowed.
 """
 
 from __future__ import annotations

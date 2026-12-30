@@ -1,4 +1,4 @@
-# src/music_decoder/tab_assignment/astar.py
+# src/music_decoder/tabs/astar.py
 from __future__ import annotations
 
 import heapq

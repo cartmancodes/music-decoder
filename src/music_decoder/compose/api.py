@@ -1,4 +1,5 @@
-"""Public synchronous compose() entry point."""
+"""compose() and compose_with_options(), which write a composition's files, and
+arrange() and arrange_candidates(), their pure core."""
 
 from __future__ import annotations
 
@@ -340,7 +341,8 @@ def arrange_candidates(
     ``melody_proposer`` (engines spec 6.5). ``melody_pick="phrase"`` (every
     engine but ``"rules"``, else ``ValueError``) ranks by the phrase model's
     distance from real tunes in place of the band distance (phrase-model
-    spec 5.4). Strum and arpeggio ignore ``candidates``, ``melody_proposer``,
+    spec 5.4). An unknown engine or pick raises ``ValueError`` in any style;
+    strum and arpeggio otherwise ignore ``candidates``, ``melody_proposer``,
     ``melody_engine`` and ``melody_pick`` and give their single arrangement,
     its melody from the rules engine.
     """
@@ -455,12 +457,16 @@ def arrange(
     first of :func:`arrange_candidates`. With ``seed=None`` a base seed is
     drawn once. A ``melody_proposer`` (fingerstyle only) proposes one melody
     per piece, every candidate's soft pitch prior (v5 spec 5.5).
-    ``melody_engine`` (fingerstyle only) picks the melody generator: the
-    default ``"rules"`` is v5's, note for note; :func:`compose_with_options`
+    ``melody_engine`` picks the fingerstyle melody generator: the default
+    ``"rules"`` is v5's, note for note; :func:`compose_with_options`
     defaults to ``"tune"`` (v6 spec 5.3); ``"imitation"``, ``"diffusion"``
     and ``"rhythm-pitch"`` are experimental, 8-bar pieces only (engines spec
-    6.5). Strum and arpeggio ignore ``candidates``, ``melody_proposer`` and
-    ``melody_engine``.
+    6.5). ``melody_pick="phrase"`` (every engine but ``"rules"``, else
+    ``ValueError``) ranks by the phrase model's distance from real tunes in
+    place of the band distance (phrase-model spec 5.4). An unknown engine or
+    pick raises ``ValueError`` in any style; strum and arpeggio otherwise
+    ignore ``candidates``, ``melody_proposer``, ``melody_engine`` and
+    ``melody_pick``.
     """
     return arrange_candidates(
         scale,

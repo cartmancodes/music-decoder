@@ -1,4 +1,4 @@
-# src/music_decoder/tab_assignment/cost.py
+# src/music_decoder/tabs/cost.py
 from __future__ import annotations
 
 from collections.abc import Sequence
