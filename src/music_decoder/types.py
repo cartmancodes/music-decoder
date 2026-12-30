@@ -139,9 +139,7 @@ class Tuning:
 @dataclass(frozen=True)
 class AudioSource:
     path: Path
-    declared_kind: Literal["solo_guitar", "full_mix"]
     requested_quality: Literal["standard", "high"]
-    requested_tuning: Tuning
 
 
 @dataclass(frozen=True)
@@ -149,19 +147,7 @@ class LoadedAudio:
     samples: np.ndarray[Any, np.dtype[np.float32]]
     sr: int
     duration_s: float
-    sha256: str
     source: AudioSource
-
-
-# ---- Separation ------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class SeparationResult:
-    guitar_samples: np.ndarray[Any, np.dtype[np.float32]] | None
-    sr: int
-    skipped_reason: str | None
-    bleed_estimate_db: float | None
 
 
 # ---- Transcription ---------------------------------------------------------
@@ -174,16 +160,6 @@ class TranscribedNote:
     pitch: int
     velocity: int
     confidence: float
-
-
-@dataclass(frozen=True)
-class TranscriptionResult:
-    notes: list[TranscribedNote]
-    model: Literal["basic-pitch", "crepe", "highres-guitar"]
-    raw_midi_path: Path
-    post_midi_path: Path
-    hyperparameters: dict[str, Any]
-    median_confidence: float
 
 
 # Public Note = same shape as TranscribedNote (kept distinct for clarity in API).
@@ -206,7 +182,6 @@ class KeyEstimate:
 class KeyDetectionResult:
     global_top3_per_profile: dict[str, list[KeyEstimate]]
     consensus_key: KeyEstimate | None
-    windowed_segments: list[tuple[float, float, KeyEstimate]]
     confidence: float
 
 

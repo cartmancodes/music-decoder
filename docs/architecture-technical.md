@@ -60,7 +60,7 @@ Source layout under [src/music_decoder/](../src/music_decoder/):
 - [progress.py](../src/music_decoder/progress.py) — `ProgressCallback` protocol + null implementation.
 - [logging_setup.py](../src/music_decoder/logging_setup.py) — structured JSON logger.
 - [ingest/](../src/music_decoder/ingest/) — local-file and YouTube ingestion.
-  - [audio_file.py](../src/music_decoder/ingest/audio_file.py) — ffmpeg-backed loader; SHA-256 hash; mono float32 at configured SR. Raises the `errors.py` classes (`CorruptAudioError`, `SilentAudioError`, `ClipTooShortError`), so the CLI reports them as `Error: ...`.
+  - [audio_file.py](../src/music_decoder/ingest/audio_file.py) — ffmpeg-backed loader; mono float32 at configured SR. Raises the `errors.py` classes (`CorruptAudioError`, `SilentAudioError`, `ClipTooShortError`), so the CLI reports them as `Error: ...`.
   - [ffmpeg.py](../src/music_decoder/ingest/ffmpeg.py) — `find_ffmpeg`, `decode_to_wav`.
   - [youtube.py](../src/music_decoder/ingest/youtube.py) — yt-dlp wrapper; URL detection; per-video-id WAV cache.
 - [separation/](../src/music_decoder/separation/) — Demucs `htdemucs_6s` wrapper. The single guitar stem is what later stages consume.
@@ -194,7 +194,7 @@ ingest.load                    [ingest/__init__.py]
   │   YouTube URL → yt_dlp + ffmpeg → cache file
   │   Local path  → ffmpeg → mono float32 @ 22050 Hz
   ▼
-LoadedAudio (samples, sr, duration_s, sha256, source)
+LoadedAudio (samples, sr, duration_s, source)
   │
   ▼  (skipped if declared_kind="solo_guitar" or use_separation=False)
 separation.run_separation      [separation/demucs.py]
@@ -249,8 +249,7 @@ dispatches:
   invokes ffmpeg via [ffmpeg.py](../src/music_decoder/ingest/ffmpeg.py)
   (`-ac 1 -ar <SR> -acodec pcm_s16le`) into a temp WAV, reads it, and
   validates: `np.isfinite` (NaN/Inf check), `duration ≥ 1.0 s`,
-  `RMS ≥ 1e-4`. The file is hashed (SHA-256, 1 MiB chunks) for caching
-  invariants.
+  `RMS ≥ 1e-4`.
 
 The default sample rate is `SR_STANDARD = 22050`. The high-resolution path
 (`SR_HIGH = 44100`) exists in `audio_file.py` but the public API does not
@@ -371,12 +370,6 @@ With `profile` it returns the consensus when present; otherwise it falls
 back to the `krumhansl_kessler` top-1 estimate. If no estimates were produced at all
 (empty chroma), it raises `KeyDetectionError`.
 
-The windowed estimator [key/windowed.py](../src/music_decoder/key/windowed.py)
-slides a `segment_length_s` window with `hop_s` step across the chroma
-matrix and returns per-segment top-1 KK estimates. The public `analyze()`
-only uses the global consensus; nothing in the pipeline calls the windowed
-estimator.
-
 ### 4.6 Chord recognition
 
 [chords/](../src/music_decoder/chords/) is the most complex DSP module.
@@ -421,9 +414,8 @@ estimator.
   `aug=(0,4,8)`.
 - Total state space: **97 states** (96 chord + 1 no-chord) after the
   Phase B-3 vocabulary expansion (4 → 8 qualities).
-- Stable `label_index(root, quality) -> int` and round-trip
-  `chord_label` / `label_to_root_quality` helpers used by the recognizer
-  and by the JAMS-label parser.
+- Stable `label_index(root, quality) -> int`, used by the recognizer, and
+  `chord_label(root, quality)`, the display label.
 
 #### 4.6.2 template_hmm backend
 
@@ -516,9 +508,7 @@ them during threshold sweeps (§11.5). When `post_processing.enabled` is
 true, decoding then applies
 [post_processing.py](../src/music_decoder/transcription/post_processing.py)
 `merge_same_pitch(gap_s=same_pitch_merge_gap_s)` and
-`drop_short_notes(min_duration_s=min_note_duration_s)`. The legacy
-`transcribe_basic_pitch()` (writes raw MIDI to an output directory) is kept
-for callers that want MIDI files.
+`drop_short_notes(min_duration_s=min_note_duration_s)`.
 
 ### 4.8 Tab assignment
 
@@ -1738,7 +1728,8 @@ every `AnalysisResult.metadata["hyperparameter_set"]`. Sections:
 
 - `basic_pitch` — onset/frame thresholds, min note length, freq bounds.
 - `post_processing` — `enabled`, minimum note length, note-merging gap,
-  snap threshold.
+  and a snap threshold (`rhythmic_snap_confidence_threshold`) that nothing
+  reads since the beat-snapping step was removed.
 - `key_detection` — `backend`.
 - `beat_tracking` — `backend`.
 - `chord_detection` — `backend` (`madmom_deep_chroma` or
@@ -1746,9 +1737,10 @@ every `AnalysisResult.metadata["hyperparameter_set"]`. Sections:
   or `detect_chords` raises), `min_segment_duration_s`.
 - `tab_assignment` — six A* weights and `max_fret`.
 
-Only keys some code reads exist: the old `crepe`, `ui` and `evaluation`
-sections, the key and beat tuning fields and `median_filter_window` were
-removed, and `HyperparameterSet` has no fields for them. The adapters
+Only keys some code reads exist, but for the snap threshold above: the old
+`crepe`, `ui` and `evaluation` sections, the key and beat tuning fields and
+`median_filter_window` were removed, and `HyperparameterSet` has no fields
+for them. The adapters
 read this YAML at call time (each through `try_load_hyperparameters()`,
 with its own fallback value when the file cannot be loaded), so editing it changes the next
 `analyze()` without a code change. Set `MUSIC_DECODER_HYPERPARAMETERS` to

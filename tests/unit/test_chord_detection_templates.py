@@ -9,7 +9,6 @@ from music_decoder.chords.templates import (
     all_templates,
     chord_label,
     label_index,
-    label_to_root_quality,
     template_for,
 )
 
@@ -122,31 +121,6 @@ def test_chord_label_round_trips():
     assert chord_label("C", "sus4") == "Csus4"
     assert chord_label("C", "aug") == "Caug"
     assert chord_label(NO_CHORD, "") == "N"
-
-
-def test_label_to_root_quality_round_trip():
-    labels = (
-        "C",
-        "Am",
-        "G7",
-        "Dmaj7",
-        "C#m",
-        "F#7",
-        "G#maj7",
-        "N",
-        # Phase B-3 additions
-        "Am7",
-        "Dm7",
-        "Bdim",
-        "F#dim",
-        "Csus4",
-        "Gsus4",
-        "Caug",
-        "Faug",
-    )
-    for label in labels:
-        root, quality = label_to_root_quality(label)
-        assert chord_label(root, quality) == label
 
 
 def test_label_index_is_stable():

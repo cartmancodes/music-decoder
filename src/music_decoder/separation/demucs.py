@@ -4,11 +4,6 @@ from typing import Any
 
 import numpy as np
 
-from music_decoder.logging_setup import get_logger
-from music_decoder.types import LoadedAudio, SeparationResult
-
-_log = get_logger("separation")
-
 _MODEL = "htdemucs_6s"
 
 
@@ -78,29 +73,3 @@ def separate_vocals(
     vocals = _demucs_stem(samples, sr, "vocals", allow_mps=True)
     accompaniment = (np.asarray(samples, dtype=np.float32) - vocals).astype(np.float32)
     return vocals, accompaniment
-
-
-def isolate_guitar(audio: LoadedAudio) -> SeparationResult:
-    if audio.source.declared_kind == "solo_guitar":
-        return SeparationResult(
-            guitar_samples=None,
-            sr=audio.sr,
-            skipped_reason="solo_guitar declared",
-            bleed_estimate_db=None,
-        )
-    try:
-        guitar = _apply_demucs(audio.samples, audio.sr)
-    except Exception as e:
-        _log.error("demucs_failed", extra={"error": str(e)})
-        return SeparationResult(
-            guitar_samples=None,
-            sr=audio.sr,
-            skipped_reason=f"demucs_failed: {e}",
-            bleed_estimate_db=None,
-        )
-    return SeparationResult(
-        guitar_samples=guitar,
-        sr=audio.sr,
-        skipped_reason=None,
-        bleed_estimate_db=None,
-    )

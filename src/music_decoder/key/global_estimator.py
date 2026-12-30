@@ -46,6 +46,5 @@ def estimate_global_key(
             "temperley": temp_top3,
         },
         consensus_key=consensus,
-        windowed_segments=[],
         confidence=confidence,
     )

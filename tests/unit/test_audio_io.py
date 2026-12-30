@@ -10,17 +10,11 @@ from music_decoder.ingest.audio_file import (
     SilentAudioError,
     load_audio,
 )
-from music_decoder.tabs.tuning import get_preset
 from music_decoder.types import AudioSource
 
 
 def _source(path: Path) -> AudioSource:
-    return AudioSource(
-        path=path,
-        declared_kind="solo_guitar",
-        requested_quality="standard",
-        requested_tuning=get_preset("EADGBE"),
-    )
+    return AudioSource(path=path, requested_quality="standard")
 
 
 def test_load_decodes_sine_wav(fixtures_dir: Path):
@@ -30,15 +24,12 @@ def test_load_decodes_sine_wav(fixtures_dir: Path):
     assert audio.samples.dtype == np.float32
     assert audio.samples.ndim == 1
     assert 0.95 < audio.duration_s < 1.05
-    assert len(audio.sha256) == 64
 
 
 def test_load_high_quality_uses_44100(fixtures_dir: Path):
     src = AudioSource(
         path=fixtures_dir / "audio_samples" / "sine_440.wav",
-        declared_kind="solo_guitar",
         requested_quality="high",
-        requested_tuning=get_preset("EADGBE"),
     )
     audio = load_audio(src)
     assert audio.sr == 44100

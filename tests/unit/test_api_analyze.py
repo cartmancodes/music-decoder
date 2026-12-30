@@ -8,7 +8,6 @@ from unittest import mock
 import numpy as np
 
 from music_decoder.api import analyze
-from music_decoder.tabs.tuning import STANDARD_EADGBE
 from music_decoder.types import (
     AnalysisResult,
     AudioSource,
@@ -25,17 +24,11 @@ from music_decoder.types import (
 
 def _mock_loaded_audio(tmp_path: Path) -> LoadedAudio:
     audio_path = tmp_path / "x.wav"
-    source = AudioSource(
-        path=audio_path,
-        declared_kind="full_mix",
-        requested_quality="standard",
-        requested_tuning=STANDARD_EADGBE,
-    )
+    source = AudioSource(path=audio_path, requested_quality="standard")
     return LoadedAudio(
         samples=np.zeros(22050, dtype=np.float32),
         sr=22050,
         duration_s=1.0,
-        sha256="abc",
         source=source,
     )
 

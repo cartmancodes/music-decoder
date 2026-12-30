@@ -6,9 +6,7 @@ import subprocess
 from pathlib import Path
 
 
-def find_ffmpeg(explicit: Path | None = None) -> Path:
-    if explicit and explicit.exists():
-        return explicit
+def find_ffmpeg() -> Path:
     found = shutil.which("ffmpeg")
     if found is None:
         raise FileNotFoundError("ffmpeg binary not found on PATH")
@@ -20,10 +18,9 @@ def decode_to_wav(
     dst: Path,
     *,
     sr: int,
-    ffmpeg: Path | None = None,
 ) -> None:
     """Decode any audio file to a mono PCM WAV at the requested sample rate."""
-    binary = find_ffmpeg(ffmpeg)
+    binary = find_ffmpeg()
     cmd = [
         str(binary),
         "-y",

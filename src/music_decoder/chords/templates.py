@@ -85,24 +85,3 @@ def chord_label(root: str, quality: str) -> str:
         return f"{root}m7"
     # 7, maj7, dim, sus4, aug — append directly
     return f"{root}{quality}"
-
-
-def label_to_root_quality(label: str) -> tuple[str, str]:
-    if label == "N":
-        return NO_CHORD, ""
-    # Roots can be 1 or 2 characters (with optional sharp).
-    if len(label) >= 2 and label[1] == "#":
-        root = label[:2]
-        suffix = label[2:]
-    else:
-        root = label[:1]
-        suffix = label[1:]
-    if suffix == "":
-        return root, "maj"
-    if suffix == "m":
-        return root, "min"
-    if suffix == "m7":
-        return root, "min7"
-    if suffix in ("7", "maj7", "dim", "sus4", "aug"):
-        return root, suffix
-    raise ValueError(f"cannot parse chord label: {label!r}")
