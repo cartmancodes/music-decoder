@@ -91,8 +91,8 @@ Besides `tune` and `rules`, `--melody-engine` offers three melody writers
 that learned from real melodies, each for pieces exactly 8 bars long:
 
 - `imitation` takes the rhythm, the up-and-down of the moves and the
-  repeated bars of a real passage whose chords change in the same places,
-  and writes new pitches onto them.
+  repeated bars of a real passage whose chords change in the same or nearly
+  the same places, and writes new pitches onto them.
 - `diffusion` fills the eight bars with a small network that writes one
   eighth-note slot at a time, in a random order.
 - `rhythm-pitch` writes the rhythm with one small network, then the pitches

@@ -316,7 +316,8 @@ music-decoder compose --scale TONIC:MODE --progression "CHORDS..."
     so a seed from version 5 still gives its old melody.
   - `imitation` (experimental, 8-bar pieces only) keeps the rhythm, the up
     and down of the moves and the repeated bars of a real passage whose
-    chords change in the same places, and writes new pitches onto them.
+    chords change in the same or nearly the same places, and writes new
+    pitches onto them.
   - `diffusion` (experimental, 8-bar pieces only) fills the eight bars with
     a small network that writes one eighth-note slot at a time, in a random
     order.
@@ -324,8 +325,8 @@ music-decoder compose --scale TONIC:MODE --progression "CHORDS..."
     one small network, then the pitches with a second that sees the whole
     rhythm.
 
-  The three experimental engines write 8-bar pieces only (4 chords with
-  `--bars 2`, or 8 chords with `--bars 1`): any other length is refused with
+  The three experimental engines write 8-bar pieces only (for example 4
+  chords with `--bars 2`, or 8 chords with `--bars 1`): any other length is refused with
   an error, and so is `--melody-model`. A melody they write that repeats an
   11-note run of a song they learned from is drawn again. The networks of
   `diffusion` and `rhythm-pitch` run on the CPU; an engine's data loads on

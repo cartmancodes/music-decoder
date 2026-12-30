@@ -676,13 +676,14 @@ arrange(...)                                   # pure: no files, no YAML
   │   _melody_request(piece, tuning, prior)    # once per compose:
   │     choose_bar_shapes(...)                 #   one shape per bar (Viterbi)
   │     hand_shape(shape, tuning) per bar      #   what the held shape can reach
-  │     → MelodyRequest(piece, allowed, center, pitch_prior)
+  │     → (MelodyRequest(piece, allowed, center, pitch_prior), hands)
+  │                                            #   hands: _Hands, each bar's shape and hand
   │   engine.check(request)                    # e.g. the 8-bar engines refuse other lengths
   │   engine.write(request, candidate_seeds(seed, N))   # one melody per candidate:
   │     "tune" (default):  generate_tune(...)            # §5.3.3, statistics of real tunes
   │     "rules" (v5):      generate_melody(..., phrase_shaping=True)
   │     "imitation" | "diffusion" | "rhythm-pitch"       # §5.3.4, 8 bars, in the copy guard
-  │   for each melody, _arrange_around(...):
+  │   for each melody, _arrange_around(piece, tuning, hands, melody):
   │     arrange_fingerstyle(...)               # melody tab + accompaniment tab, bar by bar
   │     repair_identity(...)                   # re-voice bars that still miss a tone
   │     shape_dynamics(...); let_ring(...)     # velocities and lengths (still on the grid)
@@ -1243,7 +1244,7 @@ from real tunes instead. `generate_melody` is untouched and still serves the
 **Where it sits.** `_melody_request` (in `compose/api.py`) picks the bar
 shapes and the `allowed_pitches` of each bar exactly as in v5, once per
 compose; the tune engine's adapter (`engines/classic.py`, §5.3.4) then calls
-`generate_tune` once per candidate seed, as the rules engine's calls
+`generate_tune` once per candidate seed, as the rules engine's adapter calls
 `generate_melody`, with the same arguments (scale, progression,
 `bars_per_chord`, tempo, seed, `tessitura_center`, `allowed_pitches`,
 `final_whole_note=True`, `pitch_prior`). Everything after the melody
@@ -1450,9 +1451,17 @@ tuple of `Note`) per seed, in the order of the seeds. A `MelodyRequest` is
 frozen and built once per compose by `api._melody_request`: the `Piece`, the
 pitches each bar's hand can reach (the last bar's are the final bar's,
 §5.3.1), the tessitura centre, and the melody model's pitch prior when there
-is one. Nothing in it takes the seed. A fixed request and list of seeds
-always gives the same melodies; each candidate's random numbers come from its
-own seed. `_ranked_candidates` calls `check` once, `write` once with every
+is one. Nothing in it takes the seed. The same request and the same list of
+seeds always give the same melodies. That does not make a seed alone rebuild
+its candidate. `tune` and `rules` write each seed on its own; the
+experimental engines draw each row from its own seed's generator, but
+`diffusion` and `rhythm-pitch` pass the rows of a call through their
+networks as one batch, and with `imitation` the rows of one `write` share a
+pool of seed songs (each row takes its song from what the earlier rows
+left), so a seed's melody also depends on the other seeds of the call. Rows
+drawn again, by the frame or by the copy guard, are written by a further
+call with only those seeds. A candidate is rebuilt by repeating the whole
+call, never by writing its seed alone. `_ranked_candidates` calls `check` once, `write` once with every
 candidate seed, then `_arrange_around` per melody. The tune and rules engines
 ([engines/classic.py](../src/music_decoder/compose/engines/classic.py)) call
 `generate_tune` and `generate_melody` once per seed with the arguments the
@@ -1494,18 +1503,21 @@ of the cadence pitch class). A bar with no allowed pitch is a
 `CompositionError` that names it. The subclass's `_draw` fills one row per
 seed, each from its own `numpy` generator; a row with fewer than 8 onsets or
 without the held last note is drawn again from the same generator, up to 12
-times. Every onset is checked against the mask, and the rows become notes by
+draws in all. Every onset is checked against the mask, and the rows become notes by
 `tune.py`'s rule (a note lasts until the next onset or the bar line). Torch
 runs in float32, in `eval()` mode, on at most 4 threads while an engine
 draws (`limited_threads`, restored afterwards).
 
 - `imitation` ([engines/imitation.py](../src/music_decoder/compose/engines/imitation.py))
   takes a training passage of the piece's mode whose chords change in the
-  same places and keeps only its structure (onset slots of the seven sung
+  same or nearly the same places (the pool widens to the nearest misses
+  until at least 60 songs have a passage) and keeps only its structure (onset slots of the seven sung
   bars, the direction of every move, which bars repeat an earlier bar's
   rhythm and contour), then draws the pitches exactly from a product of
   count tables limited to the mask. It checks each realisation against the
-  copy table itself and draws again, up to 8 times per seed.
+  copy table itself: a passage gets up to 8 realisations, and after 8
+  failures the row moves on to another passage, up to 50 passages per row
+  before the engine raises a `CompositionError`.
 - `diffusion` ([engines/diffusion.py](../src/music_decoder/compose/engines/diffusion.py))
   is masked (absorbing-state) diffusion: a bidirectional transformer writes
   one slot per step in a random order at temperature 0.95; the mask limits
