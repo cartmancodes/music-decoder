@@ -19,18 +19,18 @@ fix that and rerun.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import json
 import logging
 import random
 import sys
 from pathlib import Path
-from typing import IO, get_args
+from typing import get_args
 
 from music_decoder.corpus import pipeline, reference
 from music_decoder.corpus.analysis import load_analysis
 from music_decoder.corpus.download import parse_cookie_option, sweep_tmp
 from music_decoder.corpus.extract import NoteMethod, build_grid
+from music_decoder.corpus.files import hold_lock
 from music_decoder.corpus.gates import DEFAULT_GATES
 from music_decoder.corpus.listen import render_passage
 from music_decoder.corpus.rating import rate
@@ -63,17 +63,6 @@ def _failing(message: str) -> int:
         file=sys.stderr,
     )
     return EXIT_FAILING
-
-
-def _lock(root: Path) -> IO[str] | None:
-    """Hold ``root/.lock`` for this process; ``None`` when another process holds it."""
-    handle = (root / ".lock").open("w")
-    try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        handle.close()
-        return None
-    return handle
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -112,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     lay = layout(args.root.expanduser())
-    lock = _lock(lay.root)
+    lock = hold_lock(lay.root / ".lock")
     try:
         return _start(args, lay, busy=lock is None)
     finally:

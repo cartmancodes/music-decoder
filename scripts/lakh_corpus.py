@@ -46,10 +46,8 @@ unlabelled songs for the next run.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
-import os
 import random
 import sys
 from collections import Counter
@@ -58,10 +56,11 @@ from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from functools import partial
 from pathlib import Path
-from typing import IO, Any
+from typing import Any
 
 from music_decoder.compose.tune_corpus import SIXTEENTHS_PER_BAR, Song
 from music_decoder.corpus import labels, melody_pick, midi_song
+from music_decoder.corpus.files import at_least_one, ends_mid_line, hold_lock, read_jsonl
 from music_decoder.corpus.lakh import (
     DEFAULT_ROOT,
     FULL_SOURCE,
@@ -86,17 +85,6 @@ PROGRESS_EVERY = 1000  # songs between two progress lines of convert and convert
 CHUNK = 16  # songs handed to a worker process at a time
 
 
-def _lock(path: Path) -> IO[str] | None:
-    """Hold the lock file ``path`` for this process; ``None`` when another process holds it."""
-    handle = path.open("w")
-    try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        handle.close()
-        return None
-    return handle
-
-
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", type=Path, default=DEFAULT_ROOT)
@@ -117,7 +105,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, help="handle at most this many songs")
     p.add_argument(
         "--jobs",
-        type=_at_least_one,
+        type=at_least_one,
         default=1,
         help="worker processes that read and convert the files (default 1)",
     )
@@ -133,7 +121,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, help="handle at most this many songs")
     p.add_argument(
         "--jobs",
-        type=_at_least_one,
+        type=at_least_one,
         default=1,
         help="worker processes that read and convert the files (default 1)",
     )
@@ -163,17 +151,6 @@ def _parser() -> argparse.ArgumentParser:
     return ap
 
 
-def _at_least_one(text: str) -> int:
-    message = "must be a whole number of at least 1"
-    try:
-        n = int(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError(message) from None
-    if n < 1:
-        raise argparse.ArgumentTypeError(message)
-    return n
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     lay = layout(args.root.expanduser())
@@ -193,7 +170,7 @@ def _command(args: argparse.Namespace, lay: Layout) -> int:
         return listen(
             lay, n=args.n, out=args.out, seed=args.seed, source=args.source, picked=args.picked
         )
-    lock = _lock(lay.lock)
+    lock = hold_lock(lay.lock)
     if lock is None:
         print(f"another process is working in {lay.root}", file=sys.stderr)
         return EXIT_BUSY
@@ -224,26 +201,11 @@ def _catalogue_or_none(lay: Layout) -> list[Entry] | None:
     return read_catalogue(lay.catalogue)
 
 
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    """The object rows of a JSON-lines file; a line cut short by a killed process is skipped."""
-    if not path.exists():
-        return []
-    rows = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(row, dict):
-            rows.append(row)
-    return rows
-
-
 def _outcomes(path: Path) -> dict[str, str]:
     """Song id -> outcome of the outcomes file ``path``; a later row wins."""
     return {
         str(row["song_id"]): str(row["outcome"])
-        for row in _read_jsonl(path)
+        for row in read_jsonl(path, missing_ok=True)
         if "song_id" in row and "outcome" in row
     }
 
@@ -320,7 +282,7 @@ def _written_order(records: Path, outcomes: Path) -> list[Path]:
     ``kept`` row in the outcomes file ``outcomes`` in the order of those rows (a song's later
     row wins), then any other record in name order."""
     last: dict[str, str] = {}
-    for row in _read_jsonl(outcomes):
+    for row in read_jsonl(outcomes, missing_ok=True):
         if "song_id" in row and "outcome" in row:
             sid = str(row["song_id"])
             last.pop(sid, None)  # a later row moves the song to its place
@@ -344,15 +306,6 @@ def _written_before(stores: Sequence[tuple[Path, Path]]) -> tuple[set[str], Tune
     return written, tunes
 
 
-def _ends_mid_line(path: Path) -> bool:
-    """Whether ``path`` exists and its last byte is not a newline (a row cut short)."""
-    if not path.exists() or path.stat().st_size == 0:
-        return False
-    with path.open("rb") as f:
-        f.seek(-1, os.SEEK_END)
-        return f.read(1) != b"\n"
-
-
 def _convert_all(
     todo: list[Entry],
     *,
@@ -371,7 +324,7 @@ def _convert_all(
     process that dies stops the run with exit code 1, naming the first song without an outcome
     and the command (``rerun``) that shows its error."""
     counts: Counter[str] = Counter()
-    cut_short = _ends_mid_line(outcomes)
+    cut_short = ends_mid_line(outcomes)
     executor = ProcessPoolExecutor(jobs) if jobs > 1 else None
     try:
         with outcomes.open("a", encoding="utf-8") as out:

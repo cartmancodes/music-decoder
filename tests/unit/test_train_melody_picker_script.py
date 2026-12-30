@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import random
 import sys
 from pathlib import Path
@@ -130,11 +131,23 @@ def test_export_matches_scikit_learn() -> None:
 
 
 def test_main_writes_a_picker_that_loads(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    replaced: list[tuple[str, str]] = []
+    real = os.replace
+
+    def spy(src: Path, dst: Path) -> None:
+        replaced.append((Path(src).name, Path(dst).name))
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", spy)
     root = _root(tmp_path, 12)
     assert _run("--root", str(root), "--jobs", "1") == 0
-    d = json.loads((root / "models" / "melody_picker.json").read_text())
+    text = (root / "models" / "melody_picker.json").read_text(encoding="utf-8")
+    d = json.loads(text)
+    assert text == json.dumps(d) + "\n"
+    assert replaced == [("melody_picker.json.tmp", "melody_picker.json")]
+    assert [p.name for p in (root / "models").iterdir()] == ["melody_picker.json"]
     assert d["features_version"] == 1
     assert d["card"]["files"] == {"name": 12, "lyrics": 0} and d["card"]["lyric_truth"] is None
     assert d["card"]["name_truth_5fold"]["files"] == 12

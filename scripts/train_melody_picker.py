@@ -24,7 +24,6 @@ import argparse
 import dataclasses
 import datetime
 import json
-import os
 import random
 import sys
 from collections.abc import Mapping, Sequence
@@ -38,6 +37,7 @@ from sklearn.ensemble import GradientBoostingClassifier  # type: ignore[import-u
 from sklearn.model_selection import GroupKFold  # type: ignore[import-untyped]
 
 from music_decoder.corpus import melody_pick, midi_song
+from music_decoder.corpus.files import at_least_one, read_jsonl, write_whole
 from music_decoder.corpus.lakh import DEFAULT_ROOT, layout
 from music_decoder.corpus.melody_pick import Tree, TreeModel, decision, track_features
 from music_decoder.corpus.midi_song import F64, I64, MidiRejected
@@ -78,24 +78,11 @@ class Tally:
         return {"answered": self.answered, "right": self.right, "files": self.files}
 
 
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    """The object rows of a JSON-lines file; a line cut short by a killed process is skipped."""
-    rows = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(row, dict):
-            rows.append(row)
-    return rows
-
-
 def truth_files(outcomes: Path) -> list[str]:
     """The ``file`` of each song whose latest row has a truth outcome (``TRUTH_OUTCOMES`` or one
     starting with ``TRUTH_PREFIX``), in the order of those latest rows."""
     latest: dict[str, dict[str, Any]] = {}
-    for row in _read_jsonl(outcomes):
+    for row in read_jsonl(outcomes, missing_ok=False):
         if "song_id" in row and "outcome" in row:
             sid = str(row["song_id"])
             latest.pop(sid, None)  # a later row moves the song to its place
@@ -213,38 +200,19 @@ def _sentence(t: Tally) -> str:
     )
 
 
-def _write_whole(path: Path, d: Mapping[str, Any]) -> None:
-    """Write ``d`` as JSON to ``path`` through a temporary file, so ``path`` is never partial."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(d) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
-
-
 def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     ap.add_argument("--root", type=Path, default=DEFAULT_ROOT)
-    ap.add_argument("--n", type=_at_least_one, help="train on a sample of this many truth files")
+    ap.add_argument("--n", type=at_least_one, help="train on a sample of this many truth files")
     ap.add_argument("--seed", type=int, default=SEED, help="seed of the --n sample (default 0)")
     ap.add_argument(
         "--jobs",
-        type=_at_least_one,
+        type=at_least_one,
         default=1,
         help="worker processes that read the files (default 1)",
     )
     ap.add_argument("--out", type=Path, help=f"the model file (default ROOT/models/{MODEL_FILE})")
     return ap
-
-
-def _at_least_one(text: str) -> int:
-    message = "must be a whole number of at least 1"
-    try:
-        n = int(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError(message) from None
-    if n < 1:
-        raise argparse.ArgumentTypeError(message)
-    return n
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -296,7 +264,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
-    _write_whole(out, model.to_dict())
+    out.parent.mkdir(parents=True, exist_ok=True)
+    write_whole(out, json.dumps(model.to_dict()) + "\n", suffix=".tmp")
 
     print(
         f"name truth, {FOLDS}-fold by file: {_sentence(name_cv)};"

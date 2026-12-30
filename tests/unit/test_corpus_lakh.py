@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -231,6 +232,30 @@ def test_catalogue_round_trip(tmp_path: Path) -> None:
     assert read_catalogue(path) == entries
     assert len(path.read_text(encoding="utf-8").splitlines()) == 3
     assert json.loads(path.read_text(encoding="utf-8").splitlines()[0])["named"] == 1
+
+
+def test_the_catalogue_is_written_whole_through_a_part_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replaced: list[tuple[str, str]] = []
+    real = os.replace
+
+    def spy(src: Path, dst: Path) -> None:
+        replaced.append((Path(src).name, Path(dst).name))
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", spy)
+    path = tmp_path / "catalogue.jsonl"
+    write_catalogue([Entry("lmd-x", "Bänd", "Tune", ("a.mid",), 1, "lakh-clean")], path)
+    assert (
+        path.read_bytes()
+        == (
+            '{"artist": "Bänd", "files": ["a.mid"], "named": 1, "song_id": "lmd-x",'
+            ' "source": "lakh-clean", "title": "Tune"}\n'
+        ).encode()
+    )
+    assert replaced == [("catalogue.jsonl.part", "catalogue.jsonl")]
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_a_catalogue_without_named_must_be_rebuilt(tmp_path: Path) -> None:

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+
+import pytest
 
 from music_decoder.compose.tune_corpus import Chord, Song, SongNote
 from music_decoder.corpus.record import read_records, song_from_dict, song_to_dict, write_record
@@ -43,6 +46,23 @@ def test_json_is_utf8_sorted_with_sorted_pcs(tmp_path: Path) -> None:
     assert list(d) == sorted(d)
     assert d["chords"] == [[0, 16, [0, 4, 9]]]
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_a_record_is_written_whole_through_a_part_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replaced: list[tuple[str, str]] = []
+    real = os.replace
+
+    def spy(src: Path, dst: Path) -> None:
+        replaced.append((Path(src).name, Path(dst).name))
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", spy)
+    path = tmp_path / "yt-x.json"
+    write_record(path, _song("yt-x"), {})
+    assert not path.read_bytes().endswith(b"\n")
+    assert replaced == [("yt-x.json.part", "yt-x.json")]
 
 
 def test_read_records_sorted_by_name(tmp_path: Path) -> None:

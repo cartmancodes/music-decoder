@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import importlib.util
 import json
 import random
@@ -1051,6 +1052,21 @@ def test_the_script_sweeps_tmp_at_every_start(tmp_path: Path) -> None:
     (lay.tmp / "x").mkdir()
     (lay.tmp / "x" / "x.wav").write_bytes(b"audio")
     assert _script().main(["status", "--root", str(lay.root)]) == 0
+    assert list(lay.tmp.iterdir()) == []
+
+
+def test_the_script_leaves_tmp_alone_and_refuses_to_fetch_while_the_root_is_locked(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lay = layout(tmp_path / "root")
+    (lay.tmp / "x").mkdir()
+    with (lay.root / ".lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert _script().main(["status", "--root", str(lay.root)]) == 0
+        assert [p.name for p in lay.tmp.iterdir()] == ["x"]
+        assert _script().main(["fetch", "--root", str(lay.root)]) == 1
+    assert f"another process is working in {lay.root}" in capsys.readouterr().err
+    assert _script().main(["status", "--root", str(lay.root)]) == 0  # the lock was let go
     assert list(lay.tmp.iterdir()) == []
 
 

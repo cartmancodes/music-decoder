@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ from music_decoder.corpus.labels import (
     LabelReport,
     SearchesFailing,
     VotesDown,
+    _count_lookup,
     label_song,
     lookups_used,
     read_labels,
@@ -297,6 +299,26 @@ def test_read_labels_later_rows_win_and_missing_file_is_empty(tmp_path: Path) ->
         encoding="utf-8",
     )
     assert read_labels(path) == {"s1": "good"}
+
+
+def test_each_lookup_rewrites_the_counts_whole_through_a_part_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replaced: list[tuple[str, str]] = []
+    real = os.replace
+
+    def spy(src: Path, dst: Path) -> None:
+        replaced.append((Path(src).name, Path(dst).name))
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", spy)
+    path = tmp_path / "lookups.json"
+    path.write_text(json.dumps({DAY: 7, "2026-12-23": 9}), encoding="utf-8")
+    _count_lookup(path, DAY)
+    _count_lookup(path, "2026-12-25")
+    assert path.read_bytes() == b'{"2026-12-23": 9, "2026-12-24": 8, "2026-12-25": 1}'
+    assert replaced == [("lookups.json.part", "lookups.json")] * 2
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_lookups_used(tmp_path: Path) -> None:

@@ -9,13 +9,13 @@ phrases as ``[letter, first bar, bars]``, keys as ``[tonic pc, mode]`` and chord
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from music_decoder.compose.tune_corpus import Chord, Key, Song, SongNote
 from music_decoder.compose.tune_stats import MODES
+from music_decoder.corpus.files import write_whole
 
 
 def song_to_dict(song: Song, extra: Mapping[str, Any]) -> dict[str, Any]:
@@ -49,9 +49,7 @@ def song_from_dict(d: Mapping[str, Any]) -> tuple[Song, dict[str, Any]]:
 def write_record(path: Path, song: Song, extra: Mapping[str, Any]) -> None:
     """Write the record whole or not at all, so a killed process leaves no half file."""
     text = json.dumps(song_to_dict(song, extra), ensure_ascii=False, sort_keys=True)
-    part = path.with_name(path.name + ".part")
-    part.write_text(text, encoding="utf-8")
-    os.replace(part, path)
+    write_whole(path, text)
 
 
 def read_records(folder: Path) -> dict[str, Song]:

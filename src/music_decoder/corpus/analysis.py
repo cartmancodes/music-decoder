@@ -14,7 +14,6 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
-import os
 import sys
 import tempfile
 import warnings
@@ -25,6 +24,7 @@ from typing import Any, Literal, cast
 
 import numpy as np
 
+from music_decoder.corpus.files import whole_file
 from music_decoder.errors import BeatTrackingError
 from music_decoder.types import FLAT_TO_SHARP, VALID_TONICS, BeatGrid, ChordSegment, KeyEstimate
 
@@ -285,14 +285,8 @@ def save_analysis(a: Analysis, path: Path) -> None:
         "chord_times_s": np.asarray([c[:2] for c in a.chords], dtype=np.float64).reshape(-1, 2),
         "chord_roots": np.asarray([c[2] for c in a.chords], dtype=np.int8),
     }
-    part = path.with_name(path.name + ".part")
-    try:
-        with part.open("wb") as f:  # a file object keeps savez from appending ".npz"
-            np.savez_compressed(f, **arrays)
-    except BaseException:
-        part.unlink(missing_ok=True)
-        raise
-    os.replace(part, path)
+    with whole_file(path, remove_on_error=True) as part, part.open("wb") as f:
+        np.savez_compressed(f, **arrays)  # a file object keeps savez from appending ".npz"
 
 
 def load_analysis(path: Path) -> Analysis:

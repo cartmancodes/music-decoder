@@ -497,7 +497,7 @@ def test_jobs_below_one_or_not_a_whole_number_is_refused(
     assert info.value.code == 2
     err = capsys.readouterr().err
     assert "--jobs: must be a whole number of at least 1" in err
-    assert "_at_least_one" not in err
+    assert "at_least_one" not in err
 
 
 def test_a_dead_worker_process_stops_convert_with_the_song_to_look_at(

@@ -16,7 +16,6 @@ unattended run from failing quietly: ``UNAVAILABLE_STREAK`` lookups in a row ans
 from __future__ import annotations
 
 import json
-import os
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -27,6 +26,7 @@ from typing import Any, Literal, get_args
 import requests
 
 from music_decoder.corpus.candidates import ytdlp_flat_search
+from music_decoder.corpus.files import ends_mid_line, read_jsonl, write_whole
 from music_decoder.corpus.lakh import Entry, Layout, norm
 from music_decoder.corpus.rating import RateLimited, Votes, fetch_votes, new_session, passes
 from music_decoder.errors import MusicDecoderError, YouTubeError
@@ -131,16 +131,8 @@ def label_song(entry: Entry, *, search: Search, votes: VotesFn, today: str) -> d
 def read_labels(path: Path) -> dict[str, Label]:
     """Song id -> label; later rows win, a missing file is empty. A line that is not a label
     row (such as one cut short by a killed process) is ignored."""
-    if not path.exists():
-        return {}
     out: dict[str, Label] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(row, dict):
-            continue
+    for row in read_jsonl(path, missing_ok=True):
         song, label = row.get("song_id"), row.get("label")
         if isinstance(song, str) and label in _LABELS:
             out[song] = label
@@ -165,9 +157,7 @@ def _count_lookup(path: Path, today: str) -> None:
     """One more lookup on ``today``, written whole or not at all."""
     counts = _read_lookups(path)
     counts[today] = counts.get(today, 0) + 1
-    part = path.with_name(path.name + ".part")
-    part.write_text(json.dumps(counts, sort_keys=True), encoding="utf-8")
-    os.replace(part, path)
+    write_whole(path, json.dumps(counts, sort_keys=True))
 
 
 def _default_votes() -> VotesFn:
@@ -183,18 +173,9 @@ def _default_votes() -> VotesFn:
     return votes
 
 
-def _ends_mid_line(path: Path) -> bool:
-    """Whether ``path`` exists and its last byte is not a newline (a row cut short)."""
-    if not path.exists() or path.stat().st_size == 0:
-        return False
-    with path.open("rb") as f:
-        f.seek(-1, os.SEEK_END)
-        return f.read(1) != b"\n"
-
-
 def _append(path: Path, row: dict[str, Any]) -> None:
     """Append ``row`` as one line, first ending a row cut short so it cannot swallow this one."""
-    lead = "\n" if _ends_mid_line(path) else ""
+    lead = "\n" if ends_mid_line(path) else ""
     with path.open("a", encoding="utf-8") as f:
         f.write(lead + json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
         f.flush()

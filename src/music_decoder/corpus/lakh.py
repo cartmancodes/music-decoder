@@ -28,13 +28,13 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from music_decoder.corpus.files import write_whole
 from music_decoder.errors import MusicDecoderError
 
 DEFAULT_ROOT = Path.home() / ".music-decoder" / "datasets" / "lakh"
@@ -364,9 +364,7 @@ def write_catalogue(entries: Sequence[Entry], path: Path) -> None:
         )
         for e in entries
     ]
-    part = path.with_name(path.name + ".part")
-    part.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
-    os.replace(part, path)
+    write_whole(path, "".join(line + "\n" for line in lines))
 
 
 def read_catalogue(path: Path) -> list[Entry]:

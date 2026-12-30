@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 import tempfile
 from pathlib import Path
 
@@ -277,6 +278,20 @@ def test_temp_folder_is_restored_when_analysis_fails(tmp_path: Path) -> None:
     with pytest.raises(BeatTrackingError):
         analyze(_wav(tmp_path), "v", steps=steps, tmp_dir=tmp_path)
     assert tempfile.tempdir == before
+
+
+def test_save_goes_through_a_part_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    replaced: list[tuple[str, str]] = []
+    real = os.replace
+
+    def spy(src: Path, dst: Path) -> None:
+        replaced.append((Path(src).name, Path(dst).name))
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", spy)
+    save_analysis(_synthetic(5.0), tmp_path / "a.npz")
+    assert replaced == [("a.npz.part", "a.npz")]
+    assert [p.name for p in tmp_path.iterdir()] == ["a.npz"]
 
 
 def test_failed_save_leaves_no_part_file(tmp_path: Path, monkeypatch) -> None:
