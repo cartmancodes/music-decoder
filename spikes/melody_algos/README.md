@@ -1,88 +1,72 @@
-# Melody algorithm spikes
+# Melody engine research code
 
-Proofs of concept of melody-generation algorithms from the research literature, all built against one
-contract so that the project's own judge can compare them. These are spikes: throwaway code, no test
-suite, not part of the shipped composer.
+What is left of the melody-algorithm research round of December 2026: the code that trains the three
+algorithms that shipped as melody engines, and the code that checks the engines against the research
+results. It is research code: one unit test (`tests/unit/test_research_trainers.py`), linted, not
+type-checked, and not part of the installed package.
 
-Run everything from the repository root with `PYTHONPATH=src ../../.venv/bin/python` (the worktree shares
-the main checkout's virtual environment).
+| Folder | Engine (`--melody-engine`) | Engine module |
+|---|---|---|
+| `structure_imitation/` | `imitation` | `src/music_decoder/compose/engines/imitation.py` |
+| `masked_diffusion/` | `diffusion` | `src/music_decoder/compose/engines/diffusion.py` |
+| `rhythm_pitch_transformer/` | `rhythm-pitch` | `src/music_decoder/compose/engines/rhythm_pitch.py` |
 
-## The task every algorithm solves
+Each network and each constant is defined once, in its engine module. The trainers import them. Each
+folder's `NOTES.md` describes the method and the research run.
 
-Write a melody over a given piece: a key, a chord progression, a tempo, 8 bars of 4/4. The eight test
-pieces are `scripts/data/blind_round_pieces.json` (four major, four minor, 76 to 120 bpm; chords change
-every bar or every two bars). For each piece an algorithm writes 50 tunes without picking among them.
+## From the corpus to a shipped data file
 
-```python
-import sys; from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # spikes/melody_algos
-from common import contract, data
+Run everything from the repository root, with `PYTHONPATH=src` and the project's Python. Files outside
+git live under `~/.music-decoder/research/melody-algos/` (called ROOT below).
 
-for spec in contract.pieces():       # spec.index, spec.mode ("major"/"minor"), spec.tempo, spec.n_bars (8)
-    spec.anchor                      # MIDI pitch of the tonic at or below 67: relative pitch 0
-    spec.bar_chord_codes()           # per bar: (root relative to the tonic 0..11, index into contract.QUALITIES)
-    spec.bar_chord_pcs()             # per bar: the chord's absolute pitch classes
-    spec.cadence_pitch(reference)    # the shipped composer's final note nearest `reference`
-    spec.seed                        # base seed; tune k of a piece should use spec.seed * 1000 + k
-```
+| Step | Command | Reads | Writes |
+|---|---|---|---|
+| 1. Export the training passages | `python -m spikes.melody_algos.common.data export` | POP909 and the Lakh records under `~/.music-decoder/datasets/` | `ROOT/data/` (about 122 MB) |
+| 2a. Count the `imitation` tables | `python -m spikes.melody_algos.structure_imitation.train` | `ROOT/data/` | `ROOT/models/structure_imitation/stats.npz` |
+| 2b. Train the `diffusion` network | `python -m spikes.melody_algos.masked_diffusion.train` | `ROOT/data/` | `ROOT/models/masked_diffusion/model.pt` |
+| 2c. Train the `rhythm-pitch` networks | `python -m spikes.melody_algos.rhythm_pitch_transformer.train` | `ROOT/data/` | `ROOT/models/rhythm_pitch_transformer/{rhythm,pitch}.pt` |
+| 3. Build the shipped files | `python scripts/build_engine_data.py all` | `ROOT/data/`, `ROOT/models/` | `src/music_decoder/compose/data/engines/*.npz` |
+| 4. Check the engines | `python -m spikes.melody_algos.engine_port_check research` (also `guitar`, `overlap`) | the engines, `ROOT/data/` | `ROOT/out/engine_check_<mode>.json` |
 
-## The tune format
+Every trainer takes `--out DIR`. Use it for a trial run: without it a trainer overwrites the model that
+the shipped data file was built from.
 
-A tune is a list of `[slot, pitch]`: `slot` is an eighth-note slot from the start of the piece (bar `b`
-holds slots `8*b .. 8*b+7`, so 64 slots), `pitch` is a MIDI number. Rules, checked by
-`contract.problems(spec, tune)`:
+Step 2a is counting: the same export gives the same tables. Steps 2b and 2c are time-boxed on the wall
+clock (16 minutes, and 5 plus 12.5 minutes), so a retrain gives a different network from the shipped
+one, and the port check of step 4 has to be run again on it.
 
-- slots rise strictly (one voice); only the eighth grid exists, there are no sixteenths or triplets;
-- the last bar holds exactly one note, on its first slot (slot 56): the held cadence note. Use
-  `spec.cadence_pitch(previous_pitch)` unless your method has its own view of the ending;
-- at least 8 notes; pitches within MIDI 36..96;
-- both judges must be able to read the tune (corrected 2026-12-27, the earlier text gave a looser range):
-  they measure a tune from the tonic at or below the tune's own median pitch
-  (`contract.reading_anchor(spec, pitches)`) and read only -12 .. +17 semitones from it.
-  `contract.readable(spec, pitches)` tells you; `contract.problems` reports it. Staying near
-  `spec.anchor - 5 .. spec.anchor + 14` is always safe;
-- a note sounds until the next onset: there are no rests and no durations in this format.
+The export of step 1 is large and can be deleted once steps 2 to 4 are done; step 1 rebuilds it.
 
-Write the 400 tunes with `contract.write_tunes(contract.ROOT / "out/<algo>/tunes.jsonl", rows)`, rows
-being `{"piece": spec.index, "k": 0..49, "tune": [[slot, pitch], ...]}`.
+## The rating
 
-## Training data
+`common/evaluate.py` rates a melody from 0 to 10 with the project's two phrase models, as the research
+round did; `common/contract.py` holds the eight test pieces and the tune format. The rating favours
+sparse tunes, and nobody has listened to most of what it rated: read
+`docs/reports/2026-12-melody-algorithm-comparison.md` before relying on it.
 
-`data.windows("train")` and `data.windows("valid")`: 88,728 and 7,188 real 8-bar passages on the eighth
-grid, each starting at a phrase start, from 9,952 and 867 songs (POP909 and Lakh MIDI). Arrays, one row
-per passage (see the docstring of `common/data.py` for every field):
+## Reports
 
-- `pitch` [N, 64]: per eighth slot, the onset's pitch relative to the song's anchor (-12..19), or
-  `data.NO_ONSET` (-128) where no note starts;
-- `root`, `quality` [N, 64]: the chord at that slot (root relative to the tonic; index into
-  `contract.QUALITIES`: maj, min, maj7, min7, 7, dim, sus4, aug, other, none);
-- `mode` [N] (0 major, 1 minor), `tempo` [N], `since` / `until` / `restate` [N, 64] (phrase position),
-  `song` [N], `bar` [N].
+- `docs/reports/2026-12-melody-algorithm-comparison.md`: the ten algorithms compared, and the ranking.
+- `docs/reports/2026-12-melody-engines.md`: the three engines against their research versions, the
+  effect of the guitar limit, and what `imitation` reuses from its seed song.
 
-`data.songs("train")` gives the whole songs (notes on a sixteenth grid with durations, chords, phrase
-labels) for methods that need more than 8-bar passages. Real passages do not end on a held note; the
-final-bar rule above is the contract's, so generate seven bars and add the cadence note.
+## What was removed
 
-## Rules for a fair comparison
+The research round built ten algorithms and two baselines. Seven algorithms did not ship, and their
+code was removed on 2026-12-30, together with the baselines, the research generators of the three that
+shipped (the engine modules replace them) and the tools that cut the hand-over clips. All of it is in
+git at commit `21238f8`: `git show 21238f8:spikes/melody_algos/<folder>/generate.py`.
 
-- Do not load or call the judge while generating: not `phrase_model*.npz`, not `tune_stats*.json`, not
-  `common/evaluate.py`, and not the shipped composer (`music_decoder.compose.tune`, `.melody`, `.api`).
-  You may score your finished tunes to report on them, but do not pick, filter or tune with the judge's
-  numbers. Tune hyperparameters on the validation passages with your own measures.
-- Learn only from `data.windows("train")` / `data.songs("train")`. No pretrained weights, no downloads.
-- Small and light: one process, at most 4 CPU threads (`torch.set_num_threads(4)`; MPS is allowed), under
-  3 GB of memory, at most 20 minutes of training in total and at most 5 minutes to write the 400 tunes.
-- Write only inside `spikes/melody_algos/<algo>/` (code and `NOTES.md`) and
-  `~/.music-decoder/research/melody-algos/{models,out}/<algo>/` (models, tunes). Do not commit; do not edit
-  `common/` or anything else in the repository.
-- Deterministic for a seed.
+| Removed folder | Method | Rating |
+|---|---|---|
+| `unit_recombination` | recombination of real bars | 4.89 |
+| `critic_guided_search` | tree search with a learned critic | 4.89 |
+| `skeleton_embellish` | skeleton first, then decoration | 4.16 |
+| `chord_vae` | latent model (VAE) | 4.04 |
+| `lookback_rnn` | note-by-note LSTM | 3.67 |
+| `viewpoint_markov` | Markov model over several viewpoints | 3.61 |
+| `constrained_markov` | Markov model with constraints | 3.59 |
+| `baseline_v8` | the shipped `tune` engine's raw candidates | 2.63 |
+| `baseline_random` | random notes of the scale | 0.29 |
 
-## Scoring and listening
-
-```
-python spikes/melody_algos/common/evaluate.py score <algo>          # writes out/<algo>/scores.jsonl
-python spikes/melody_algos/common/render.py <algo> PIECE K out.mp3  # melody over its chords
-```
-
-Two baselines are in place: `baseline_v8` (the shipped tune engine's raw candidates) and
-`baseline_random` (random scale notes). `evaluate.py reference` scores held-out real passages.
+For scale: the three shipped algorithms rated 5.77, 5.69 and 5.52, and real held-out tunes 5.41.

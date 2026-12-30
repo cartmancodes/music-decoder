@@ -1,5 +1,9 @@
 # masked_diffusion
 
+> These notes describe the research run of 2026-12-28. The generator they mention (`generate.py`) is now
+> the engine module `src/music_decoder/compose/engines/diffusion.py`; the research version is in git at
+> commit `21238f8`. `train.py` here is still the trainer.
+
 ## The idea in the literature
 
 Coconet (Huang et al., ISMIR 2017) trains one network to restore any hidden subset of a score, with the

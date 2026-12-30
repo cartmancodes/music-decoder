@@ -1,5 +1,9 @@
 # rhythm_pitch_transformer
 
+> These notes describe the research run of 2026-12-28. The generator they mention (`generate.py`) is now
+> the engine module `src/music_decoder/compose/engines/rhythm_pitch.py`; the research version is in git at
+> commit `21238f8`. `train.py` here is still the trainer.
+
 ## The idea in the literature
 
 CMT, the Chord Conditioned Melody Transformer (Choi, Park, Heo, Jeon, Park; IEEE Access 2021), writes a
