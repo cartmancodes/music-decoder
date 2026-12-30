@@ -11,7 +11,9 @@ keeps its own checks). ``guitar``: the composer's own request for standard tunin
 
 A tune is unreadable when its only problem is the readability one or a judge gives it no
 distance; the mean rating (0 for a duplicate) is over the readable tunes. The research means are
-those of ``ROOT/table.json``; PASS when the port's mean is within 0.30 of it.
+those of ``ROOT/table.json``; PASS when the port's mean is within 0.30 of it. Also over the
+readable tunes: the mean without the copied tunes, and per tune its pitch span (highest minus
+lowest) and mean step (mean absolute interval), in semitones.
 """
 
 from __future__ import annotations
@@ -77,8 +79,8 @@ def run(name: str, engine, request_of) -> list[dict]:
         engine.check(request)
         seeds = [spec.seed * 1000 + k for k in range(TUNES_PER_PIECE)]
         tunes = [contract.from_notes(spec, m) for m in engine.write(request, seeds)]
-        for k, row in enumerate(evaluate.score_tunes(spec, tunes)):
-            rows.append({"engine": name, "piece": spec.index, "k": k, **row})
+        for k, (tune, row) in enumerate(zip(tunes, evaluate.score_tunes(spec, tunes), strict=True)):
+            rows.append({"engine": name, "piece": spec.index, "k": k, "tune": tune, **row})
     evaluate.mark_duplicates(rows)
     return rows
 
@@ -93,15 +95,21 @@ def summary(name: str, rows: list[dict], seconds: float) -> dict:
     readable = [r for r in rows if not unreadable(r)]
     ratings = [0.0 if r["duplicate"] else evaluate.rating(r) for r in readable]
     mean = float(np.mean(ratings))
+    pitches = [np.array([p for _, p in r["tune"]]) for r in readable if r["ok"]]
     return {
         "engine": name,
         "tunes": len(rows),
         "unreadable": 1 - len(readable) / len(rows),
         "other_problems": float(np.mean([not r["ok"] for r in readable])),
         "mean": mean,
+        "copy_free_mean": float(
+            np.mean([x for r, x in zip(readable, ratings, strict=True) if not r.get("copied")])
+        ),
         "copied": float(np.mean([bool(r.get("copied")) for r in readable])),
         "duplicate": float(np.mean([r["duplicate"] for r in readable])),
         "notes": float(np.mean([r["n_notes"] for r in readable if r["ok"]])),
+        "span": float(np.mean([p.max() - p.min() for p in pitches])),
+        "step": float(np.mean([np.abs(np.diff(p)).mean() for p in pitches])),
         "research_algo": algo,
         "research_mean": research_mean,
         "research_notes": research_notes(algo),
@@ -114,12 +122,16 @@ def report(mode: str, rows: list[dict], last: str) -> None:
     """Write the rows and print them; ``last`` is the mode's own column (gate or redraws)."""
     (ROOT / "out" / f"engine_check_{mode}.json").write_text(json.dumps(rows, indent=1) + "\n")
     print(f"{mode} mode, {rows[0]['tunes']} tunes per engine")
-    print(f"{'engine':13s} unreadable  mean  copied  dupl  notes  research  notes   diff  {last}")
+    print(
+        f"{'engine':13s} unreadable  mean  no-copy  copied  dupl  notes  span  step"
+        f"  research  notes   diff  {last}"
+    )
     for r in rows:
         own = ("PASS" if r["pass"] else "FAIL") if last == "gate" else f"{r['redraws']:7d}"
         print(
-            f"{r['engine']:13s} {r['unreadable']:10.1%} {r['mean']:5.2f} {r['copied']:7.1%}"
-            f" {r['duplicate']:5.1%} {r['notes']:6.1f}  {r['research_mean']:8.2f}"
+            f"{r['engine']:13s} {r['unreadable']:10.1%} {r['mean']:5.2f} {r['copy_free_mean']:8.2f}"
+            f" {r['copied']:7.1%} {r['duplicate']:5.1%} {r['notes']:6.1f} {r['span']:5.1f}"
+            f" {r['step']:5.2f}  {r['research_mean']:8.2f}"
             f" {r['research_notes']:6.1f} {r['difference']:+6.2f}  {own}"
         )
 

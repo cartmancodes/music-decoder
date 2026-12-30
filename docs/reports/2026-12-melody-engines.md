@@ -5,12 +5,14 @@ Design: `docs/superpowers/specs/2026-12-29-melody-engines-design.md` (sections 7
 
 ## Result
 
-The three new melody engines, `imitation`, `diffusion` and `rhythm-pitch`, write melodies that rate as
-their research proofs of concept did: under the research conditions each is within 0.08 of the research
-score, and the pass line was 0.30. Limiting them to the pitches a guitar hand can reach in standard tuning
-did not cost rating: all three rate higher under that limit (5.96 to 6.04) than under the research
-conditions (5.49 to 5.76). The copy guard drew 13 of 400 `diffusion` melodies and 27 of 400 `rhythm-pitch`
-melodies again, and none of `imitation`'s.
+The port check passed: under the research conditions the three new melody engines, `imitation`,
+`diffusion` and `rhythm-pitch`, each rate within 0.08 of their research proofs of concept, and the pass
+line was 0.30. Limited to the pitches a guitar hand can reach in standard tuning, their rating did not
+fall but rose, by about 0.2 to 0.4 once the copied tunes that the copy guard replaces are allowed for;
+this run does not show why. A higher rating here is not evidence that the guitar-limited melodies are
+better, only that the limit did not push their surprise away from that of typical real tunes. The copy
+guard made 13 redraws for `diffusion` and 27 for `rhythm-pitch` over 400 melodies each, and none for
+`imitation`.
 
 Terms used below:
 
@@ -20,13 +22,17 @@ Terms used below:
   rates 0. For scale: real tunes from held-out songs rate 5.41 on average, and the raw candidates of
   today's `tune` engine 2.63.
 - **Unreadable**: a tune the judges cannot measure, because a pitch lies outside -12 to +17 semitones
-  from the tonic at or below the tune's median pitch, or a judge returns no distance for it.
+  from the tonic at or below the tune's own median pitch, or a judge returns no distance for it.
 - **Copied**: the tune contains a run of 11 notes whose pitch steps and onset gaps equal a run of a
   training song.
 - **Duplicate**: a tune that shares at least half of its 7-note figures with an earlier tune of the same
   engine and piece. There were none in either run.
-- **Redraw**: when the copy guard finds a copied melody, it draws that melody again with a new seed
-  derived from the old one, until it no longer copies.
+- **Copy guard**: the wrapper the composer puts around each of the three engines. It checks every melody
+  an engine writes for a copied run and, if it finds one, draws that melody again.
+- **Redraw**: one such new draw, with a new seed derived from the old one, repeated until the melody no
+  longer copies. A melody drawn again twice counts as two redraws.
+- **Phrase pick**: the composer's way of choosing one melody among its candidates (200 by default) with
+  the project's phrase model.
 
 ## Research conditions: did the engines survive the port?
 
@@ -44,33 +50,59 @@ tunes. The note counts match research closely as well.
 
 ## Guitar conditions: what the guitar limit costs
 
-| Engine | Mean rating | Same engine, research conditions | Research score | Unreadable | Copied | Notes per tune | Redraws (of 400) |
+| Engine | Mean rating | Same engine, research conditions | Same, copied tunes left out | Research score | Unreadable | Copied | Redraws (over 400 melodies) |
 |---|---|---|---|---|---|---|---|
-| `imitation` | 6.00 | 5.76 | 5.77 | 0.2% | 0.0% | 27.9 | 0 |
-| `diffusion` | 6.04 | 5.61 | 5.69 | 0.2% | 0.0% | 23.0 | 13 |
-| `rhythm-pitch` | 5.96 | 5.49 | 5.52 | 0.0% | 0.0% | 27.7 | 27 |
+| `imitation` | 6.00 | 5.76 | 5.76 | 5.77 | 0.2% | 0.0% | 0 |
+| `diffusion` | 6.04 | 5.61 | 5.65 | 5.69 | 0.2% | 0.0% | 13 |
+| `rhythm-pitch` | 5.96 | 5.49 | 5.74 | 5.52 | 0.0% | 0.0% | 27 |
 
-Each bar may sound only the pitches its chord shape's hand can reach in standard tuning (the last note is
-one of the cadence pitches of the last bar's shape), and the engines run inside the copy guard, as the
-composer runs them. In `diffusion` the limit restricts which pitch a slot may get, not whether the slot
-gets a note: each slot keeps the network's chance of "no note", and only the pitch share is spread over
-the reachable pitches. Spreading the whole chance over the reachable pitches and "no note" would have made
-guitar tunes sparser, and the rating favours sparse tunes, so the check would have flattered the limit.
+The composer plays each bar's chord as one shape on the fretboard, and the melody may use only the pitches
+the fretting hand can reach while it holds that shape. Here each bar was limited in the same way for
+standard tuning; the last note must also be a cadence pitch, that is, a pitch of the tonic, or of the last
+chord's root when that chord lacks the tonic, within the last bar's reach. The engines ran inside the copy
+guard, as the composer runs them.
 
-The guard leaves no copied tune, so the tunes research conditions lost to the copy rule (0.8% of
-`diffusion`'s, 4.3% of `rhythm-pitch`'s) rate as new draws instead; that is part of those two engines'
-rise. `imitation` rose too (5.76 to 6.00) with no copies on either side; this run does not show why.
-`imitation` needed no redraw because its own checks, which run while it draws, already keep copies out.
+In `diffusion` the limit restricts which pitch a slot may get, not whether the slot gets a note: each slot
+keeps the network's chance of "no note", and only the pitch share is spread over the reachable pitches.
+Spreading the whole chance over the reachable pitches and "no note" would have made guitar tunes sparser,
+and the rating favours sparse tunes, so the check would have flattered the limit.
+
+The guard leaves no copied tune, while under research conditions 0.8% of `diffusion`'s and 4.3% of
+`rhythm-pitch`'s tunes were copied and rated 0. Leaving those out of the research-conditions means
+accounts for 0.04 of `diffusion`'s rise of 0.43 and for 0.25 of `rhythm-pitch`'s 0.47 (differences of the
+unrounded means). What remains is 0.24 for `imitation`, which had no copies on either side, 0.38 for
+`diffusion` and 0.22 for `rhythm-pitch`. For `diffusion` that is more than the 0.30 bound the port check
+uses for two faithful runs, so it is unlikely to be chance. The run does not show why any of the three
+rises. `imitation` needed no redraw because its own checks, which run while it draws, already keep
+copies out.
+
+What differs between the two conditions, as means over the readable tunes (span: highest pitch minus
+lowest, in semitones; step: mean distance between consecutive notes, in semitones):
+
+| Engine | Notes per tune (research / guitar) | Span (research / guitar) | Step (research / guitar) |
+|---|---|---|---|
+| `imitation` | 28.2 / 27.9 | 10.8 / 8.9 | 1.96 / 1.82 |
+| `diffusion` | 23.2 / 23.0 | 11.0 / 8.9 | 2.21 / 1.91 |
+| `rhythm-pitch` | 28.5 / 27.7 | 11.9 / 9.8 | 2.07 / 1.88 |
+
+Under the guitar limit the tunes cover about two semitones less range, move in smaller steps and are
+slightly sparser. Smaller steps and fewer notes could each make a tune less surprising, and since most
+generated tunes are more surprising than the target (see the limits below), that would bring them closer
+to it; this run does not test whether these differences cause the rise. The higher rating is not
+evidence that the guitar-limited melodies are better: it says only that the limit did not push them away
+from the surprise of typical real tunes.
 
 ## What was run
 
-- **Pieces and seeds.** The eight test pieces of the research round (`scripts/data/blind_round_pieces.json`:
-  four major, four minor, 76 to 120 bpm, 8 bars). Per engine and piece, one `write` call with 50 seeds,
-  `seed * 1000 + k` for `k` = 0 to 49, the same seeds as research. 400 melodies per engine per mode.
+- **Pieces and seeds.** The eight test pieces of the research round
+  (`scripts/data/blind_round_pieces.json`: four major, four minor, 76 to 120 bpm, 8 bars). Per engine and
+  piece, one `write` call with 50 seeds, `seed * 1000 + k` for `k` = 0 to 49, the same seeds as research.
+  400 melodies per engine per mode.
 - **Research conditions** (`engine_port_check.py research`). The engines without the copy guard, as in
   research, where `diffusion` and `rhythm-pitch` had none and `imitation` had its own checks, which it
-  keeps. Every bar may sound -12 to +17 semitones from the piece's tonic at or below MIDI 67, the range the
-  judges read.
+  keeps. Every bar may sound -12 to +17 semitones from the piece's tonic at or below MIDI 67, the range
+  the research tunes were written in. The judges read the same width but measure it from the tonic at or
+  below each tune's own median pitch, so a tune inside this range can still be unreadable.
 - **Guitar conditions** (`engine_port_check.py guitar`). The engines as the composer gets them, inside the
   copy guard, over the composer's own request for standard tuning.
 - **Scoring.** Each melody becomes a research tune (eighth-note slots and pitches) and is scored by the
@@ -96,7 +128,9 @@ Seconds to write 200 candidates, the engine alone with its weights loaded:
 One whole compose from the command line with 200 candidates: `imitation` 2.83 s, `diffusion` 5.81 s,
 `rhythm-pitch` 4.90 s.
 
-Per 200 candidates, `imitation` dropped 5 to 9 seed passages and its copy check rejected 68 to 89
+`imitation` takes a real training passage, its seed passage, keeps its structure and draws new pitches
+over it; each such drawing is a realisation, and a seed passage none of whose tries fits is dropped for
+another. Per 200 candidates it dropped 5 to 9 seed passages and its copy check rejected 68 to 89
 realisations. Its library holds 37,497 passages, each as rhythm, step directions and chord-change places
 only: no pitch and no chord.
 
