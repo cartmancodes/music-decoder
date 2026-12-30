@@ -113,6 +113,19 @@ def _window_features(
     return out
 
 
+def window_starts(n_bars: int, tail: bool) -> list[int]:
+    """First bars of the 8-bar windows of an ``n_bars``-bar piece: 0, 8, ...
+    while a whole window fits, or just 0 when the piece is shorter than 8 bars
+    (it is the one window). With ``tail`` a piece of more than 8 bars that is
+    not a whole number of windows also gets the window of its last 8 bars."""
+    if n_bars < WINDOW_BARS:
+        return [0]
+    starts = list(range(0, n_bars - n_bars % WINDOW_BARS, WINDOW_BARS))
+    if tail and n_bars > WINDOW_BARS and n_bars % WINDOW_BARS:
+        starts.append(n_bars - WINDOW_BARS)
+    return starts
+
+
 def grid_features(
     notes: Sequence[GridNote],
     *,
@@ -132,12 +145,7 @@ def grid_features(
     scored. ``chord_tone_strong`` is averaged over the windows that have a note
     on slot 0 or 4 and left out when none does.
     """
-    if n_bars < WINDOW_BARS:
-        starts, bars = [0], n_bars
-    else:
-        starts, bars = list(range(0, n_bars - n_bars % WINDOW_BARS, WINDOW_BARS)), WINDOW_BARS
-        if tail_window and n_bars > WINDOW_BARS and n_bars % WINDOW_BARS:
-            starts.append(n_bars - WINDOW_BARS)
+    starts, bars = window_starts(n_bars, tail_window), min(n_bars, WINDOW_BARS)
     windows = [
         _window_features(
             notes,

@@ -29,10 +29,10 @@ import numpy as np
 from music_decoder.compose.tune_corpus import (
     MIN_WINDOW_NOTES,
     SIXTEENTHS_PER_BAR,
-    WINDOW_BARS,
     Song,
     window_starts,
 )
+from music_decoder.compose.tune_metrics import WINDOW_BARS
 from music_decoder.corpus.analysis import Analysis
 from music_decoder.corpus.phrases import sounding_bars
 

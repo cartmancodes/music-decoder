@@ -37,6 +37,7 @@ from music_decoder.compose.harmony import MAJOR_PCS, MINOR_PCS
 from music_decoder.compose.tune_metrics import (
     FEATURES,
     PENTATONIC,
+    WINDOW_BARS,
     GridNote,
     Mode,
     grid_features,
@@ -56,7 +57,6 @@ from music_decoder.compose.tune_stats import (
 Key = tuple[int, Mode]  # tonic pitch class, mode
 
 SIXTEENTHS_PER_BAR = 16
-WINDOW_BARS = 8
 MIN_WINDOW_NOTES = 12
 MAX_MOVE = 7
 MIN_PILOT_SONGS = 100

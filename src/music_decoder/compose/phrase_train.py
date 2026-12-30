@@ -35,6 +35,7 @@ from music_decoder.compose.phrase_tokens import (
     song_relative_pitches,
 )
 from music_decoder.compose.tune_corpus import Song, read_song
+from music_decoder.compose.tune_metrics import WINDOW_BARS
 
 SPLIT_SEED = 909
 COVER = 0.995
@@ -42,7 +43,6 @@ BATCH = 32
 LR = 1e-3
 DROPOUT = 0.1
 EVAL_EVERY = 250
-WINDOW_BARS = 8
 SOURCES = [
     "POP909 (Wang, Chen, Jiang, Dai, Xia et al., ISMIR 2020), "
     "cleaned release pop909-hsa by Shuqi Dai"

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import pytest
 
+from music_decoder.compose import tune_metrics
 from music_decoder.compose.tune_metrics import (
     Band,
     GridNote,
     band_distance,
     grid_features,
     tune_features,
+    window_starts,
 )
 from music_decoder.types import ChordSymbol, Note, Scale
 
@@ -173,3 +175,45 @@ def test_tune_features_scores_the_ending():
     sparse = tune_features(melody([64, 80]), scale, prog, bars_per_chord=4, tempo_bpm=120.0)
     busy = tune_features(melody(range(64, 96)), scale, prog, bars_per_chord=4, tempo_bpm=120.0)
     assert sparse != busy
+
+
+def _grid_window_starts(monkeypatch, n_bars, *, tail_window):
+    """The first bars of the windows :func:`grid_features` scores."""
+    starts = []
+    real = tune_metrics._window_features
+
+    def recording(notes, *, first_bar, **kw):
+        starts.append(first_bar)
+        return real(notes, first_bar=first_bar, **kw)
+
+    monkeypatch.setattr(tune_metrics, "_window_features", recording)
+    _tail_features([], n_bars, tail_window=tail_window)
+    return starts
+
+
+def _phrase_windows(n_bars):
+    """The phrase pick's own window rule before it was merged into window_starts."""
+    if n_bars <= 8:
+        return [0]
+    return [*range(0, n_bars - 8 + 1, 8), *([n_bars - 8] if n_bars % 8 else [])]
+
+
+@pytest.mark.parametrize("n_bars", range(1, 41))
+def test_the_phrase_windows_are_the_tail_windows(monkeypatch, n_bars):
+    tail = _grid_window_starts(monkeypatch, n_bars, tail_window=True)
+    assert _phrase_windows(n_bars) == tail == window_starts(n_bars, tail=True)
+
+
+@pytest.mark.parametrize("n_bars", range(1, 41))
+def test_grid_features_scores_the_windows_of_window_starts(monkeypatch, n_bars):
+    whole = _grid_window_starts(monkeypatch, n_bars, tail_window=False)
+    assert whole == window_starts(n_bars, tail=False)
+
+
+def test_window_starts():
+    assert window_starts(5, tail=True) == window_starts(5, tail=False) == [0]
+    assert window_starts(8, tail=True) == window_starts(8, tail=False) == [0]
+    assert window_starts(16, tail=True) == window_starts(16, tail=False) == [0, 8]
+    assert window_starts(20, tail=False) == [0, 8]
+    assert window_starts(20, tail=True) == [0, 8, 12]
+    assert tune_metrics.WINDOW_BARS == 8

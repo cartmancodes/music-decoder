@@ -50,7 +50,12 @@ from music_decoder.compose import engines, metrics
 from music_decoder.compose.model import Arrangement, Piece
 from music_decoder.compose.model import MelodyEngine as MelodyEngine
 from music_decoder.compose.model import MelodyPick as MelodyPick
-from music_decoder.compose.tune_metrics import band_distance, tune_features
+from music_decoder.compose.tune_metrics import (
+    WINDOW_BARS,
+    band_distance,
+    tune_features,
+    window_starts,
+)
 from music_decoder.compose.tune_stats import load_tune_stats
 from music_decoder.types import ChordSymbol, Note, Scale, Tuning
 
@@ -76,7 +81,6 @@ W_PHRASE = (
     2.0  # --melody-pick phrase: the score falls by W_PHRASE per IQR from real tunes' surprise
 )
 PHRASE_OUT_OF_RANGE = 10.0  # the phrase distance of a melody the model cannot read
-PHRASE_WINDOW_BARS = 8
 
 RHYTHM_FULL_BITS = 2.0  # IOI entropy earning the whole rhythm term
 AMBITUS_FULL_SEMITONES = 14  # ambitus earning the whole range term
@@ -218,16 +222,6 @@ def _tune_score(
     return float(sum(weight * value for weight, value in terms))
 
 
-def _phrase_windows(n_bars: int) -> list[int]:
-    """First bars of the 8-bar windows: 0, 8, ... and one ending at the last bar."""
-    if n_bars <= PHRASE_WINDOW_BARS:
-        return [0]
-    starts = list(range(0, n_bars - PHRASE_WINDOW_BARS + 1, PHRASE_WINDOW_BARS))
-    if n_bars % PHRASE_WINDOW_BARS:
-        starts.append(n_bars - PHRASE_WINDOW_BARS)
-    return starts
-
-
 def phrase_surprises(
     melodies: Sequence[Sequence[Note]],
     piece: Piece,
@@ -240,7 +234,7 @@ def phrase_surprises(
 
     m = model or phrase_model.load_phrase_model()
     n_bars = piece.n_bars
-    spans = [(b0, min(b0 + PHRASE_WINDOW_BARS, n_bars)) for b0 in _phrase_windows(n_bars)]
+    spans = [(b0, min(b0 + WINDOW_BARS, n_bars)) for b0 in window_starts(n_bars, tail=True)]
     windows: list[Encoded] = []
     readable: list[bool] = []
     for melody in melodies:
