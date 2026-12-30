@@ -15,12 +15,14 @@ from typing import Any, Literal, get_args
 import numpy as np
 import pretty_midi
 
+from music_decoder.compose import engines
 from music_decoder.compose.arrangement import (
     THIN_MARGIN_SEMITONES,
     _accompaniment_notes,
     build_midi,
 )
 from music_decoder.compose.fingerstyle import (
+    HandShape,
     arrange_fingerstyle,
     final_bar_pitches,
     hand_shape,
@@ -39,7 +41,6 @@ from music_decoder.compose.rules import cadence_pc
 from music_decoder.compose.scoring import candidate_seeds, phrase_distances, score_arrangement
 from music_decoder.compose.shapes import choose_bar_shapes, repair_identity
 from music_decoder.compose.tabtext import render_composition_tab, render_fingerstyle_tab
-from music_decoder.compose.tune import generate_tune
 from music_decoder.compose.tune_stats import load_tune_stats
 from music_decoder.compose.voicings import voiced_pitches, voicings_for
 from music_decoder.errors import CompositionError, InvalidProgressionError, InvalidScaleError
@@ -109,16 +110,25 @@ def _validate_candidates(candidates: int) -> None:
         raise ValueError(f"candidates must be >= 1, got {candidates}")
 
 
-def _validate_engine(melody_engine: str) -> None:
-    if melody_engine not in get_args(MelodyEngine):
-        raise ValueError(f"melody_engine must be 'tune' or 'rules', got {melody_engine!r}")
-
-
 def _validate_pick(melody_pick: str, melody_engine: str, style: str) -> None:
+    """``ValueError`` for an unknown engine (any style), an unknown pick, or,
+    for fingerstyle, the phrase pick with an engine it cannot rank."""
+    traits = engines.traits(melody_engine)
     if melody_pick not in get_args(MelodyPick):
         raise ValueError(f"melody_pick must be 'bands' or 'phrase', got {melody_pick!r}")
-    if style == "fingerstyle" and melody_pick == "phrase" and melody_engine != "tune":
-        raise ValueError("melody_pick='phrase' needs melody_engine='tune'")
+    if style == "fingerstyle" and melody_pick == "phrase" and not traits.phrase_pick:
+        phrase_engines = engines.quoted(engines.names_with(lambda t: t.phrase_pick))
+        raise ValueError(f"melody_pick='phrase' needs melody_engine={phrase_engines}")
+
+
+def _validate_prior(wants_prior: bool, melody_engine: str, style: str) -> None:
+    """``ValueError`` when a fingerstyle piece wants a melody model's pitch
+    prior and ``melody_engine`` takes none (engines spec 6.2)."""
+    if style == "fingerstyle" and wants_prior and not engines.traits(melody_engine).takes_prior:
+        prior_engines = engines.quoted(engines.names_with(lambda t: t.takes_prior))
+        raise ValueError(
+            f"a melody model needs melody_engine {prior_engines}, got {melody_engine!r}"
+        )
 
 
 def _lowest_fret_position(pitch: int, tuning: Tuning) -> TabPosition | None:
@@ -221,61 +231,53 @@ def _propose_melody(
     )
 
 
-def _arrange_fingerstyle(
-    piece: Piece,
-    tuning: Tuning,
-    seed: int | None,
-    pitch_prior: Sequence[Note] | None = None,
-    melody_engine: MelodyEngine = "rules",
-) -> Arrangement:
-    """The fingerstyle arrangement: a shape per bar (v5 spec 5.2), a melody
-    drawn from the pitches each bar's shape can reach (spec 5.5), pulled
-    toward ``pitch_prior`` if given (v5 spec 5.5), then the one-guitar part
-    around it, its identity repair (v5 spec 5.2) and its performance:
-    dynamics and let-ring (v5 spec 5.1). The melody comes from
-    ``melody_engine``: the tune engine's statistics of real tunes (v6), or
-    the rules engine's hooked, arched phrases (v5 spec 5.3)."""
+@dataclasses.dataclass(frozen=True)
+class _Hands:
+    """What every fingerstyle candidate of a piece shares: a shape per bar
+    (v5 spec 5.2) and the hand holding each."""
+
+    bars: tuple[VoicedChord, ...]
+    hands: tuple[HandShape, ...]
+
+
+def _melody_request(
+    piece: Piece, tuning: Tuning, pitch_prior: Sequence[Note] | None
+) -> tuple[engines.MelodyRequest, _Hands]:
+    """What a melody engine writes over, built once per piece: the pitches
+    each bar's shape can reach (spec 5.5; the final bar's per spec 5.3), the
+    median of them as tessitura centre, and ``pitch_prior`` if given (v5 spec
+    5.5); with the shapes and hands the guitar part is arranged on. Nothing
+    here takes the seed."""
     scale, progression = piece.scale, piece.progression
-    bars_per_chord, tempo_bpm = piece.bars_per_chord, piece.tempo_bpm
-    bars = choose_bar_shapes(progression, bars_per_chord=bars_per_chord, tuning=tuning)
-    hands = [hand_shape(v, tuning) for v in bars]
-    n_bars = len(bars)
+    bars = choose_bar_shapes(progression, bars_per_chord=piece.bars_per_chord, tuning=tuning)
+    hands = tuple(hand_shape(v, tuning) for v in bars)
     allowed = [hand.allowed for hand in hands]
     allowed[-1] = final_bar_pitches(
         hands[-1], cadence_pc(scale, progression[-1]), essential_pcs(progression[-1])
     )
     center = statistics.median_low([p for pitches in allowed for p in sorted(pitches)])
-    if melody_engine == "tune":
-        melody = tuple(
-            generate_tune(
-                scale=scale,
-                progression=progression,
-                bars_per_chord=bars_per_chord,
-                tempo_bpm=tempo_bpm,
-                seed=seed,
-                tessitura_center=center,
-                allowed_pitches=allowed,
-                final_whole_note=True,
-                pitch_prior=pitch_prior,
-            )
-        )
-    else:
-        melody = tuple(
-            generate_melody(
-                scale=scale,
-                progression=progression,
-                bars_per_chord=bars_per_chord,
-                tempo_bpm=tempo_bpm,
-                seed=seed,
-                tessitura_center=center,
-                allowed_pitches=allowed,
-                final_whole_note=True,
-                phrase_shaping=True,
-                pitch_prior=pitch_prior,
-            )
-        )
+    request = engines.MelodyRequest(
+        piece=piece,
+        allowed=tuple(allowed),
+        center=center,
+        pitch_prior=None if pitch_prior is None else tuple(pitch_prior),
+    )
+    return request, _Hands(bars=bars, hands=hands)
+
+
+def _arrange_around(
+    piece: Piece, tuning: Tuning, shared: _Hands, melody: tuple[Note, ...]
+) -> Arrangement:
+    """The fingerstyle arrangement around one candidate's ``melody``: the
+    one-guitar part on ``shared``'s shapes and hands, its identity repair
+    (v5 spec 5.2) and its performance: dynamics and let-ring (v5 spec 5.1).
+    Neither the shapes nor the hands are changed: the repair returns its own."""
+    progression = piece.progression
+    bars_per_chord, tempo_bpm = piece.bars_per_chord, piece.tempo_bpm
+    bars = shared.bars
+    n_bars = len(bars)
     # One shape and hand per bar, so the part is arranged bar by bar.
-    part = arrange_fingerstyle(bars, melody, hands, bars_per_chord=1, tempo_bpm=tempo_bpm)
+    part = arrange_fingerstyle(bars, melody, shared.hands, bars_per_chord=1, tempo_bpm=tempo_bpm)
     part, bars = repair_identity(
         part,
         bars,
@@ -333,8 +335,8 @@ def arrange_candidates(
     """
     piece = _validated_piece(scale, progression, bars_per_chord, tempo_bpm)
     _validate_candidates(candidates)
-    _validate_engine(melody_engine)
     _validate_pick(melody_pick, melody_engine, style)
+    _validate_prior(melody_proposer is not None, melody_engine, style)
     return _ranked_candidates(
         piece,
         style=style,
@@ -370,10 +372,11 @@ def _ranked_candidates(
     prior = (
         None if melody_proposer is None else _propose_melody(melody_proposer, piece, tuning, base)
     )
-    arrangements = [
-        _arrange_fingerstyle(piece, tuning, s, prior, melody_engine)
-        for s in candidate_seeds(base, candidates)
-    ]
+    engine = engines.engine(melody_engine)
+    request, shared = _melody_request(piece, tuning, prior)
+    engine.check(request)
+    melodies = engine.write(request, candidate_seeds(base, candidates))
+    arrangements = [_arrange_around(piece, tuning, shared, m) for m in melodies]
     dists: list[float | None] = [None] * len(arrangements)
     if melody_pick == "phrase":  # one batched model run over every candidate
         dists = list(
@@ -621,9 +624,8 @@ def _rank_by_audio(
                 candidate, wav, piece, sound=sound, tuning=tuning, humanize_seed=seed
             )
         rows = scorer.score(wavs)
-    scale_s = (
-        aesthetics.SYMBOLIC_SCALE_RULES if melody_engine == "rules" else aesthetics.SYMBOLIC_SCALE
-    )
+    rules_terms = engines.traits(melody_engine).score_terms == "rules"
+    scale_s = aesthetics.SYMBOLIC_SCALE_RULES if rules_terms else aesthetics.SYMBOLIC_SCALE
     best = aesthetics.choose_by_audio(top, rows, symbolic_scale=scale_s)
     return top[best], {"CE": rows[best]["CE"], "PQ": rows[best]["PQ"]}
 
@@ -662,10 +664,10 @@ def _resolve_options(
     """The options of :func:`compose_with_options` checked and resolved. The
     pick is checked against the engine asked for, before strum and arpeggio
     drop both, and the candidate default follows the pick they keep."""
-    _validate_engine(melody_engine)
     if melody_pick is None:
-        melody_pick = "phrase" if melody_engine == "tune" else "bands"
+        melody_pick = engines.traits(melody_engine).default_pick
     _validate_pick(melody_pick, melody_engine, style)
+    _validate_prior(melody_model is not None, melody_engine, style)
     fingerstyle = style == "fingerstyle"
     pick: MelodyPick = melody_pick if fingerstyle else "bands"
     if candidates is None:

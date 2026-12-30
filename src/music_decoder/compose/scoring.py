@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, get_args
 
 import numpy as np
 
-from music_decoder.compose import metrics
+from music_decoder.compose import engines, metrics
 from music_decoder.compose.model import Arrangement, Piece
 from music_decoder.compose.model import MelodyEngine as MelodyEngine
 from music_decoder.compose.model import MelodyPick as MelodyPick
@@ -104,8 +104,10 @@ def validate_pick(melody_pick: str, melody_engine: str) -> None:
     melodies can be ranked by."""
     if melody_pick not in get_args(MelodyPick):
         raise ValueError(f"melody_pick must be 'bands' or 'phrase', got {melody_pick!r}")
-    if melody_pick == "phrase" and melody_engine != "tune":
-        raise ValueError('melody_pick="phrase" needs melody_engine="tune"')
+    phrase_engines = engines.names_with(lambda t: t.phrase_pick)
+    if melody_pick == "phrase" and melody_engine not in phrase_engines:
+        names = engines.quoted(phrase_engines, quote='"')
+        raise ValueError(f'melody_pick="phrase" needs melody_engine={names}')
 
 
 def score_arrangement(
@@ -122,15 +124,15 @@ def score_arrangement(
 ) -> float:
     """The symbolic score of a fingerstyle arrangement (higher is better).
 
-    ``melody_engine`` picks the melody terms: v5's for ``"rules"``, the
-    distance from real melodies' bands for ``"tune"``, which needs ``scale``
-    (``ValueError`` without it). With ``melody_pick="phrase"`` (tune engine
-    only) the band term is replaced by ``-W_PHRASE x`` :func:`phrase_distance`;
-    a caller that has it already (from :func:`phrase_distances`) passes it as
-    ``phrase_dist``.
+    ``melody_engine``'s ``score_terms`` trait picks the melody terms: v5's
+    for ``"rules"``, the distance from real melodies' bands for ``"bands"``
+    (the tune engine's), which needs ``scale`` (``ValueError`` without it).
+    With ``melody_pick="phrase"`` (tune engine only) the band term is
+    replaced by ``-W_PHRASE x`` :func:`phrase_distance`; a caller that has it
+    already (from :func:`phrase_distances`) passes it as ``phrase_dist``.
     """
     validate_pick(melody_pick, melody_engine)
-    if melody_engine == "tune":
+    if melody_engine in engines.names_with(lambda t: t.score_terms == "bands"):
         if scale is None:
             raise ValueError('score_arrangement(melody_engine="tune") needs the scale')
         piece = Piece(scale, tuple(progression), bars_per_chord, tempo_bpm)
