@@ -934,9 +934,9 @@ chord scale) live in [compose/harmony.py](../src/music_decoder/compose/harmony.p
    `ranked_scores` then applies a **ladder**: level 0 keeps the admissible
    candidates; if none is left, level 1 keeps only R1 and R2; level 2 is
    the plain score. The lowest level with any finite score is used. Only
-   level 2 can emit a forbidden interval, and only with a custom pitch
-   window too narrow to avoid one; no evaluation matrix, sweep or sample
-   command has needed level 1 or 2. The note is sampled from the softmax
+   level 2 can emit a forbidden interval, and only when a bar's
+   `allowed_pitches` are too narrow to avoid one; no evaluation matrix,
+   sweep or sample command has needed level 1 or 2. The note is sampled from the softmax
    of those scores with the seeded generator, one draw per note as in
    version 2, so the rhythm plan, and with it the rhythm metrics, is
    identical to version 2 for a given seed.
@@ -1141,8 +1141,9 @@ strings (`tab_for_midi_notes`).
 
 **Best of N** ([compose/scoring.py](../src/music_decoder/compose/scoring.py)).
 `arrange_candidates(..., candidates=N)` arranges N pieces, candidate k from the
-k-th of `candidate_seeds`, scores each with `score_arrangement` and returns them best first, ties to the
-lower k. For the `"rules"` engine the score is a weighted sum
+k-th of `candidate_seeds`, scores each with `scoring.score_checked` (the score
+`score_arrangement` gives, without checking the pick again) and returns them
+best first, ties to the lower k. For the `"rules"` engine the score is a weighted sum
 of P3 (+3), A2 (+1), M1 (+2), M2 (+1), rhythm entropy (+1), M3 (-1.5), M5 (+1),
 M11b (+1), hook (+1), peak (+1), arch (+1), ambitus (+1), shape moves (-0.5)
 and a final-voicing fallback (-3), with a neutral value for a term with nothing
