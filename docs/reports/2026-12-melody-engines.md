@@ -3,6 +3,24 @@
 Design: `docs/superpowers/specs/2026-12-29-melody-engines-design.md` (sections 7.3 and 7.4). Script:
 `spikes/melody_algos/engine_port_check.py`. Branch `feat/melody-engines`, run of 2026-12-30.
 
+## Result
+
+The port check passed: under the research conditions the three new melody engines, `imitation`,
+`diffusion` and `rhythm-pitch`, each rate within 0.08 of their research proofs of concept, and the pass
+line was 0.30. Limited to the pitches a guitar hand can reach in standard tuning, their rating did not
+fall but rose, by about 0.2 to 0.4 once the copied tunes are allowed for, which the copy guard replaces
+(the copy guard is the composer's wrapper that checks each melody for an 11-note run copied from a
+training song and draws a copying melody again); this run does not show why. A higher rating here is
+not evidence that the guitar-limited melodies are better, only that the limit did not push their
+surprise away from that of typical real tunes. The copy guard made 13 redraws for `diffusion` and 27 for
+`rhythm-pitch` over 400 melodies each, and none for `imitation`.
+
+About half of `imitation`'s candidates (48% of 400) repeat six or more consecutive notes of their seed
+song's melody (the seed song is the real training song whose passage an `imitation` melody takes its
+structure from), transposed, while passing the 11-note copy check (see "What the numbers do not show").
+
+"Rating", "redraw" and the other terms are explained in the terms below.
+
 ## Terms
 
 Terms used in this report:
@@ -28,19 +46,6 @@ Terms used in this report:
   directions, repeated bars) an `imitation` melody takes, and the song it comes from.
 - **Realisation**: one drawing of new pitches over a seed passage's structure by `imitation`; a seed
   passage none of whose tries fits is dropped for another.
-
-## Result
-
-The port check passed: under the research conditions the three new melody engines, `imitation`,
-`diffusion` and `rhythm-pitch`, each rate within 0.08 of their research proofs of concept, and the pass
-line was 0.30. Limited to the pitches a guitar hand can reach in standard tuning, their rating did not
-fall but rose, by about 0.2 to 0.4 once the copied tunes that the copy guard replaces are allowed for;
-this run does not show why. A higher rating here is not evidence that the guitar-limited melodies are
-better, only that the limit did not push their surprise away from that of typical real tunes. The copy
-guard made 13 redraws for `diffusion` and 27 for `rhythm-pitch` over 400 melodies each, and none for
-`imitation`. About half of `imitation`'s candidates (48% of 400) repeat six or more consecutive notes
-of their seed song's melody, transposed, while passing the 11-note copy check (see "What the numbers do
-not show").
 
 ## Research conditions: did the engines survive the port?
 
