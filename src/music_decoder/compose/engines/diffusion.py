@@ -3,9 +3,11 @@
 Ported from ``spikes/melody_algos/masked_diffusion`` (spec 6.5). Each of the 64
 eighth slots is one of 33 classes, 32 relative pitches or "no onset"; the
 network also reads MASK. A melody starts with slots 0..56 MASK and 57..63 "no
-onset" and is written one slot per step in a random order at temperature 0.95,
-each slot drawing only from the grid's mask (slot 56 must sound). The weights
-ship in ``diffusion.npz`` and load on the first draw.
+onset" and is written one slot per step in a random order at temperature 0.95.
+The grid's mask limits pitch, not rhythm: a slot's chance of "no onset" is the
+network's, and its allowed pitches share the rest (slot 56 must sound, so its
+allowed pitches share all of it). The weights ship in ``diffusion.npz`` and
+load on the first draw.
 """
 
 from __future__ import annotations
@@ -153,13 +155,32 @@ def probabilities(
     temp: float,
 ) -> npt.NDArray[np.float64]:
     """[B, 64, 33]: the network's class probabilities at temperature ``temp``,
-    zero where not ``allowed``."""
+    limited to ``allowed`` by :func:`limit`."""
     logits = net(torch.from_numpy(x), cond["root"], cond["quality"], cond["mode"], cond["tempo"])
     scaled: npt.NDArray[np.float64] = logits.double().numpy() / temp
-    scaled = np.where(allowed, scaled, -np.inf)
     scaled -= scaled.max(-1, keepdims=True)
     p = np.exp(scaled)
-    out: npt.NDArray[np.float64] = p / p.sum(-1, keepdims=True)
+    return limit(p / p.sum(-1, keepdims=True), allowed)
+
+
+def limit(q: npt.NDArray[np.float64], allowed: npt.NDArray[np.bool_]) -> npt.NDArray[np.float64]:
+    """``q`` [..., 33] limited to ``allowed`` (broadcast to it) in pitch, not in rhythm.
+
+    Where "no onset" is allowed it keeps its probability and the allowed
+    pitches share the rest in proportion to theirs; where it is not, the
+    allowed pitches share all of it. Allowed pitches whose probabilities sum
+    to 0 share equally. Every slot is taken to allow some pitch (the grid
+    guarantees it)."""
+    allowed = np.broadcast_to(allowed, q.shape)
+    pitch_ok, no_ok = allowed[..., :N_PITCH], allowed[..., NO]
+    pitches = np.where(pitch_ok, q[..., :N_PITCH], 0.0)
+    total = pitches.sum(-1, keepdims=True)
+    uniform = pitch_ok / np.maximum(pitch_ok.sum(-1, keepdims=True), 1)
+    share = np.where(total > 0, pitches / np.where(total > 0, total, 1.0), uniform)
+    no = np.where(no_ok, q[..., NO], 0.0)
+    out = np.empty_like(q)
+    out[..., :N_PITCH] = share * (1.0 - no)[..., None]
+    out[..., NO] = no
     return out
 
 
@@ -201,8 +222,8 @@ def sample(
 
 def cadence_start(grid: Grid, n: int) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.bool_]]:
     """``n`` rows of MASK with the last bar's rhythm clamped (slot 56 must be an
-    onset, 57..63 hold it), and per slot the classes allowed: the grid's mask
-    and "no onset", which slot 56 may not take."""
+    onset, 57..63 hold it), and per slot the classes allowed (see
+    :func:`limit`): the grid's mask and "no onset", which slot 56 may not take."""
     x0 = np.full((n, N_SLOTS), MASK, np.int64)
     x0[:, LAST + 1 :] = NO
     allowed = np.zeros((N_SLOTS, N_CLASSES), bool)

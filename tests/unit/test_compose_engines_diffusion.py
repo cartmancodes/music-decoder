@@ -12,7 +12,8 @@ import pytest
 from music_decoder.compose import api
 from music_decoder.compose.engines import MelodyRequest, diffusion
 from music_decoder.compose.engines.diffusion import DiffusionEngine
-from music_decoder.compose.engines.grid import make_grid
+from music_decoder.compose.engines.grid import N_PITCH, N_SLOTS, NO, make_grid
+from music_decoder.compose.harmony import tonic_pc
 from music_decoder.compose.model import Piece
 from music_decoder.compose.phrase_tokens import QUALITIES
 from music_decoder.compose.rules import cadence_pc
@@ -88,6 +89,43 @@ def test_extreme_tempos_and_an_unusual_chord_write_a_melody(tempo):
         assert len(melody) >= 8
         for n in melody:
             assert n.pitch in request.allowed[_bar(request, n.start_s)]
+
+
+def test_the_mask_does_not_change_the_chance_of_no_onset():
+    net = diffusion.read_model(diffusion.DIFFUSION_PATH).net
+    grid = make_grid(REQ, "diffusion")
+    x = np.full((1, N_SLOTS), NO, dtype=np.int64)
+    x[0, [0, 8, 16, 24]] = [12, 16, 19, 14]
+    x[0, [3, 10, 25, 40, 56]] = diffusion.MASK
+    every = np.ones((N_SLOTS, diffusion.N_CLASSES), dtype=bool)
+    half = every.copy()
+    half[:, 0:N_PITCH:2] = False  # every other pitch hidden in every slot
+    cond = diffusion.grid_cond(grid, 1)
+    p_every = diffusion.probabilities(net, x, cond, every, diffusion.TEMPERATURE)
+    p_half = diffusion.probabilities(net, x, cond, half, diffusion.TEMPERATURE)
+    np.testing.assert_allclose(p_half[..., NO], p_every[..., NO], rtol=0, atol=1e-12)
+    np.testing.assert_allclose(p_half.sum(-1), 1.0, rtol=0, atol=1e-12)
+    assert (p_half[..., 0:N_PITCH:2] == 0).all()
+
+
+def _wide(request: MelodyRequest) -> MelodyRequest:
+    """``request``'s piece with the same 30 pitches in every bar, from a
+    tonic at or below MIDI 67 (the research range)."""
+    piece = request.piece
+    tonic = tonic_pc(piece.scale)
+    a = max(p for p in range(68) if p % 12 == tonic)
+    bars = tuple(frozenset(range(a - 12, a + 18)) for _ in range(piece.n_bars))
+    return MelodyRequest(piece=piece, allowed=bars, center=a + 2)
+
+
+def test_the_guitar_limit_does_not_thin_the_melody():
+    guitar = request_for("E:minor", "Em Am Em B", bars_per_chord=2, tempo=78)
+    seeds = list(range(50))
+    notes = [
+        np.mean([len(m) for m in DiffusionEngine().write(r, seeds)])
+        for r in (guitar, _wide(guitar))
+    ]
+    assert abs(notes[0] - notes[1]) <= 1.5, notes
 
 
 def test_constructing_reads_no_file(monkeypatch):
