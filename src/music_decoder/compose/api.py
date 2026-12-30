@@ -211,12 +211,20 @@ def _thumb_context(
     )
 
 
+def _bar_shapes(piece: Piece, tuning: Tuning) -> tuple[VoicedChord, ...]:
+    """The piece's shape per bar (v5 spec 5.2)."""
+    return choose_bar_shapes(piece.progression, bars_per_chord=piece.bars_per_chord, tuning=tuning)
+
+
 def _propose_melody(
-    proposer: MelodyProposer, piece: Piece, tuning: Tuning, seed: int
+    proposer: MelodyProposer,
+    piece: Piece,
+    bars: tuple[VoicedChord, ...],
+    tuning: Tuning,
+    seed: int,
 ) -> tuple[Note, ...]:
     """``proposer``'s melody over the thumb pattern of the piece's per-bar
-    shapes, made once per piece (v5 rulings F5a, F5b)."""
-    bars = choose_bar_shapes(piece.progression, bars_per_chord=piece.bars_per_chord, tuning=tuning)
+    shapes ``bars``, made once per piece (v5 rulings F5a, F5b)."""
     return tuple(
         proposer.propose(
             _thumb_context(bars, tuning, tempo_bpm=piece.tempo_bpm),
@@ -237,15 +245,20 @@ class _Hands:
 
 
 def _melody_request(
-    piece: Piece, tuning: Tuning, pitch_prior: Sequence[Note] | None
+    piece: Piece,
+    tuning: Tuning,
+    pitch_prior: Sequence[Note] | None,
+    bars: tuple[VoicedChord, ...] | None = None,
 ) -> tuple[engines.MelodyRequest, _Hands]:
     """What a melody engine writes over, built once per piece: the pitches
     each bar's shape can reach (spec 5.5; the final bar's per spec 5.3), the
     median of them as tessitura centre, and ``pitch_prior`` if given (v5 spec
-    5.5); with the shapes and hands the guitar part is arranged on. Nothing
+    5.5); with the shapes and hands the guitar part is arranged on. The
+    shapes are ``bars`` when the caller has chosen them already. Nothing
     here takes the seed."""
     scale, progression = piece.scale, piece.progression
-    bars = choose_bar_shapes(progression, bars_per_chord=piece.bars_per_chord, tuning=tuning)
+    if bars is None:
+        bars = _bar_shapes(piece, tuning)
     hands = tuple(hand_shape(v, tuning) for v in bars)
     allowed = [hand.allowed for hand in hands]
     allowed[-1] = final_bar_pitches(
@@ -367,11 +380,13 @@ def _ranked_candidates(
     if style != "fingerstyle":
         return (_arrange_single(piece, style, tuning, seed),)
     base = _seed_used(seed)
-    prior = (
-        None if melody_proposer is None else _propose_melody(melody_proposer, piece, tuning, base)
-    )
+    # The shapes are chosen once, where they are first needed.
+    bars, prior = None, None
+    if melody_proposer is not None:
+        bars = _bar_shapes(piece, tuning)
+        prior = _propose_melody(melody_proposer, piece, bars, tuning, base)
     engine = engines.engine(melody_engine)
-    request, shared = _melody_request(piece, tuning, prior)
+    request, shared = _melody_request(piece, tuning, prior, bars)
     engine.check(request)
     melodies = engine.write(request, candidate_seeds(base, candidates))
     arrangements = [_arrange_around(piece, tuning, shared, m) for m in melodies]

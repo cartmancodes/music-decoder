@@ -653,8 +653,9 @@ arrange(...)                                   # pure: no files, no YAML
   │
   │ fingerstyle (one playable part, §5.3.1; v5 §5.3.2; the engines §5.3.4):
   │   engine = engines.engine(melody_engine)   # the registry; created on first use
-  │   _melody_request(piece, tuning, prior)    # once per compose:
-  │     choose_bar_shapes(...)                 #   one shape per bar (Viterbi)
+  │   _melody_request(piece, tuning, prior, bars)  # once per compose:
+  │     choose_bar_shapes(...)                 #   one shape per bar (Viterbi), unless
+  │                                            #   chosen already for a melody model
   │     hand_shape(shape, tuning) per bar      #   what the held shape can reach
   │     → (MelodyRequest(piece, allowed, center, pitch_prior), hands)
   │                                            #   hands: _Hands, each bar's shape and hand

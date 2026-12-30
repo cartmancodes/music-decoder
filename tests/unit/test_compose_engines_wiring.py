@@ -96,11 +96,20 @@ def test_no_engine_name_is_tested_outside_the_registry():
         assert _engine_name_tests(inspect.getsource(mod)) == [], mod.__name__
 
 
-def test_the_request_is_built_once_per_compose(monkeypatch):
+@pytest.mark.parametrize("proposer", [None, FAKE_PROPOSER])
+def test_the_request_is_built_once_per_compose(monkeypatch, proposer):
     calls = []
     real = api.choose_bar_shapes
     monkeypatch.setattr(api, "choose_bar_shapes", lambda *a, **k: calls.append(1) or real(*a, **k))
-    api.arrange(SCALE, PROG, bars_per_chord=2, seed=5, candidates=6, melody_engine="tune")
+    api.arrange(
+        SCALE,
+        PROG,
+        bars_per_chord=2,
+        seed=5,
+        candidates=6,
+        melody_engine="tune",
+        melody_proposer=proposer,
+    )
     assert len(calls) == 1
 
 
