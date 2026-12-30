@@ -12,6 +12,7 @@ import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import cached_property
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -104,7 +105,7 @@ def problems(spec: Spec, tune: Sequence[Sequence[int]]) -> list[str]:
         out.append(f"fewer than {MIN_NOTES} notes")
     slots = [int(s) for s, _ in tune]
     pitches = [int(p) for _, p in tune]
-    if any(b <= a for a, b in zip(slots, slots[1:])):
+    if any(b <= a for a, b in pairwise(slots)):
         out.append("slots do not rise strictly")
     if slots and not (0 <= slots[0] and slots[-1] < spec.n_slots):
         out.append("a slot is outside the piece")
@@ -115,7 +116,8 @@ def problems(spec: Spec, tune: Sequence[Sequence[int]]) -> list[str]:
         out.append("a pitch is outside MIDI 36..96")
     if pitches and not readable(spec, pitches):
         out.append(
-            "a pitch is outside what the judges read (-12..+17 from the tonic at or below the median)"
+            "a pitch is outside what the judges read "
+            "(-12..+17 from the tonic at or below the median)"
         )
     return out
 
@@ -137,7 +139,7 @@ def to_notes(spec: Spec, tune: Sequence[Sequence[int]]) -> list[Note]:
     ends = [s for s, _ in tune[1:]] + [spec.n_slots]
     return [
         Note(s * eighth, (s + 0.95 * (e - s)) * eighth, int(p), 80, 1.0)
-        for (s, p), e in zip(tune, ends)
+        for (s, p), e in zip(tune, ends, strict=True)
     ]
 
 
@@ -146,21 +148,22 @@ def from_notes(spec: Spec, notes: Iterable[Note]) -> list[list[int]]:
     return [[round(n.start_s / eighth), int(n.pitch)] for n in notes]
 
 
-def write_tunes(path: Path, rows: Iterable[dict]) -> None:
-    """Rows are ``{"piece": index, "k": candidate number, "tune": [[slot, pitch], ...]}``."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w") as fh:
-        for row in rows:
-            fh.write(json.dumps(row) + "\n")
-
-
-def read_tunes(path: Path) -> list[dict]:
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-
-
 __all__ = [
-    "MIDDLE", "MIN_NOTES", "QUALITIES", "READ_HI", "READ_LO", "REL_HI", "REL_LO", "ROOT", "SLOTS_PER_BAR",
-    "TUNES_PER_PIECE", "Spec", "from_notes", "pieces", "problems", "read_tunes", "readable",
-    "reading_anchor", "to_notes",
-    "write_tunes",
-]  # fmt: skip
+    "MIDDLE",
+    "MIN_NOTES",
+    "QUALITIES",
+    "READ_HI",
+    "READ_LO",
+    "REL_HI",
+    "REL_LO",
+    "ROOT",
+    "SLOTS_PER_BAR",
+    "TUNES_PER_PIECE",
+    "Spec",
+    "from_notes",
+    "pieces",
+    "problems",
+    "readable",
+    "reading_anchor",
+    "to_notes",
+]
