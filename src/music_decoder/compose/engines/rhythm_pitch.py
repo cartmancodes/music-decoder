@@ -20,6 +20,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
@@ -27,6 +28,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from music_decoder.compose.engines.data import ENGINE_DATA, float32_state, read_npz
 from music_decoder.compose.engines.grid import (
     LAST,
     N_PITCH,
@@ -39,6 +41,9 @@ from music_decoder.compose.engines.grid import (
 )
 from music_decoder.compose.phrase_tokens import QUALITIES
 from music_decoder.errors import CompositionError
+
+if TYPE_CHECKING:
+    from numpy.lib.npyio import NpzFile
 
 NO_PITCH, BOS_PITCH = NO, N_PITCH + 1  # pitch-stream tokens for "no onset" and "start"
 TEMPO_EDGES = (80, 95, 110, 125, 140)  # six tempo buckets
@@ -59,7 +64,7 @@ META = {
     "max_dist": MAX_DIST,
 }
 
-RHYTHM_PITCH_PATH = Path(__file__).resolve().parent.parent / "data" / "engines" / "rhythm_pitch.npz"
+RHYTHM_PITCH_PATH = ENGINE_DATA / "rhythm_pitch.npz"
 PREFIXES = ("rhythm", "pitch")  # the weights of each model are under "<prefix>.<name>"
 
 
@@ -290,28 +295,19 @@ class RhythmPitchModels:
 
 def read_models(path: Path) -> RhythmPitchModels:
     """The networks of the weights file at ``path``; CompositionError names the path on failure."""
-    if not path.is_file():
-        raise CompositionError(f"melody engine data not found: {path}")
-    try:
-        with np.load(path, allow_pickle=False) as z:
-            meta = json.loads(str(z["meta"][0]))
-            states = {
-                prefix: {
-                    k[len(prefix) + 1 :]: torch.from_numpy(np.asarray(z[k], dtype=np.float32))
-                    for k in z.files
-                    if k.startswith(prefix + ".")
-                }
-                for prefix in PREFIXES
-            }
-        if meta != META:
-            raise ValueError(f"meta {meta}, expected {META}")
-        rhythm, pitch = RhythmModel(), PitchModel()
-        rhythm.load_state_dict(states["rhythm"], strict=True)
-        pitch.load_state_dict(states["pitch"], strict=True)
-        rhythm.eval()
-        pitch.eval()
-    except Exception as exc:
-        raise CompositionError(f"melody engine data not readable: {path} ({exc})") from exc
+    return read_npz(path, _build_models)
+
+
+def _build_models(z: NpzFile) -> RhythmPitchModels:
+    meta = json.loads(str(z["meta"][0]))
+    states = {prefix: float32_state(z, prefix + ".") for prefix in PREFIXES}
+    if meta != META:
+        raise ValueError(f"meta {meta}, expected {META}")
+    rhythm, pitch = RhythmModel(), PitchModel()
+    rhythm.load_state_dict(states["rhythm"], strict=True)
+    pitch.load_state_dict(states["pitch"], strict=True)
+    rhythm.eval()
+    pitch.eval()
     return RhythmPitchModels(rhythm=rhythm, pitch=pitch)
 
 

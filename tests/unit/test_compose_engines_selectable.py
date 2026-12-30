@@ -31,7 +31,7 @@ SCALE = Scale.parse("G:major")
 CHORDS = [ChordSymbol.parse(c) for c in ("G", "Em", "C", "D")]
 NEW_MODULES = tuple(
     f"music_decoder.compose.engines.{m}"
-    for m in ("grid", "copyguard", "diffusion", "rhythm_pitch", "imitation")
+    for m in ("data", "grid", "copyguard", "diffusion", "rhythm_pitch", "imitation")
 )
 
 

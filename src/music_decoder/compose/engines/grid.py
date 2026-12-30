@@ -16,12 +16,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 import numpy.typing as npt
 
 from music_decoder.compose.engines.base import MelodyRequest
+from music_decoder.compose.engines.data import ENGINE_DATA, read_npz
 from music_decoder.compose.harmony import chord_pcs, tonic_pc
 from music_decoder.compose.phrase_tokens import chord_code
 from music_decoder.compose.rules import cadence_pc
@@ -29,12 +30,15 @@ from music_decoder.compose.tune import bar_notes
 from music_decoder.errors import CompositionError, InvalidProgressionError
 from music_decoder.types import Note
 
+if TYPE_CHECKING:
+    from numpy.lib.npyio import NpzFile
+
 BARS, SLOTS_PER_BAR, N_SLOTS, LAST = 8, 8, 64, 56  # LAST: the held last note's slot
 REL_LO, REL_HI, N_PITCH, NO = -12, 19, 32, 32  # NO: the row value of a slot with no onset
 MIN_NOTES, MAX_DRAWS = 8, 12
 ANCHOR_LO, ANCHOR_HI = 24, 96  # the MIDI range the anchor is chosen in
 
-GRID_PATH = Path(__file__).resolve().parent.parent / "data" / "engines" / "grid.npz"
+GRID_PATH = ENGINE_DATA / "grid.npz"
 
 
 @dataclass(frozen=True, eq=False)
@@ -54,19 +58,17 @@ class Grid:
     mask: npt.NDArray[np.bool_]
 
 
+def _read_hist(z: NpzFile) -> npt.NDArray[np.float64]:
+    hist = np.asarray(z["rel_hist"], dtype=np.float64)
+    if hist.shape != (2, N_PITCH):
+        raise ValueError(f"rel_hist {hist.shape}")
+    return hist
+
+
 @cache
 def _rel_hist(path: Path) -> npt.NDArray[np.float64]:
     """Per mode, the share of the training passages' onsets at each relative pitch."""
-    if not path.is_file():
-        raise CompositionError(f"melody engine data not found: {path}")
-    try:
-        with np.load(path, allow_pickle=False) as z:
-            hist = np.asarray(z["rel_hist"], dtype=np.float64)
-    except Exception as exc:
-        raise CompositionError(f"melody engine data not readable: {path} ({exc})") from exc
-    if hist.shape != (2, N_PITCH):
-        raise CompositionError(f"melody engine data not readable: {path} (rel_hist {hist.shape})")
-    return hist
+    return read_npz(path, _read_hist)
 
 
 def _anchor(allowed: Sequence[frozenset[int]], tonic: int, hist: npt.NDArray[np.float64]) -> int:

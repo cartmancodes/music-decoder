@@ -19,11 +19,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
 
 from music_decoder.compose.engines.copyguard import CopyTable, load_copy_table
+from music_decoder.compose.engines.data import ENGINE_DATA, read_npz
 from music_decoder.compose.engines.grid import (
     LAST,
     N_PITCH,
@@ -36,6 +38,9 @@ from music_decoder.compose.engines.grid import (
     GridEngine,
 )
 from music_decoder.errors import CompositionError
+
+if TYPE_CHECKING:
+    from numpy.lib.npyio import NpzFile
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -67,7 +72,7 @@ MAX_DROPPED_SEEDS = 50  # seeds a candidate may drop before the engine gives up
 P = np.arange(REL_LO, REL_HI + 1)  # the pitch axis, relative to the anchor
 NP = N_PITCH
 
-IMITATION_PATH = Path(__file__).resolve().parent.parent / "data" / "engines" / "imitation.npz"
+IMITATION_PATH = ENGINE_DATA / "imitation.npz"
 STATS_SHAPES = {
     "deg": (2, 12, 10, 8, 12),
     "ivl_cnt": (2, 4, MAX_LEAP + 1),
@@ -197,26 +202,24 @@ class ImitationData:
 def read_data(path: Path) -> ImitationData:
     """The tables and library of the file at ``path``; CompositionError names the path
     on failure."""
-    if not path.is_file():
-        raise CompositionError(f"melody engine data not found: {path}")
-    try:
-        with np.load(path, allow_pickle=False) as z:
-            extra = set(z.files) - set(STATS_SHAPES) - set(LIBRARY)
-            if extra:
-                raise ValueError(f"unexpected arrays {sorted(extra)}")
-            stats = {k: np.asarray(z[k], dtype=np.float64) for k in STATS_SHAPES}
-            lib = {k: np.asarray(z[k]) for k in LIBRARY}
-        for k, shape in STATS_SHAPES.items():
-            if stats[k].shape != shape:
-                raise ValueError(f"{k} {stats[k].shape}, expected {shape}")
-        m = len(lib["lib_mode"])
-        for k in LIBRARY:
-            want = (m, SUNG) if k in ("lib_onset", "lib_dir", "lib_change") else (m,)
-            if lib[k].shape != want:
-                raise ValueError(f"{k} {lib[k].shape}, expected {want}")
-        kern, free = kernels(stats)
-    except Exception as exc:
-        raise CompositionError(f"melody engine data not readable: {path} ({exc})") from exc
+    return read_npz(path, _build_data)
+
+
+def _build_data(z: NpzFile) -> ImitationData:
+    extra = set(z.files) - set(STATS_SHAPES) - set(LIBRARY)
+    if extra:
+        raise ValueError(f"unexpected arrays {sorted(extra)}")
+    stats = {k: np.asarray(z[k], dtype=np.float64) for k in STATS_SHAPES}
+    lib = {k: np.asarray(z[k]) for k in LIBRARY}
+    for k, shape in STATS_SHAPES.items():
+        if stats[k].shape != shape:
+            raise ValueError(f"{k} {stats[k].shape}, expected {shape}")
+    m = len(lib["lib_mode"])
+    for k in LIBRARY:
+        want = (m, SUNG) if k in ("lib_onset", "lib_dir", "lib_change") else (m,)
+        if lib[k].shape != want:
+            raise ValueError(f"{k} {lib[k].shape}, expected {want}")
+    kern, free = kernels(stats)
     return ImitationData(
         stats=stats,
         kern=kern,

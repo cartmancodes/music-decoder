@@ -17,6 +17,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
@@ -24,6 +25,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from music_decoder.compose.engines.data import ENGINE_DATA, float32_state, read_npz
 from music_decoder.compose.engines.grid import (
     LAST,
     N_PITCH,
@@ -34,7 +36,9 @@ from music_decoder.compose.engines.grid import (
     limited_threads,
 )
 from music_decoder.compose.phrase_tokens import QUALITIES
-from music_decoder.errors import CompositionError
+
+if TYPE_CHECKING:
+    from numpy.lib.npyio import NpzFile
 
 MASK = N_PITCH + 1  # input-only token 33
 N_CLASSES = N_PITCH + 1  # 32 pitches and "no onset"
@@ -42,7 +46,7 @@ TEMPO_EDGES = (85, 95, 105, 115, 125, 135, 150)  # 8 tempo buckets
 SIZE = {"d": 128, "layers": 4, "heads": 4, "ff": 512, "drop": 0.0}
 TEMPERATURE = 0.95
 
-DIFFUSION_PATH = Path(__file__).resolve().parent.parent / "data" / "engines" / "diffusion.npz"
+DIFFUSION_PATH = ENGINE_DATA / "diffusion.npz"
 WEIGHT_PREFIX = "w."
 
 
@@ -122,25 +126,18 @@ class DiffusionModel:
 
 def read_model(path: Path) -> DiffusionModel:
     """The network of the weights file at ``path``; CompositionError names the path on failure."""
-    if not path.is_file():
-        raise CompositionError(f"melody engine data not found: {path}")
-    try:
-        with np.load(path, allow_pickle=False) as z:
-            meta = json.loads(str(z["meta"][0]))
-            state = {
-                k[len(WEIGHT_PREFIX) :]: torch.from_numpy(np.asarray(z[k], dtype=np.float32))
-                for k in z.files
-                if k.startswith(WEIGHT_PREFIX)
-            }
-        if tuple(meta["tempo_edges"]) != TEMPO_EDGES:
-            raise ValueError(f"tempo_edges {meta['tempo_edges']}, expected {list(TEMPO_EDGES)}")
-        net = Net(meta["d"], meta["layers"], meta["heads"], meta["ff"], drop=0.0)
-        net.load_state_dict(state, strict=True)
-        net.eval()
-        temperature = float(meta["temperature"])
-    except Exception as exc:
-        raise CompositionError(f"melody engine data not readable: {path} ({exc})") from exc
-    return DiffusionModel(net=net, temperature=temperature)
+    return read_npz(path, _build_model)
+
+
+def _build_model(z: NpzFile) -> DiffusionModel:
+    meta = json.loads(str(z["meta"][0]))
+    state = float32_state(z, WEIGHT_PREFIX)
+    if tuple(meta["tempo_edges"]) != TEMPO_EDGES:
+        raise ValueError(f"tempo_edges {meta['tempo_edges']}, expected {list(TEMPO_EDGES)}")
+    net = Net(meta["d"], meta["layers"], meta["heads"], meta["ff"], drop=0.0)
+    net.load_state_dict(state, strict=True)
+    net.eval()
+    return DiffusionModel(net=net, temperature=float(meta["temperature"]))
 
 
 _cached_model = cache(read_model)

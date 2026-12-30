@@ -12,17 +12,22 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
 from numpy.lib.stride_tricks import sliding_window_view
 
 from music_decoder.compose.engines.base import Engine, MelodyRequest
+from music_decoder.compose.engines.data import ENGINE_DATA, read_npz
 from music_decoder.errors import CompositionError
 from music_decoder.types import Note
 
+if TYPE_CHECKING:
+    from numpy.lib.npyio import NpzFile
+
 RUN = 11  # notes in a run
-COPY_PATH = Path(__file__).resolve().parent.parent / "data" / "engines" / "copy_runs.npz"
+COPY_PATH = ENGINE_DATA / "copy_runs.npz"
 
 
 def run_keys(
@@ -63,19 +68,17 @@ class CopyTable:
         return self.has_run(onsets16, [n.pitch for n in melody])
 
 
+def _read_table(z: NpzFile) -> CopyTable:
+    mult = np.asarray(z["mult"], dtype=np.uint64)
+    keys = np.asarray(z["keys"], dtype=np.uint32)
+    if mult.shape != (2 * (RUN - 1),):
+        raise ValueError(f"mult {mult.shape}")
+    return CopyTable(mult=mult, keys=keys)
+
+
 @cache
 def _copy_table(path: Path) -> CopyTable:
-    if not path.is_file():
-        raise CompositionError(f"melody engine data not found: {path}")
-    try:
-        with np.load(path, allow_pickle=False) as z:
-            mult = np.asarray(z["mult"], dtype=np.uint64)
-            keys = np.asarray(z["keys"], dtype=np.uint32)
-    except Exception as exc:
-        raise CompositionError(f"melody engine data not readable: {path} ({exc})") from exc
-    if mult.shape != (2 * (RUN - 1),):
-        raise CompositionError(f"melody engine data not readable: {path} (mult {mult.shape})")
-    return CopyTable(mult=mult, keys=keys)
+    return read_npz(path, _read_table)
 
 
 def load_copy_table() -> CopyTable:
