@@ -1714,7 +1714,7 @@ Loaded by
 [config/hyperparameters.py](../src/music_decoder/config/hyperparameters.py)
 `load_hyperparameters(path)` into a frozen
 [`HyperparameterSet`](../src/music_decoder/config/hyperparameters.py).
-The `id` field (currently `2026-05-08-v2-baseline`) is stamped into
+The `id` field (currently `2026-10-08-v3-guitarset-tuned`) is stamped into
 every `AnalysisResult.metadata["hyperparameter_set"]`. Sections:
 
 - `basic_pitch` — onset/frame thresholds, min note length, freq bounds.
