@@ -68,10 +68,25 @@ A name is deleted when a whole-word search of `src/`, `tests/`, `scripts/` and `
 of it outside its own definition and its own tests. Its tests go with it. A name stays when:
 
 - it is listed in an `__all__` that `tests/unit/test_public_contract.py` checks, or
-- it is read from or written to a stored file (a shipped `.npz`, a take's manifest, a YAML key), or
+- it is read from or written to a stored file (a shipped `.npz`, a take's manifest), or
+- it is a field of a result that is written out (an analysis saved as JSON, a manifest): the recorded
+  outputs of section 8 decide, and a field whose removal changes one of them stays, or
+- it is a configuration key (below), or
 - the search finds a use the audits missed. The builder then leaves it and says so in the hand-over.
 
 The audits ran this search once. The builder runs it again for every name before deleting it.
+
+**Configuration keys stay.** When the only reader of a key of `config/hyperparameters.yaml` is deleted
+(`rhythmic_snap_confidence_threshold`, and possibly `median_filter_window`,
+`windowed_segment_length_s` and `windowed_hop_s`), the function goes but the key, its dataclass field
+and its test fixtures stay. Removing a key changes what the app's About tab shows, and a
+configuration file that still holds the key might no longer load. The hand-over lists every key left
+without a reader, for the owner to decide.
+
+**Documents follow the code.** A line of `docs/usage.md`, `docs/architecture-overview.md` or
+`docs/architecture-technical.md` that describes a deleted or moved name is corrected in the same
+commit. Plans, specs and reports under `docs/superpowers/` and `docs/reports/` are records and are not
+changed.
 
 ### 4.2 What the audits found (to be confirmed name by name)
 
@@ -81,14 +96,14 @@ The audits ran this search once. The builder runs it again for every name before
   (`transcription/post_processing.py`; this second pipeline also contradicts the live one, which merges
   before it drops); `key/windowed.py` and `KeyDetectionResult.windowed_segments`;
   `label_to_root_quality` (`chords/templates.py`); the `explicit` parameter of `find_ffmpeg`;
-  `rhythmic_snap_confidence_threshold` (its only reader is `apply_post_processing`).
+  the reading of `rhythmic_snap_confidence_threshold` (its only reader is `apply_post_processing`; the key itself stays, see 4.1).
 - **Fields nothing reads.** `AudioSource.requested_tuning`; `AudioSource.declared_kind` if its only
   reader is `isolate_guitar`; `LoadedAudio.sha256`, together with the hashing of the whole input file
   that fills it. The hash goes only if no output file or printed line contains it.
 - **App code never called.** `ui/components/{chromagram,waveform,confidence}.py`, the unused part of
   `ui/components/chord_progression.py`, `render_svg_fretboard` (`tabs/render.py`), `configure_logging`
   and `_JsonFormatter`. `docs/architecture-overview.md` claims a fretboard view in the app; that line is
-  corrected.
+  corrected, and so is any other by the rule above.
 - **Renderer shims kept for tests.** `fold_bass` (`productionize/boombap_beat.py`), `pitch_name`
   (`verse.py`), `write_strings_midi` and `fluidsynth_command` (`instruments/strings.py`),
   `manifest_kwargs` and `composition_kwargs` (`song.py`). Their tests are pointed at the real functions
@@ -179,7 +194,7 @@ working directory; fixing it changes what the app shows.
 ## 8. How it is checked
 
 - **Recorded outputs.** Before the first change, `scripts/refactor_digests.py record` on the branch's
-  first commit; after every task, `check`. It covers composes of every style and engine, renders of
+  first commit; after every task (not every commit: a check takes about four minutes), `check`. It covers composes of every style and engine, renders of
   every lead and beat, analyses, and the text of every command. Expected difference at the end: none.
   The baseline file is deleted in the last commit, as in the earlier passes.
 - **Every merge has a test written first** that pins the old behaviour of both sites, where no
@@ -204,3 +219,5 @@ working directory; fixing it changes what the app shows.
 - `configure_logging` is deleted, not wired in: wiring it in would change what the commands print.
 - The two audit items in the non-goals are left out.
 - The audits' findings are taken as leads, not as facts: each is confirmed before it is acted on.
+- Configuration keys left without a reader stay and are reported (section 4.1).
+- The three living documents are corrected where they describe deleted code; records are not.
