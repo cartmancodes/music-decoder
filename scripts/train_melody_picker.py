@@ -264,8 +264,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    d = model.to_dict()
     out.parent.mkdir(parents=True, exist_ok=True)
-    write_whole(out, json.dumps(model.to_dict()) + "\n", suffix=".tmp")
+    write_whole(out, json.dumps(d) + "\n", suffix=".tmp")
 
     print(
         f"name truth, {FOLDS}-fold by file: {_sentence(name_cv)};"
