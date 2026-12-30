@@ -163,6 +163,27 @@ def _accompaniment_notes(
     return out
 
 
+def to_pretty_midi(note: Note) -> pretty_midi.Note:
+    """``note`` as a ``pretty_midi.Note`` (its confidence dropped)."""
+    return pretty_midi.Note(
+        velocity=int(note.velocity),
+        pitch=int(note.pitch),
+        start=float(note.start_s),
+        end=float(note.end_s),
+    )
+
+
+def from_pretty_midi(note: pretty_midi.Note) -> Note:
+    """A ``pretty_midi.Note`` as a ``Note`` of confidence 1."""
+    return Note(
+        start_s=float(note.start),
+        end_s=float(note.end),
+        pitch=int(note.pitch),
+        velocity=int(note.velocity),
+        confidence=1.0,
+    )
+
+
 def build_midi(
     *,
     melody: Sequence[Note],
@@ -182,26 +203,10 @@ def build_midi(
     """
     pm = pretty_midi.PrettyMIDI(initial_tempo=tempo_bpm)
     melody_inst = pretty_midi.Instrument(program=GUITAR_PROGRAM, name="melody")
-    for n in melody:
-        melody_inst.notes.append(
-            pretty_midi.Note(
-                velocity=int(n.velocity),
-                pitch=int(n.pitch),
-                start=float(n.start_s),
-                end=float(n.end_s),
-            )
-        )
+    melody_inst.notes.extend(to_pretty_midi(n) for n in melody)
     accomp_inst = pretty_midi.Instrument(program=GUITAR_PROGRAM, name="accompaniment")
     if accompaniment is not None:
-        accomp_inst.notes.extend(
-            pretty_midi.Note(
-                velocity=int(n.velocity),
-                pitch=int(n.pitch),
-                start=float(n.start_s),
-                end=float(n.end_s),
-            )
-            for n in accompaniment
-        )
+        accomp_inst.notes.extend(to_pretty_midi(n) for n in accompaniment)
     else:
         accomp_inst.notes.extend(
             _accompaniment_notes(

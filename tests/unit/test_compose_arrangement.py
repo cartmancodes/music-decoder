@@ -1,9 +1,16 @@
+import numpy as np
 import pretty_midi
 import pytest
 
 from music_decoder.compose import metrics
 from music_decoder.compose.api import arrange
-from music_decoder.compose.arrangement import _accompaniment_notes, _thin_below, build_midi
+from music_decoder.compose.arrangement import (
+    _accompaniment_notes,
+    _thin_below,
+    build_midi,
+    from_pretty_midi,
+    to_pretty_midi,
+)
 from music_decoder.compose.melody import generate_melody
 from music_decoder.compose.voicings import voicings_for
 from music_decoder.tabs.tuning import STANDARD_EADGBE
@@ -199,3 +206,37 @@ def test_final_stroke_keeps_the_seventh_under_the_cadence(style):
     acc = [_note(n.start, n.end, n.pitch) for n in notes]
     assert metrics.cadence_identity(melody, acc, voicings, STANDARD_EADGBE) is True
     assert metrics.final_chord_rings(acc, 2, 120.0)
+
+
+_UNEVEN = [
+    Note(start_s=0.0, end_s=0.5, pitch=60, velocity=90, confidence=1.0),
+    Note(start_s=0.25, end_s=1.125, pitch=64, velocity=70, confidence=0.4),
+    Note(start_s=1.5, end_s=1.75, pitch=67, velocity=112, confidence=1.0),
+]
+
+
+def test_a_note_becomes_a_pretty_midi_note():
+    midi = [to_pretty_midi(n) for n in _UNEVEN]
+    assert [(m.start, m.end, m.pitch, m.velocity) for m in midi] == [
+        (0.0, 0.5, 60, 90),
+        (0.25, 1.125, 64, 70),
+        (1.5, 1.75, 67, 112),
+    ]
+    assert all(type(m.start) is float and type(m.end) is float for m in midi)
+    assert all(type(m.pitch) is int and type(m.velocity) is int for m in midi)
+
+
+def test_a_pretty_midi_note_becomes_a_note_of_full_confidence():
+    midi = [
+        pretty_midi.Note(velocity=np.int64(90), pitch=np.int64(60), start=0.0, end=0.5),
+        pretty_midi.Note(velocity=70, pitch=64, start=np.float64(0.25), end=np.float64(1.125)),
+        pretty_midi.Note(velocity=112, pitch=67, start=1.5, end=1.75),
+    ]
+    notes = [from_pretty_midi(m) for m in midi]
+    assert notes == [
+        Note(start_s=0.0, end_s=0.5, pitch=60, velocity=90, confidence=1.0),
+        Note(start_s=0.25, end_s=1.125, pitch=64, velocity=70, confidence=1.0),
+        Note(start_s=1.5, end_s=1.75, pitch=67, velocity=112, confidence=1.0),
+    ]
+    assert all(type(n.start_s) is float and type(n.pitch) is int for n in notes)
+    assert all(type(n.end_s) is float and type(n.velocity) is int for n in notes)

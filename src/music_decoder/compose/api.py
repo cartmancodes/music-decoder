@@ -20,6 +20,7 @@ from music_decoder.compose.arrangement import (
     THIN_MARGIN_SEMITONES,
     _accompaniment_notes,
     build_midi,
+    from_pretty_midi,
 )
 from music_decoder.compose.fingerstyle import (
     HandShape,
@@ -189,13 +190,7 @@ def accompany(
     :func:`arrange`).
     """
     return tuple(
-        Note(
-            start_s=float(n.start),
-            end_s=float(n.end),
-            pitch=int(n.pitch),
-            velocity=int(n.velocity),
-            confidence=1.0,
-        )
+        from_pretty_midi(n)
         for n in _accompaniment_notes(
             voicings, bars_per_chord, tempo_bpm, style, tuning, melody=melody
         )
@@ -508,16 +503,7 @@ def _midi_notes(midi_path: Path) -> tuple[Note, ...]:
     notes = sorted(
         (n for inst in pm.instruments for n in inst.notes), key=lambda n: (n.start, n.pitch)
     )
-    return tuple(
-        Note(
-            start_s=float(n.start),
-            end_s=float(n.end),
-            pitch=int(n.pitch),
-            velocity=int(n.velocity),
-            confidence=1.0,
-        )
-        for n in notes
-    )
+    return tuple(from_pretty_midi(n) for n in notes)
 
 
 def compose(
