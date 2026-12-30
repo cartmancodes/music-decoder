@@ -83,13 +83,13 @@ def test_note_onset_prf_takes_its_tolerances():
     assert loose == (1.0, 1.0, 1.0)
 
 
-def test_note_onset_prf_computes_in_float64_unless_told_to_keep_the_dtype():
+def test_note_onset_prf_computes_in_float64():
+    """A note exactly 50 cents off matches even when the arrays are float32."""
     ti, tp = _intervals_pitches([(0.0, 0.5, 60)])
     pi, pp = _intervals_pitches([(0.049, 0.5, 60.5)])
     as32 = [x.astype(np.float32) for x in (pi, pp, ti, tp)]
     assert note_onset_prf(*as32) == (1.0, 1.0, 1.0)
-    assert note_onset_prf(*as32, keep_dtype=True) == (0.0, 0.0, 0.0)
-    assert note_onset_prf(pi, pp, ti, tp, keep_dtype=True) == (1.0, 1.0, 1.0)
+    assert note_onset_prf(pi, pp, ti, tp) == (1.0, 1.0, 1.0)
 
 
 def test_note_onset_prf_is_zero_when_either_side_is_empty():
