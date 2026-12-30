@@ -45,7 +45,7 @@ from music_decoder.compose.api import accompany, arrange
 from music_decoder.compose.model import Arrangement, Style
 from music_decoder.compose.rules import FIFTH
 from music_decoder.tabs.tuning import PRESETS, STANDARD_EADGBE, Tuning
-from music_decoder.types import VALID_TONICS, ChordSymbol, Note, Scale, TabbedNote
+from music_decoder.types import VALID_TONICS, ChordQuality, ChordSymbol, Note, Scale, TabbedNote
 
 STYLES: tuple[Style, ...] = ("arpeggio", "strum", "fingerstyle")
 TEMPO_BPM = 120.0
@@ -125,7 +125,6 @@ RESERVE_PROGRESSIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 
 _MAJOR_DEGREES = {"I": 0, "ii": 2, "iii": 4, "IV": 5, "V": 7, "vi": 9, "vii": 11}
 _MINOR_DEGREES = {"i": 0, "ii": 2, "III": 3, "iv": 5, "v": 7, "V": 7, "VI": 8, "VII": 10}
-_LABEL_SUFFIX = {"maj": "", "min": "m", "min7": "m7", "7": "7", "maj7": "maj7", "dim": "dim"}
 
 
 def realize(scale: Scale, numeral: str) -> ChordSymbol:
@@ -137,13 +136,14 @@ def realize(scale: Scale, numeral: str) -> ChordSymbol:
     table = _MAJOR_DEGREES if scale.mode == "major" else _MINOR_DEGREES
     root = VALID_TONICS[(VALID_TONICS.index(scale.tonic) + table[degree]) % 12]
     upper = degree.isupper()
+    quality: ChordQuality
     if suffix in ("dim", "maj7"):
-        quality = suffix
+        quality = cast(ChordQuality, suffix)
     elif suffix == "7":
         quality = "7" if upper else "min7"
     else:
         quality = "maj" if upper else "min"
-    return ChordSymbol.parse(root + _LABEL_SUFFIX[quality])
+    return ChordSymbol(root=root, quality=quality)
 
 
 @dataclass(frozen=True)

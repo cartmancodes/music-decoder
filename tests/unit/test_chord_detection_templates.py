@@ -123,6 +123,29 @@ def test_chord_label_round_trips():
     assert chord_label(NO_CHORD, "") == "N"
 
 
+_LABEL_SUFFIXES = {
+    "maj": "",
+    "min": "m",
+    "7": "7",
+    "maj7": "maj7",
+    "min7": "m7",
+    "dim": "dim",
+    "sus4": "sus4",
+    "aug": "aug",
+}
+
+
+@pytest.mark.parametrize("root", ROOTS)
+@pytest.mark.parametrize("quality", QUALITIES)
+def test_chord_label_pins_all_96_labels(root, quality):
+    assert chord_label(root, quality) == root + _LABEL_SUFFIXES[quality]
+
+
+def test_chord_label_appends_an_unknown_quality():
+    assert chord_label("C", "made_up_quality") == "Cmade_up_quality"
+    assert chord_label("F#", "") == "F#"
+
+
 def test_label_index_is_stable():
     # Index 0 is C maj; the no-chord index lives at 12*8 = 96.
     assert label_index("C", "maj") == 0

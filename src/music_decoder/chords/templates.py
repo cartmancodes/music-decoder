@@ -21,11 +21,11 @@ range of chords that real-world detectors (e.g. madmom) emit:
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
-from music_decoder.types import CHORD_INTERVALS, VALID_TONICS
+from music_decoder.types import CHORD_INTERVALS, VALID_TONICS, ChordQuality, ChordSymbol
 
 ROOTS = VALID_TONICS
 QUALITIES: tuple[str, ...] = (
@@ -77,11 +77,7 @@ def all_templates() -> np.ndarray[Any, np.dtype[np.float64]]:
 def chord_label(root: str, quality: str) -> str:
     if root == NO_CHORD:
         return "N"
-    if quality == "maj":
-        return root
-    if quality == "min":
-        return f"{root}m"
-    if quality == "min7":
-        return f"{root}m7"
-    # 7, maj7, dim, sus4, aug — append directly
-    return f"{root}{quality}"
+    if quality not in CHORD_INTERVALS:
+        # A quality outside the vocabulary is appended as it is.
+        return f"{root}{quality}"
+    return ChordSymbol(root=root, quality=cast(ChordQuality, quality)).to_label()
