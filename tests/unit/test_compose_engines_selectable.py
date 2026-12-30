@@ -122,6 +122,21 @@ def test_a_melody_model_is_refused_before_anything_loads(name, tmp_path):
         )
     assert str(e.value) == f"a melody model needs melody_engine 'tune' or 'rules', got {name!r}"
     assert not any(tmp_path.iterdir())
+    _no_new_engine_module_after(
+        "import sys\n"
+        "from music_decoder.compose import api\n"
+        "from music_decoder.types import ChordSymbol, Scale\n"
+        "try:\n"
+        "    api.compose_with_options(Scale.parse('G:major'),"
+        " [ChordSymbol.parse(c) for c in 'G Em C D'.split()], out_dir=" + repr(str(tmp_path)) + ","
+        f" melody_engine={name!r}, melody_model='amt')\n"
+        "except ValueError:\n"
+        "    pass\n"
+        "else:\n"
+        "    raise AssertionError('not refused')\n"
+        "assert 'torch' not in sys.modules, 'torch'\n"
+    )
+    assert not any(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("name", NEW)

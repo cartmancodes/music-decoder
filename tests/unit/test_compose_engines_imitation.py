@@ -1,4 +1,7 @@
-"""The imitation engine: a real passage's structure, new pitches, on the shipped library."""
+"""The imitation engine: a real passage's structure, new pitches, on the shipped library.
+
+What every new engine promises is tested in ``test_compose_engines_contract.py``.
+"""
 
 from __future__ import annotations
 
@@ -7,95 +10,11 @@ import re
 import numpy as np
 import pytest
 
-from music_decoder.compose import api
-from music_decoder.compose.engines import MelodyRequest
 from music_decoder.compose.engines import imitation as im
-from music_decoder.compose.engines.grid import LAST, REL_LO, make_grid
+from music_decoder.compose.engines.grid import make_grid
 from music_decoder.compose.engines.imitation import ImitationEngine
-from music_decoder.compose.model import Piece
-from music_decoder.compose.phrase_tokens import QUALITIES
-from music_decoder.compose.rules import cadence_pc
-from music_decoder.errors import CompositionError, InvalidProgressionError
-from music_decoder.tabs.tuning import STANDARD_EADGBE
-from music_decoder.types import ChordSymbol, Scale
-
-SEEDS = [1, 2, 3]
-
-
-def request_for(scale: str, chords: str, *, bars_per_chord: int, tempo: float) -> MelodyRequest:
-    piece = Piece(
-        scale=Scale.parse(scale),
-        progression=tuple(ChordSymbol.parse(c) for c in chords.split()),
-        bars_per_chord=bars_per_chord,
-        tempo_bpm=tempo,
-    )
-    return api._melody_request(piece, STANDARD_EADGBE, None)[0]
-
-
-REQ = request_for("G:major", "G Em C D", bars_per_chord=2, tempo=76)
-REQ_MINOR = request_for("E:minor", "Em Am Em B", bars_per_chord=2, tempo=78)
-
-
-def _bar(request: MelodyRequest, start_s: float) -> int:
-    """The bar a note starting at ``start_s`` sounds in (a start on a bar line is that bar)."""
-    return int(start_s / request.piece.bar_s + 1e-9)
-
-
-def test_every_note_is_reachable_in_its_bar():
-    for melody in ImitationEngine().write(REQ, SEEDS):
-        for n in melody:
-            assert n.pitch in REQ.allowed[_bar(REQ, n.start_s)]
-
-
-def test_the_last_bar_holds_one_note_on_its_first_beat_with_the_cadence_class():
-    piece = REQ.piece
-    want = cadence_pc(piece.scale, piece.progression[-1])
-    for melody in ImitationEngine().write(REQ, SEEDS):
-        last = [n for n in melody if _bar(REQ, n.start_s) == 7]
-        assert len(last) == 1
-        assert last[0].start_s == pytest.approx(7 * piece.bar_s)
-        assert last[0].pitch % 12 == want
-
-
-def test_at_least_eight_notes():
-    for melody in ImitationEngine().write(REQ, SEEDS):
-        assert len(melody) >= 8
-
-
-def test_the_same_call_gives_the_same_melodies():
-    assert ImitationEngine().write(REQ, SEEDS) == ImitationEngine().write(REQ, SEEDS)
-
-
-def test_different_seeds_give_different_melodies():
-    melodies = ImitationEngine().write(REQ, SEEDS)
-    assert len(set(melodies)) == len(SEEDS)
-
-
-def test_a_four_bar_piece_is_refused():
-    short = request_for("G:major", "G Em C D", bars_per_chord=1, tempo=76)
-    with pytest.raises(InvalidProgressionError) as e:
-        ImitationEngine().check(short)
-    assert str(e.value) == "melody_engine 'imitation' writes 8-bar pieces; this one has 4 bars"
-
-
-@pytest.mark.parametrize("tempo", [40.0, 240.0])
-def test_extreme_tempos_and_an_unusual_chord_write_a_melody(tempo):
-    request = request_for("C:major", "Caug G Am F Caug G Am F", bars_per_chord=1, tempo=tempo)
-    assert QUALITIES[int(make_grid(request, "imitation").quality[0])] == "other"
-    melodies = ImitationEngine().write(request, SEEDS)
-    assert len(melodies) == len(SEEDS)
-    for melody in melodies:
-        assert len(melody) >= 8
-        for n in melody:
-            assert n.pitch in request.allowed[_bar(request, n.start_s)]
-
-
-def test_the_last_note_is_the_cadence_pitch_nearest_the_note_before_it():
-    grid = make_grid(REQ, "imitation")
-    cadence = [grid.anchor + REL_LO + int(j) for j in np.flatnonzero(grid.mask[LAST])]
-    for melody in ImitationEngine().write(REQ, list(range(20))):
-        prev, last = melody[-2].pitch, melody[-1].pitch
-        assert last == min(cadence, key=lambda p: (abs(p - prev), p))
+from music_decoder.errors import CompositionError
+from tests.engine_helpers import REQ, REQ_MINOR
 
 
 def test_a_tie_for_the_cadence_note_goes_to_the_lower_pitch():
@@ -231,43 +150,6 @@ def test_a_scale_shift_moves_by_scale_steps_and_keeps_a_sharpening():
     assert im.scale_shift(11, 1, major) == 12
     assert im.scale_shift(-1, -1, major) == -3
     assert im.scale_shift(6, 1, major) == 8  # F# up one step: G# (F plus a sharp, moved to G)
-
-
-def test_constructing_reads_no_file(monkeypatch):
-    def refuse(*args, **kwargs):
-        raise AssertionError("a file was read")
-
-    monkeypatch.setattr(np, "load", refuse)
-    engine = ImitationEngine()
-    engine.check(REQ)
-
-
-def test_the_data_loads_once_per_engine_on_the_first_draw(monkeypatch):
-    calls = []
-    real = im._cached_data
-    monkeypatch.setattr(im, "_cached_data", lambda path: calls.append(path) or real(path))
-    engine = ImitationEngine()
-    assert calls == []
-    engine.write(REQ, SEEDS)
-    engine.write(REQ, SEEDS)
-    assert calls == [im.IMITATION_PATH]
-
-
-def test_missing_data_raises_an_error_naming_the_path(monkeypatch, tmp_path):
-    missing = tmp_path / "imitation.npz"
-    monkeypatch.setattr(im, "IMITATION_PATH", missing)
-    message = f"melody engine data not found: {missing}"
-    with pytest.raises(CompositionError, match=re.escape(message)):
-        ImitationEngine().write(REQ, SEEDS)
-
-
-def test_unreadable_data_raises_an_error_naming_the_path(monkeypatch, tmp_path):
-    broken = tmp_path / "imitation.npz"
-    broken.write_bytes(b"not a numpy file")
-    monkeypatch.setattr(im, "IMITATION_PATH", broken)
-    message = f"melody engine data not readable: {broken}"
-    with pytest.raises(CompositionError, match=re.escape(message)):
-        ImitationEngine().write(REQ, SEEDS)
 
 
 def test_a_seed_that_never_fits_is_an_error(monkeypatch):

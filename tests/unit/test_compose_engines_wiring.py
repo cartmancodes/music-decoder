@@ -1,13 +1,16 @@
 """The composer asks the engine registry (engines spec 6.2, 6.4)."""
 
+import ast
 import dataclasses
 import inspect
-import re
+from typing import get_args
 
 import pytest
 
+from music_decoder.cli import main as cli_main
 from music_decoder.compose import api, scoring
 from music_decoder.compose.engines import registry
+from music_decoder.compose.model import MelodyEngine
 from music_decoder.errors import CompositionError
 from music_decoder.types import ChordSymbol, Note, Scale
 
@@ -45,10 +48,52 @@ def _stand_in(monkeypatch, name, *, factory=None, **changes):
     monkeypatch.setattr(registry, "_CREATED", {})
 
 
+def _engine_name_tests(src: str) -> list[int]:
+    """Lines of ``src`` that compare a variable holding an engine name (its
+    name has "engine" in it) with one of the five names, or test it for
+    membership in a literal holding one."""
+    names = set(get_args(MelodyEngine))
+
+    def holds_engine(node: ast.expr) -> bool:
+        ident = node.id if isinstance(node, ast.Name) else getattr(node, "attr", "")
+        return isinstance(node, ast.Name | ast.Attribute) and "engine" in ident
+
+    def names_one(node: ast.expr) -> bool:
+        if isinstance(node, ast.Constant):
+            return node.value in names
+        return isinstance(node, ast.Tuple | ast.List | ast.Set) and any(map(names_one, node.elts))
+
+    lines = []
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.Compare):
+            operands = [node.left, *node.comparators]
+            if any(map(holds_engine, operands)) and any(map(names_one, operands)):
+                lines.append(node.lineno)
+    return lines
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        'melody_engine == "tune"',
+        "'rules' != opts.melody_engine",
+        'melody_engine in ("tune", "rules")',
+        'opts.melody_engine not in ["imitation"]',
+        'engine in {"rhythm-pitch", "x"}',
+    ],
+)
+def test_the_name_test_check_finds_a_comparison_or_membership(src):
+    assert _engine_name_tests(src) == [1]
+
+
+def test_the_name_test_check_passes_a_trait_test():
+    assert _engine_name_tests('engines.traits(melody_engine).score_terms == "rules"') == []
+    assert _engine_name_tests('style == "fingerstyle" and melody_pick == "phrase"') == []
+
+
 def test_no_engine_name_is_tested_outside_the_registry():
-    for mod in (api, scoring):
-        src = inspect.getsource(mod)
-        assert not re.search(r"""melody_engine\s*(==|!=)\s*["']""", src), mod.__name__
+    for mod in (api, scoring, cli_main):
+        assert _engine_name_tests(inspect.getsource(mod)) == [], mod.__name__
 
 
 def test_the_request_is_built_once_per_compose(monkeypatch):
