@@ -427,7 +427,7 @@ def _replay_moves(
     return None
 
 
-def _notes(bar: int, pattern: Pattern, pitches: Sequence[int], eighth_s: float) -> list[Note]:
+def bar_notes(bar: int, pattern: Pattern, pitches: Sequence[int], eighth_s: float) -> list[Note]:
     out: list[Note] = []
     for k, (slot, pitch) in enumerate(zip(pattern, pitches, strict=True)):
         nxt = pattern[k + 1] if k + 1 < len(pattern) else 8
@@ -519,5 +519,5 @@ def generate_tune(
             pitches.append(pitch)
         bar_moves.append([scale_steps(a, b, ladder) for a, b in pairwise(pitches)])
         last_with[rhythm.pattern] = bar
-        out.extend(_notes(bar, rhythm.pattern, pitches, eighth_s))
+        out.extend(bar_notes(bar, rhythm.pattern, pitches, eighth_s))
     return out
