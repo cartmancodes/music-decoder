@@ -133,6 +133,7 @@ def score_arrangement(
     :func:`phrase_distances`) passes it as ``phrase_dist``.
     """
     validate_pick(melody_pick, melody_engine)
+    # Membership, not engines.traits(melody_engine): an unknown name stays on the rules path.
     if melody_engine in engines.names_with(lambda t: t.score_terms == "bands"):
         if scale is None:
             raise ValueError(f'score_arrangement(melody_engine="{melody_engine}") needs the scale')

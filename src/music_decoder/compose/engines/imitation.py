@@ -83,7 +83,7 @@ STATS_SHAPES = {
     "literal": (2,),
     "diatonic": (2,),
 }
-LIBRARY = ("lib_window", "lib_mode", "lib_song", "lib_onset", "lib_dir", "lib_change")
+LIBRARY = ("lib_mode", "lib_song", "lib_onset", "lib_dir", "lib_change")
 
 
 # ---------------------------------------------------------------------------- the seed's structure
@@ -481,14 +481,20 @@ def write_seed(
 
 
 class ImitationEngine(GridEngine):
-    """A seed passage's structure with new pitches; the data load on the first draw."""
+    """A seed passage's structure with new pitches; the data load on the first draw.
+
+    Within one ``_draw`` the rows share a pool of seed songs, each used once
+    until all have served, so a row depends on the rows before it as well as
+    on its own seed. ``last_seed_songs`` describes the latest ``_draw`` only:
+    after the frame draws a subset of rows again it no longer lines up with
+    the melodies ``write`` returns."""
 
     name = "imitation"
 
     def __init__(self, table: Callable[[], CopyTable] = load_copy_table) -> None:
         self._table = table
         self._data: ImitationData | None = None
-        self.last_seed_songs: list[int] = []  # the seed song of each row of the latest draw
+        self.last_seed_songs: list[int] = []  # the seed song of each row of the latest _draw
 
     def _draw(self, grid: Grid, rngs: Sequence[np.random.Generator]) -> npt.NDArray[np.int64]:
         if self._data is None:

@@ -869,7 +869,8 @@ def compose_with_options(
     ``metadata["melody_model_seconds"]`` says how many seconds it covered
     (``None`` without the model).
     """
-    # Every check runs before any model loads.
+    # Every check of the options runs before any model loads; a melody engine's own
+    # check of the piece runs when it writes the candidates.
     piece = _validated_piece(scale, progression, bars_per_chord, tempo_bpm)
     opts = _resolve_options(
         style=style,

@@ -2,9 +2,8 @@
 
     PYTHONPATH=src python scripts/build_engine_data.py TARGET
 
-with TARGET one of grid, copy, imitation, diffusion, rhythm-pitch or all,
-
-writes, under ``src/music_decoder/compose/data/engines/``:
+with TARGET one of grid, copy, imitation, diffusion, rhythm-pitch or all, writes,
+under ``src/music_decoder/compose/data/engines/``:
 
 ``grid.npz``
     ``rel_hist`` float64 [2, 32]: per mode (0 major, 1 minor), the share of the
@@ -16,12 +15,11 @@ writes, under ``src/music_decoder/compose/data/engines/``:
 ``imitation.npz``
     the research count tables (``models/structure_imitation/stats.npz``) under
     their names, and the library of seed structures, one row per usable
-    training passage in the order of ``windows_train.npz``: ``lib_window``
-    int32 (the passage's row there), ``lib_mode`` int8, ``lib_song`` int32,
-    ``lib_onset`` bool [M, 56] (the seven sung bars), ``lib_dir`` int8 [M, 56]
-    (the direction of the move into each onset, 0 where there is none) and
-    ``lib_change`` bool [M, 56] (the chord differs from the slot before). No
-    pitch and no chord of any passage.
+    training passage in the order of ``windows_train.npz``: ``lib_mode`` int8,
+    ``lib_song`` int32, ``lib_onset`` bool [M, 56] (the seven sung bars),
+    ``lib_dir`` int8 [M, 56] (the direction of the move into each onset, 0
+    where there is none) and ``lib_change`` bool [M, 56] (the chord differs
+    from the slot before). No pitch and no chord of any passage.
 ``diffusion.npz``
     the masked-diffusion network's state dict as float32 under ``w.<name>``,
     and ``meta``, one JSON string: its size, tempo edges and temperature.
@@ -134,7 +132,6 @@ def build_imitation() -> None:
     _smaller_npz(
         IMITATION_PATH,
         **stats,
-        lib_window=rows.astype(np.int32),
         lib_mode=mode[rows].astype(np.int8),
         lib_song=song[rows].astype(np.int32),
         lib_onset=onset[rows],

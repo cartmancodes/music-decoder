@@ -100,12 +100,14 @@ def make_grid(request: MelodyRequest, name: str) -> Grid:
     mask = np.repeat(bar_mask, SLOTS_PER_BAR, axis=0)
     mask[LAST] &= pitches % 12 == cadence_pc(piece.scale, piece.progression[-1])
     for b in range(BARS):
-        if not mask[b * SLOTS_PER_BAR : (b + 1) * SLOTS_PER_BAR].any() or (
-            b == BARS - 1 and not mask[LAST].any()
-        ):
+        if not mask[b * SLOTS_PER_BAR : (b + 1) * SLOTS_PER_BAR].any():
             raise CompositionError(
                 f"melody_engine {name!r}: bar {b + 1} has no reachable pitch in its range"
             )
+    if not mask[LAST].any():
+        raise CompositionError(
+            f"melody_engine {name!r}: bar {BARS} has no reachable cadence pitch in its range"
+        )
     return Grid(
         anchor=anchor,
         tonic_pc=tonic,
@@ -120,11 +122,12 @@ def make_grid(request: MelodyRequest, name: str) -> Grid:
 
 @contextmanager
 def limited_threads(n: int = 4) -> Iterator[None]:
-    """Torch runs on ``n`` threads inside the block; the count before is restored."""
+    """Torch runs on at most ``n`` threads inside the block (fewer if it had
+    fewer); the count before is restored."""
     import torch
 
     before = torch.get_num_threads()
-    torch.set_num_threads(n)
+    torch.set_num_threads(min(before, n))
     try:
         yield
     finally:
@@ -150,6 +153,7 @@ class GridEngine(ABC):
             )
 
     def write(self, request: MelodyRequest, seeds: Sequence[int]) -> list[tuple[Note, ...]]:
+        self.check(request)
         grid = make_grid(request, self.name)
         rngs = [np.random.default_rng(seed) for seed in seeds]
         rows: list[npt.NDArray[np.int64] | None] = [None] * len(seeds)

@@ -168,7 +168,7 @@ def test_the_library_holds_no_pitches():
         dirs = z["lib_dir"]
         onset = z["lib_onset"]
     stats = ["deg", "ivl_cnt", "unsigned", "reg", "centre", "ct", "literal", "diatonic"]
-    library = ["lib_window", "lib_mode", "lib_song", "lib_onset", "lib_dir", "lib_change"]
+    library = ["lib_mode", "lib_song", "lib_onset", "lib_dir", "lib_change"]
     assert files == sorted(stats + library)
     assert set(np.unique(dirs).tolist()) <= {-1, 0, 1}
     assert dirs.shape == onset.shape and onset.shape[1] == 56

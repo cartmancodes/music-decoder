@@ -91,6 +91,15 @@ def test_bar_counts(request_for):
         assert str(e.value) == f"melody_engine 'fixed' writes 8-bar pieces; this one has {n} bars"
 
 
+@pytest.mark.parametrize(("bars", "n"), [(1, 4), (4, 16)])
+def test_write_checks_the_request_itself(request_for, bars, n):
+    engine = Fixed([_row(GOOD)[None]])
+    with pytest.raises(InvalidProgressionError) as e:
+        engine.write(request_for("C G Am F", bars), [5])
+    assert str(e.value) == f"melody_engine 'fixed' writes 8-bar pieces; this one has {n} bars"
+    assert engine.calls == []
+
+
 def test_anchor_is_the_tonic_that_covers_most_training_notes():
     grid = make_grid(_request(), "fixed")
     assert grid.anchor == 60
@@ -145,6 +154,13 @@ def test_a_bar_with_no_pitch_in_range_names_the_bar():
 def test_a_last_bar_without_a_cadence_pitch_names_it():
     with pytest.raises(CompositionError) as e:
         make_grid(_request(allowed={7: frozenset({60, 64})}), "fixed")  # cadence class is G
+    message = "melody_engine 'fixed': bar 8 has no reachable cadence pitch in its range"
+    assert str(e.value) == message
+
+
+def test_a_last_bar_with_no_pitch_at_all_names_the_bar():
+    with pytest.raises(CompositionError) as e:
+        make_grid(_request(allowed={7: frozenset({20})}), "fixed")
     assert str(e.value) == "melody_engine 'fixed': bar 8 has no reachable pitch in its range"
 
 
@@ -236,6 +252,17 @@ def test_limited_threads_restores_the_count():
     with pytest.raises(RuntimeError), limited_threads(3):
         raise RuntimeError
     assert torch.get_num_threads() == before
+
+
+def test_limited_threads_never_raises_the_count():
+    before = torch.get_num_threads()
+    try:
+        torch.set_num_threads(2)
+        with limited_threads(4):
+            assert torch.get_num_threads() == 2
+        assert torch.get_num_threads() == 2
+    finally:
+        torch.set_num_threads(before)
 
 
 def test_a_missing_histogram_names_its_path(monkeypatch, tmp_path):
