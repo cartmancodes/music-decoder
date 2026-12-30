@@ -7,7 +7,7 @@ import pretty_midi
 import pytest
 
 from music_decoder.productionize.config import StringsConfig
-from music_decoder.productionize.instruments import fluid, strings
+from music_decoder.productionize.instruments import fluid
 from music_decoder.productionize.instruments.strings import (
     fade_in,
     render_strings,
@@ -52,14 +52,35 @@ def test_fade_in_swells_from_the_first_strings_downbeat():
 
 
 def test_no_strings_part_renders_silence_without_fluidsynth(tmp_path, monkeypatch):
-    monkeypatch.setattr(strings.shutil, "which", lambda name: None)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
     assert not render_strings(tiny_song(), CFG, tmp_path, 1000).any()
 
 
 def test_missing_fluidsynth_is_a_clear_error(tmp_path, monkeypatch):
-    monkeypatch.setattr(strings.shutil, "which", lambda name: None)
-    with pytest.raises(ProductionError, match="fluidsynth"):
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    with pytest.raises(ProductionError, match="fluidsynth") as raised:
         render_strings(tiny_song(strings=True), CFG, tmp_path, 1000)
+    assert str(raised.value) == (
+        "the strings need the fluidsynth command-line tool "
+        "(brew install fluidsynth / apt install fluidsynth)"
+    )
+
+
+def test_require_fluidsynth_names_the_part_that_needs_it(monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    with pytest.raises(ProductionError) as raised:
+        fluid.require_fluidsynth("the bells need")
+    assert str(raised.value) == (
+        "the bells need the fluidsynth command-line tool "
+        "(brew install fluidsynth / apt install fluidsynth)"
+    )
+
+
+def test_require_fluidsynth_passes_when_the_tool_is_found(monkeypatch):
+    seen = []
+    monkeypatch.setattr(shutil, "which", lambda name: seen.append(name) or "/usr/bin/fluidsynth")
+    fluid.require_fluidsynth("the bells need")
+    assert seen == ["fluidsynth"]
 
 
 def test_soundfont_falls_back_to_the_installed_one(tmp_path):

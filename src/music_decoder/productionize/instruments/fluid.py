@@ -6,6 +6,7 @@ Used by the strings (the song's strings part) and by the guitar lead, each throu
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -20,6 +21,18 @@ from music_decoder.productionize.samples import resample
 from music_decoder.productionize.song import NoteEvent, ProductionError
 
 _MIDI_RESOLUTION = 960
+
+
+def require_fluidsynth(subject: str) -> None:
+    """Raise ``ProductionError`` if the fluidsynth command-line tool is missing.
+
+    ``subject`` opens the message, its verb included ("the strings need").
+    """
+    if shutil.which("fluidsynth") is None:
+        raise ProductionError(
+            f"{subject} the fluidsynth command-line tool "
+            "(brew install fluidsynth / apt install fluidsynth)"
+        )
 
 
 def find_soundfont(preferred: str, part: str) -> Path:

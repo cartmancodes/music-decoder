@@ -7,7 +7,6 @@ voice rendered by FluidSynth (see :mod:`fluid`); the rest are oscillators.
 
 from __future__ import annotations
 
-import shutil
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -25,7 +24,7 @@ from music_decoder.productionize.config import (
 from music_decoder.productionize.dsp import Audio
 from music_decoder.productionize.instruments import fluid
 from music_decoder.productionize.instruments.bass import midi_to_hz
-from music_decoder.productionize.song import NoteEvent, ProductionError
+from music_decoder.productionize.song import NoteEvent
 
 # The synth lead's pitch before its first note, so a glide never starts from silence's zero.
 _LEAD_REST_PITCH = 61
@@ -144,11 +143,9 @@ def require_guitar(cfg: GuitarLeadConfig) -> Path:
 
     The guitar is the lead, or the synth lead's hook-2 double, so both leads need it.
     """
-    if shutil.which("fluidsynth") is None:
-        raise ProductionError(
-            "the pop-rap guitar (the lead, or the synth lead's hook-2 double) needs the "
-            "fluidsynth command-line tool (brew install fluidsynth / apt install fluidsynth)"
-        )
+    fluid.require_fluidsynth(
+        "the pop-rap guitar (the lead, or the synth lead's hook-2 double) needs"
+    )
     return fluid.find_soundfont(
         cfg.soundfont, "pop-rap guitar (the lead, or the synth lead's hook-2 double)"
     )

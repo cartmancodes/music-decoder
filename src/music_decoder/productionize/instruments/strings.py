@@ -6,7 +6,6 @@ so the strings swell in instead of starting hard.
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import numpy as np
@@ -17,7 +16,7 @@ from music_decoder.productionize import dsp
 from music_decoder.productionize.config import StringsConfig
 from music_decoder.productionize.dsp import Audio
 from music_decoder.productionize.instruments import fluid
-from music_decoder.productionize.song import ProductionError, Song
+from music_decoder.productionize.song import Song
 
 _log = get_logger("productionize.strings")
 
@@ -52,11 +51,7 @@ def render_strings(song: Song, cfg: StringsConfig, work_dir: Path, n_samples: in
     sr = song.grid.sample_rate
     if not song.strings:
         return np.zeros((n_samples, 2))
-    if shutil.which("fluidsynth") is None:
-        raise ProductionError(
-            "the strings need the fluidsynth command-line tool "
-            "(brew install fluidsynth / apt install fluidsynth)"
-        )
+    fluid.require_fluidsynth("the strings need")
     soundfont = resolve_soundfont(cfg)
     out = fluid.render_notes(
         song.strings,

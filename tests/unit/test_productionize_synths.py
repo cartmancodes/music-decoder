@@ -10,7 +10,6 @@ from music_decoder.productionize.config import (
     PluckConfig,
     SynthLeadConfig,
 )
-from music_decoder.productionize.instruments import synths
 from music_decoder.productionize.instruments.synths import (
     guitar_lead,
     pad_chord,
@@ -97,9 +96,13 @@ NOTES = [NoteEvent(0.2, 0.7, 62, 100), NoteEvent(0.8, 1.4, 66, 100)]
 
 
 def test_guitar_lead_needs_fluidsynth(tmp_path, monkeypatch):
-    monkeypatch.setattr(synths.shutil, "which", lambda name: None)
-    with pytest.raises(ProductionError, match="fluidsynth"):
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    with pytest.raises(ProductionError, match="fluidsynth") as raised:
         guitar_lead(NOTES, 2.0, GuitarLeadConfig(), 120.0, tmp_path, SR)
+    assert str(raised.value) == (
+        "the pop-rap guitar (the lead, or the synth lead's hook-2 double) needs the "
+        "fluidsynth command-line tool (brew install fluidsynth / apt install fluidsynth)"
+    )
 
 
 @pytest.mark.skipif(not HAS_FLUIDSYNTH, reason="fluidsynth not installed")
