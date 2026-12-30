@@ -1740,7 +1740,9 @@ configurations). `compose()` reads none of this: the composer's
 parameters, including its A* tab weights, are pinned in code and versioned by
 `metadata["composer_version"]`. Keys the public pipeline honours:
 
-- `key_detection.backend` — `cnn` | `profile` ([key/\_\_init\_\_.py](../src/music_decoder/key/__init__.py)).
+- `key_detection.backend` — `cnn` | `profile` | `fusion`, the late fusion of
+  the Krumhansl-Kessler and Temperley profiles, madmom's CNN (given the samples)
+  and the chords' diatonic fit, which falls back to `profile` with no cue ([key/\_\_init\_\_.py](../src/music_decoder/key/__init__.py)).
 - `beat_tracking.backend` — `madmom` | `librosa` ([dsp/\_\_init\_\_.py](../src/music_decoder/dsp/__init__.py)).
 - `chord_detection.backend` — `madmom_cnn` | `madmom_deep_chroma` | `template_hmm`
   ([chords/\_\_init\_\_.py](../src/music_decoder/chords/__init__.py)).
