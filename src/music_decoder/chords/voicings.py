@@ -132,15 +132,6 @@ VOICINGS: dict[str, tuple[int, int, int, int, int, int]] = {
 }
 
 
-def voicing_for(root: str, quality: str) -> tuple[int, int, int, int, int, int]:
-    from .templates import chord_label
-
-    label = chord_label(root, quality)
-    if label not in VOICINGS:
-        raise KeyError(f"no voicing for {label!r}")
-    return VOICINGS[label]
-
-
 def canonical_voicings_for(chord: ChordSymbol) -> list[VoicedChord]:
     """Return the canonical EADGBE voicings for the given chord symbol.
 
