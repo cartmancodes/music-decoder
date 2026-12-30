@@ -2253,7 +2253,9 @@ back to its full-drum sections, then to all sections.
 
 - **Notes come from the song, sound from the config.** A different song
   is a different `Song`; a different sound is a different
-  `ProductionConfig`. No module hard-codes a level.
+  `ProductionConfig`. The exceptions are the synthesized drum voices of
+  the pop-rap beats (`instruments/trap.py`, `instruments/boombap_kit.py`),
+  whose sound-design constants live in their own modules.
 - **Composer layout.** The composer writes one pass over its
   progression, ending on a ringing chord. Each section replays that
   pass. Verses replace the accompaniment with one rolled, held chord
