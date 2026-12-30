@@ -1,6 +1,6 @@
 """Build the melody engines' shipped data from the research export and models.
 
-    PYTHONPATH=src python scripts/build_engine_data.py {grid,copy,all}
+    PYTHONPATH=src python scripts/build_engine_data.py {grid,copy,diffusion,all}
 
 writes, under ``src/music_decoder/compose/data/engines/``:
 
@@ -11,6 +11,9 @@ writes, under ``src/music_decoder/compose/data/engines/``:
     ``mult`` uint64 [20], odd, and ``keys``: the sorted distinct uint32 keys of
     every 11-note run (intervals, then onset gaps in sixteenths) of the
     training songs.
+``diffusion.npz``
+    the masked-diffusion network's state dict as float32 under ``w.<name>``,
+    and ``meta``, one JSON string: its size, tempo edges and temperature.
 
 This is the only code that reads ``~/.music-decoder/research/``; it reads, never
 writes, there.
@@ -85,7 +88,33 @@ def build_copy() -> None:
     _report(COPY_PATH, f", {len(keys):,} keys from {len(parts):,} songs")
 
 
-TARGETS = {"grid": build_grid, "copy": build_copy}
+def build_diffusion() -> None:
+    import torch
+
+    from music_decoder.compose.engines.diffusion import (
+        DIFFUSION_PATH,
+        SIZE,
+        TEMPERATURE,
+        TEMPO_EDGES,
+        WEIGHT_PREFIX,
+        read_model,
+    )
+
+    source = RESEARCH / "models/masked_diffusion/model.pt"
+    state = torch.load(source, map_location="cpu", weights_only=True)
+    meta = {k: SIZE[k] for k in ("d", "layers", "heads", "ff")}
+    meta |= {"tempo_edges": list(TEMPO_EDGES), "temperature": TEMPERATURE}
+    arrays = {WEIGHT_PREFIX + k: v.numpy().astype(np.float32) for k, v in state.items()}
+    OUT.mkdir(parents=True, exist_ok=True)
+    _smaller_npz(DIFFUSION_PATH, meta=np.array([json.dumps(meta)]), **arrays)
+    loaded = read_model(DIFFUSION_PATH).net.state_dict()
+    assert loaded.keys() == state.keys(), sorted(set(loaded) ^ set(state))
+    for k, v in state.items():
+        assert torch.equal(loaded[k], v), k
+    _report(DIFFUSION_PATH, f", {len(state)} tensors equal to {source.name}'s")
+
+
+TARGETS = {"grid": build_grid, "copy": build_copy, "diffusion": build_diffusion}
 
 
 def main() -> None:
