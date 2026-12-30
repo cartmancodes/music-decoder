@@ -1,8 +1,8 @@
 """Score tunes with the project's own judges.
 
-    python spikes/melody_algos/common/evaluate.py reference      # held-out real passages
-    python spikes/melody_algos/common/evaluate.py score ALGO     # ROOT/out/ALGO/tunes.jsonl
-    python spikes/melody_algos/common/evaluate.py table          # every scored algorithm, ranked
+    python -m spikes.melody_algos.common.evaluate reference      # held-out real passages
+    python -m spikes.melody_algos.common.evaluate score ALGO     # ROOT/out/ALGO/tunes.jsonl
+    python -m spikes.melody_algos.common.evaluate table          # every scored algorithm, ranked
 
 Judges. ``new``: the phrase model trained on the larger corpus (``phrase_model_picked.npz``)
 with the larger corpus's feature bands (``tune_stats_full.json``). ``v8``: the shipped phrase
@@ -25,9 +25,8 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common import contract  # noqa: E402
-from common.contract import ROOT, SLOTS_PER_BAR, Spec  # noqa: E402
+from spikes.melody_algos.common import contract
+from spikes.melody_algos.common.contract import ROOT, Spec
 
 MODELS = Path.home() / ".music-decoder/datasets/lakh/models"
 SHIPPED = contract.REPO / "src/music_decoder/compose/data"
@@ -47,18 +46,25 @@ def run_hashes(onsets, pitches, length: int) -> np.ndarray:
     out = []
     for i in range(len(ps) - length + 1):
         key = np.concatenate([np.diff(ps[i : i + length]), np.diff(ons[i : i + length])])
-        out.append(int.from_bytes(hashlib.blake2b(key.astype("<i8").tobytes(), digest_size=8).digest(), "little"))
+        out.append(
+            int.from_bytes(
+                hashlib.blake2b(key.astype("<i8").tobytes(), digest_size=8).digest(), "little"
+            )
+        )
     return np.array(out, dtype=np.uint64)
 
 
 @cache
 def training_runs(length: int) -> np.ndarray:
     """Sorted hashes of every ``length``-note run of the training songs (built once)."""
-    from common.data import DATA, songs
+    from spikes.melody_algos.common.data import DATA, songs
 
     path = DATA / f"runs_{length}.npy"
     if not path.is_file():
-        parts = [run_hashes([n[0] for n in s["notes"]], [n[2] for n in s["notes"]], length) for s in songs("train")]
+        parts = [
+            run_hashes([n[0] for n in s["notes"]], [n[2] for n in s["notes"]], length)
+            for s in songs("train")
+        ]
         np.save(path, np.unique(np.concatenate(parts)))
     return np.load(path)
 
@@ -133,8 +139,7 @@ def reference() -> Path:
     from music_decoder.compose import phrase_train as pt
     from music_decoder.compose.phrase_tokens import Encoded, encode_song, phrase_starts
     from music_decoder.compose.tune_metrics import GridNote, band_distance, grid_features
-
-    from common.data import corpus_parts
+    from spikes.melody_algos.common.data import corpus_parts
 
     songs, parts = corpus_parts()
     rows = []
@@ -146,10 +151,14 @@ def reference() -> Path:
             enc = encode_song(song, model.meta.pitch_lo, model.meta.pitch_hi)
             wins = pt._windows(pt._Piece(song, enc, phrase_starts(song)))
             bits = model.slot_bits_many([Encoded(t, c, frozenset()) for _, (t, c) in wins])
-            per_judge[j] = {b: float(x.reshape(8, 16).sum(1).mean()) for (b, _), x in zip(wins, bits)}
+            per_judge[j] = {
+                b: float(x.reshape(8, 16).sum(1).mean()) for (b, _), x in zip(wins, bits)
+            }
         for bar in sorted(set(per_judge["new"]) & set(per_judge["v8"])):
             lo, hi = bar * 16, (bar + 8) * 16
-            notes = [GridNote((n.onset - lo) // 2, n.pitch) for n in song.notes if lo <= n.onset < hi]
+            notes = [
+                GridNote((n.onset - lo) // 2, n.pitch) for n in song.notes if lo <= n.onset < hi
+            ]
             tonic, mode = song.key_at(bar)
             feats = grid_features(
                 notes, n_bars=8, tonic_pc=tonic, mode=mode,
@@ -181,7 +190,12 @@ OVERLAP_BINS = 20
 def rating(row: dict) -> float:
     """A tune's rating, 0 to 10: ``10 * exp(-(d_new + d_v8) / 2)``, and 0 for a tune that
     breaks the contract, that either judge cannot read, or that copies an 11-note run."""
-    if not row.get("ok", True) or row.get("copied") or row.get("d_new") is None or row.get("d_v8") is None:
+    if (
+        not row.get("ok", True)
+        or row.get("copied")
+        or row.get("d_new") is None
+        or row.get("d_v8") is None
+    ):
         return 0.0
     return RATING_SCALE * float(np.exp(-(row["d_new"] + row["d_v8"]) / 2))
 
@@ -194,7 +208,9 @@ def mark_duplicates(rows: list[dict]) -> None:
         mine = set(row.get("figs") or [])
         earlier = seen.setdefault(row["piece"], [])
         row["duplicate"] = bool(mine) and any(
-            len(mine & other) >= DUPLICATE_SHARE * min(len(mine), len(other)) for other in earlier if other
+            len(mine & other) >= DUPLICATE_SHARE * min(len(mine), len(other))
+            for other in earlier
+            if other
         )
         earlier.append(mine)
 
@@ -216,7 +232,11 @@ def feature_match(rows: list[dict], ref: list[dict]) -> float:
     specs = {s.index: s for s in contract.pieces()}
     per_mode = []
     for mode in ("major", "minor"):
-        mine = [r for r in rows if r.get("ok") and r.get("S_new") is not None and specs[r["piece"]].mode == mode]
+        mine = [
+            r
+            for r in rows
+            if r.get("ok") and r.get("S_new") is not None and specs[r["piece"]].mode == mode
+        ]
         real = [r for r in ref if r["mode"] == mode]
         if not mine or not real:
             continue
@@ -235,7 +255,9 @@ def algo_summary(algo: str, ref: list[dict]) -> dict:
     rows = [json.loads(line) for line in (ROOT / "out" / algo / "scores.jsonl").open()]
     mark_duplicates(rows)
     ratings = np.array([0.0 if r["duplicate"] else rating(r) for r in rows])
-    valid = [r for r in rows if r.get("ok") and r.get("d_new") is not None and r.get("d_v8") is not None]
+    valid = [
+        r for r in rows if r.get("ok") and r.get("d_new") is not None and r.get("d_v8") is not None
+    ]
     best = {}
     for r, x in zip(rows, ratings, strict=True):
         if x > best.get(r["piece"], (0.0, None))[0]:
@@ -260,7 +282,10 @@ def reference_summary(ref: list[dict]) -> dict:
     songs), the feature match being that of two random halves."""
     ratings = np.array([rating(r) for r in ref])
     order = np.random.default_rng(0).permutation(len(ref))
-    half = [dict(ref[i], ok=True, piece=0 if ref[i]["mode"] == "major" else 4) for i in order[: len(ref) // 2]]
+    half = [
+        dict(ref[i], ok=True, piece=0 if ref[i]["mode"] == "major" else 4)
+        for i in order[: len(ref) // 2]
+    ]
     return {
         "algo": "real held-out passages",
         "tunes": len(ref),
@@ -279,7 +304,9 @@ def table() -> list[dict]:
     """Every algorithm with a ``scores.jsonl``, best score first, the real passages on top."""
     ref = [json.loads(line) for line in (ROOT / "reference.jsonl").open()]
     algos = sorted(p.parent.name for p in (ROOT / "out").glob("*/scores.jsonl"))
-    rows = sorted((algo_summary(a, ref) for a in algos), key=lambda r: (-r["score"], -r["feature_match"]))
+    rows = sorted(
+        (algo_summary(a, ref) for a in algos), key=lambda r: (-r["score"], -r["feature_match"])
+    )
     rows.insert(0, reference_summary(ref))
     (ROOT / "table.json").write_text(json.dumps(rows, indent=1))
     print(f"{'algorithm':28s} score valid copied dupl  d_new  d_v8 feat")
@@ -294,13 +321,17 @@ def table() -> list[dict]:
 def _summary(path: Path) -> None:
     rows = [json.loads(line) for line in path.open()]
     ok = [r for r in rows if r.get("ok", True)]
-    print(f"{path.parent.name if path.name == 'scores.jsonl' else 'reference'}: {len(rows)} rows, {len(ok)} valid")
+    print(
+        f"{path.parent.name if path.name == 'scores.jsonl' else 'reference'}: {len(rows)} rows, {len(ok)} valid"
+    )
     for key in ("S_new", "d_new", "band_new", "S_v8", "d_v8", "band_v8", "n_notes", "known7"):
         v = np.array([r[key] for r in ok if r.get(key) is not None], dtype=float)
         if len(v):
             q = np.percentile(v, [25, 50, 75])
             print(f"  {key:9s} n={len(v):5d} quartiles {q[0]:6.2f} {q[1]:6.2f} {q[2]:6.2f}")
-    print(f"  copied {np.mean([r['copied'] for r in ok]):.1%}; unreadable (new) {np.mean([r['S_new'] is None for r in ok]):.1%}")
+    print(
+        f"  copied {np.mean([r['copied'] for r in ok]):.1%}; unreadable (new) {np.mean([r['S_new'] is None for r in ok]):.1%}"
+    )
 
 
 if __name__ == "__main__":

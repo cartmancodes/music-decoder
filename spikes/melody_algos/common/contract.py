@@ -28,7 +28,10 @@ PIECES_FILE = REPO / "scripts/data/blind_round_pieces.json"
 SLOTS_PER_BAR = 8  # eighths
 MIDDLE = 67  # the pitch the piece's anchor sits at or below
 REL_LO, REL_HI = -12, 19  # pitches relative to the anchor that the training data holds
-READ_LO, READ_HI = -12, 17  # what both judges can read, from the tonic at or below the tune's median
+READ_LO, READ_HI = (
+    -12,
+    17,
+)  # what both judges can read, from the tonic at or below the tune's median
 MIN_NOTES = 8
 TUNES_PER_PIECE = 50
 
@@ -111,7 +114,9 @@ def problems(spec: Spec, tune: Sequence[Sequence[int]]) -> list[str]:
     if pitches and not (36 <= min(pitches) and max(pitches) <= 96):
         out.append("a pitch is outside MIDI 36..96")
     if pitches and not readable(spec, pitches):
-        out.append("a pitch is outside what the judges read (-12..+17 from the tonic at or below the median)")
+        out.append(
+            "a pitch is outside what the judges read (-12..+17 from the tonic at or below the median)"
+        )
     return out
 
 

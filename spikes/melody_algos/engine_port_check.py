@@ -1,8 +1,8 @@
 """The melody engines through the research harness (design 7.3 and 7.4).
 
-    python spikes/melody_algos/engine_port_check.py research   # bare engines, research conditions
-    python spikes/melody_algos/engine_port_check.py guitar     # guarded engines, standard tuning
-    python spikes/melody_algos/engine_port_check.py overlap    # imitation against its seed songs
+    python -m spikes.melody_algos.engine_port_check research   # bare engines, research conditions
+    python -m spikes.melody_algos.engine_port_check guitar     # guarded engines, standard tuning
+    python -m spikes.melody_algos.engine_port_check overlap    # imitation against its seed songs
 
 Each of the three engines writes 50 melodies on each of the eight test pieces (seeds
 ``spec.seed * 1000 + k``), scored as the research tunes were. ``research``: every bar may sound
@@ -29,17 +29,14 @@ from __future__ import annotations
 import json
 import sys
 import time
-from pathlib import Path
 
 import numpy as np
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import contract, evaluate
-from common.contract import ROOT, TUNES_PER_PIECE, Spec
 
 from music_decoder.compose import api, engines
 from music_decoder.compose.engines.base import MelodyRequest
 from music_decoder.tabs.tuning import STANDARD_EADGBE
+from spikes.melody_algos.common import contract, evaluate
+from spikes.melody_algos.common.contract import ROOT, TUNES_PER_PIECE, Spec
 
 RESEARCH = {  # engine: (research algorithm, its mean rating in ROOT/table.json)
     "imitation": ("structure_imitation", 5.77),

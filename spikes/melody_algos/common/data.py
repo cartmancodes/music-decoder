@@ -1,6 +1,6 @@
 """Training data for the spikes, exported once from the project's corpus.
 
-    python spikes/melody_algos/common/data.py export
+    python -m spikes.melody_algos.common.data export
 
 writes, under ``ROOT/data``:
 
@@ -35,8 +35,7 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common.contract import REL_HI, REL_LO, ROOT  # noqa: E402
+from spikes.melody_algos.common.contract import REL_HI, REL_LO, ROOT
 
 NO_ONSET = -128
 DATASETS = Path.home() / ".music-decoder/datasets"
@@ -113,11 +112,12 @@ def export() -> None:
                     cols["tempo"].append(song.tempo)
                     cols["song"].append(i)
                     cols["bar"].append(bar)
+        wide = {"tempo": np.int16, "song": np.int32, "bar": np.int16}
         np.savez_compressed(
             DATA / f"windows_{split}.npz",
             names=np.array(names),
-            **{k: np.asarray(v, dtype={"tempo": np.int16, "song": np.int32, "bar": np.int16}.get(k, np.int8)) for k, v in cols.items()},
-        )  # fmt: skip
+            **{k: np.asarray(v, dtype=wide.get(k, np.int8)) for k, v in cols.items()},
+        )
         print(split, len(names), "songs", len(cols["song"]), "passages", flush=True)
 
 
