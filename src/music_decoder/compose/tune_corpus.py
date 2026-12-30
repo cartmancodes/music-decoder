@@ -357,9 +357,6 @@ def window_starts(song: Song) -> list[int]:
     return starts
 
 
-_window_starts = window_starts  # the old private name, kept for its callers
-
-
 def _windows(song: Song) -> list[tuple[Mode, dict[str, float]]]:
     out: list[tuple[Mode, dict[str, float]]] = []
     onsets = _bar_onsets(song)

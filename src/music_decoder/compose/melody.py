@@ -75,6 +75,8 @@ INTERVAL_WEIGHT: dict[int, float] = {
     11: -4.5,
     12: -3.0,
 }
+PITCH_LOW = 62  # D4: the melody's range when no allowed_pitches are given
+PITCH_HIGH = 79  # G5
 MAX_INTERVAL = 12  # hard limit, including the move into the final note
 STRONG_CHORD_TONE = 2.0  # beats 1 and 3
 STRONG_NON_CHORD_TONE = -3.0
@@ -342,25 +344,6 @@ def _phrase_bars(
     return bars
 
 
-def _grid_bars(
-    n_bars: int, beat_s: float, notes_per_bar: int, v_strong: int, v_mid: int, v_weak: int
-) -> list[_Bar]:
-    """Legacy uniform grid: ``notes_per_bar`` equal notes per bar."""
-    step = 4.0 * beat_s / notes_per_bar
-    half = max(notes_per_bar // 2, 1)
-    slots = tuple(
-        _Slot(
-            k * step,
-            step,
-            8.0 / notes_per_bar,
-            k % half == 0,
-            v_strong if k == 0 else v_mid if k % half == 0 else v_weak,
-        )
-        for k in range(notes_per_bar)
-    )
-    return [_Bar(slots, False, b == n_bars - 1, None) for b in range(n_bars)]
-
-
 def _candidates(
     scale: Scale,
     chord: ChordSymbol,
@@ -476,9 +459,6 @@ def generate_melody(
     progression: Sequence[ChordSymbol],
     bars_per_chord: int = 1,
     tempo_bpm: float = 100.0,
-    notes_per_bar: int | None = None,
-    pitch_low: int = 62,  # D4
-    pitch_high: int = 79,  # G5
     seed: int | None = None,
     tessitura_center: int = 70,  # A#4
     chord_floors: Sequence[int | None] | None = None,
@@ -487,10 +467,8 @@ def generate_melody(
     phrase_shaping: bool = False,
     pitch_prior: Sequence[Note] | None = None,
 ) -> list[Note]:
-    """Generate a list of Notes spanning the given progression.
-
-    ``notes_per_bar=None`` (default) uses phrase-planned rhythms; an integer
-    uses the legacy uniform grid of that many notes per bar.
+    """Generate a list of Notes spanning the given progression, on
+    phrase-planned rhythms, from ``PITCH_LOW`` to ``PITCH_HIGH``.
     ``chord_floors`` (one entry per chord) is the lowest melody pitch allowed
     over that chord, so the melody can sit above the accompaniment's
     defining tones; it yields to the octave limit and the cadence (see
@@ -498,8 +476,8 @@ def generate_melody(
     ``allowed_pitches`` (one set per bar) limits each bar to those pitches,
     narrowed to the chord's scale when that leaves any; the pitch range and
     ``chord_floors`` then play no part and the latter may not be given.
-    ``final_whole_note`` makes the last bar one held note (phrase rhythms only).
-    ``phrase_shaping`` (phrase rhythms only; v5 spec 5.3) shapes every phrase:
+    ``final_whole_note`` makes the last bar one held note.
+    ``phrase_shaping`` (v5 spec 5.3) shapes every phrase:
     after the first, each opens by restating the hook (bar 0's first
     intervals; an A' phrase varies one of them by ``HOOK_VARIATION``, and the
     original interval earns nothing there), pitches follow the phrase's arch
@@ -517,7 +495,7 @@ def generate_melody(
     rng = np.random.default_rng(seed)
     n_bars = len(progression) * bars_per_chord
     if allowed_pitches is None:
-        if not _scale_pitches_in_range(scale_pcs(scale), pitch_low, pitch_high):
+        if not _scale_pitches_in_range(scale_pcs(scale), PITCH_LOW, PITCH_HIGH):
             raise ValueError("Scale has no pitches in the requested range.")
     else:
         check_allowed(allowed_pitches, n_bars)
@@ -525,25 +503,16 @@ def generate_melody(
             raise ValueError("allowed_pitches and chord_floors cannot be combined.")
     if chord_floors is not None and len(chord_floors) != len(progression):
         raise ValueError("chord_floors needs one entry per chord.")
-    if final_whole_note and notes_per_bar is not None:
-        raise ValueError("final_whole_note needs phrase rhythms, not notes_per_bar.")
-    if phrase_shaping and notes_per_bar is not None:
-        raise ValueError("phrase_shaping needs phrase rhythms, not notes_per_bar.")
 
     beat_s = 60.0 / tempo_bpm
     bar_s = 4.0 * beat_s
     v_mid = (VELOCITY_STRONG + VELOCITY_WEAK) // 2
-    if notes_per_bar is None:
-        bars = _phrase_bars(
-            n_bars, beat_s, rng, VELOCITY_STRONG, v_mid, VELOCITY_WEAK, contrast_b=phrase_shaping
-        )
-        if final_whole_note and bars:
-            whole = _Slot(0.0, 8 * beat_s / 2.0, 8, True, VELOCITY_STRONG)
-            bars[-1] = replace(bars[-1], slots=(whole,), motif_from=None)
-    else:
-        bars = _grid_bars(n_bars, beat_s, notes_per_bar, VELOCITY_STRONG, v_mid, VELOCITY_WEAK)
-    if not bars:  # legacy grid over no bars: nothing to play, as in v2
-        return []
+    bars = _phrase_bars(
+        n_bars, beat_s, rng, VELOCITY_STRONG, v_mid, VELOCITY_WEAK, contrast_b=phrase_shaping
+    )
+    if final_whole_note and bars:
+        whole = _Slot(0.0, 8 * beat_s / 2.0, 8, True, VELOCITY_STRONG)
+        bars[-1] = replace(bars[-1], slots=(whole,), motif_from=None)
     lead, tonic = leading_tone_pc(scale), tonic_pc(scale)
     # A one-note final bar is entered from the bar before it, so that bar
     # aims at the final chord's cadence pitches, at or above its floor if any.
@@ -551,7 +520,7 @@ def generate_melody(
     if allowed_pitches is not None:
         final_approach = sorted(p for p in allowed_pitches[-1] if p % 12 == final_pc)
     else:
-        final_approach = [p for p in range(pitch_low, pitch_high + 1) if p % 12 == final_pc]
+        final_approach = [p for p in range(PITCH_LOW, PITCH_HIGH + 1) if p % 12 == final_pc]
         final_floor = chord_floors[-1] if chord_floors is not None else None
         if final_floor is not None and any(p >= final_floor for p in final_approach):
             final_approach = [p for p in final_approach if p >= final_floor]
@@ -577,10 +546,10 @@ def generate_melody(
             floored = bar_candidates(scale, chord, allowed_pitches[bar_idx])
             options = [floored]
         else:
-            floored = _candidates(scale, chord, pitch_low, pitch_high, floor, prev, cadence)
+            floored = _candidates(scale, chord, PITCH_LOW, PITCH_HIGH, floor, prev, cadence)
             if not floored:
                 raise ValueError("Scale has no pitches in the requested range.")
-            unfloored = _candidates(scale, chord, pitch_low, pitch_high, None, prev, cadence)
+            unfloored = _candidates(scale, chord, PITCH_LOW, PITCH_HIGH, None, prev, cadence)
             options = [floored] if unfloored == floored else [floored, unfloored]
         ref = prev if prev is not None else tessitura_center
         choice = _plan_bar(options, bar.final, approach_bar, n, prev, ref, cadence, final_approach)

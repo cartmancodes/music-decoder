@@ -601,9 +601,9 @@ def _rank_by_audio(
     seed: int,
     candidates: int,
     sound: Sound,
-    melody_proposer: MelodyProposer | None = None,
-    melody_engine: MelodyEngine = "rules",
-    melody_pick: MelodyPick = "bands",
+    melody_proposer: MelodyProposer | None,
+    melody_engine: MelodyEngine,
+    melody_pick: MelodyPick,
 ) -> tuple[Arrangement, dict[str, float]]:
     """The fingerstyle candidate the audio re-rank keeps, and its ``CE`` and
     ``PQ``: the top ``RANK_AUDIO_TOP_K`` by symbolic score are rendered to
@@ -744,7 +744,6 @@ def _ascii_tab(arrangement: Arrangement, piece: Piece, opts: _Options) -> str:
         return render_fingerstyle_tab(
             [*arrangement.melody_tab, *arrangement.accompaniment_tab],
             arrangement.bar_voicings,
-            bars_per_chord=1,
             tempo_bpm=piece.tempo_bpm,
             tuning=opts.tuning,
         )

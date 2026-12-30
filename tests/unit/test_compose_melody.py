@@ -79,25 +79,6 @@ def test_different_seeds_produce_different_melodies():
     assert [n.pitch for n in a] != [n.pitch for n in b]
 
 
-def test_strong_beats_favor_chord_tones_statistically():
-    # Cmaj7 = {0,4,7,11}; 4 bars all Cmaj7, 4 notes per bar; strong beats are
-    # beat 1 and 3 (i.e. notes 0 and 2 of every bar).
-    progression = [ChordSymbol.parse("Cmaj7")] * 8
-    notes = generate_melody(
-        scale=Scale("C", "major"),
-        progression=progression,
-        bars_per_chord=1,
-        tempo_bpm=120.0,
-        seed=0,
-        notes_per_bar=4,
-    )
-    chord_tones = {0, 4, 7, 11}
-    strong_idxs = [i for i in range(len(notes)) if i % 4 in (0, 2)]
-    strong_pcs = [notes[i].pitch % 12 for i in strong_idxs]
-    fraction_chord = sum(p in chord_tones for p in strong_pcs) / len(strong_pcs)
-    assert fraction_chord >= 0.55, f"strong-beat chord-tone rate {fraction_chord}"
-
-
 # ---- phrase-planned generator ----------------------------------------------
 
 
@@ -255,13 +236,6 @@ def test_a_floor_leaving_too_few_pitches_is_ignored():
         _gen(Scale("C", "major"), ("C", "G"), seed=1, chord_floors=[70])
 
 
-def test_legacy_grid_keeps_uniform_timing():
-    notes = _gen(Scale("C", "major"), ("C", "G"), notes_per_bar=4)
-    assert len(notes) == 8
-    assert [round(n.start_s, 6) for n in notes] == [i * 0.5 for i in range(8)]
-    assert notes[-1].pitch % 12 == 7  # ends on the G root (no tonic in G)
-
-
 def test_single_bar_progression():
     notes = _gen(Scale("D", "major"), ("D",), seed=1)
     assert notes and notes[-1].pitch % 12 == 2
@@ -277,21 +251,21 @@ def test_extreme_tempos_keep_the_grid_and_the_length(tempo):
 
 
 def test_one_note_final_bar_is_approached_within_a_fifth():
-    # Legacy grid with one note per bar: bar 2 is the forced target alone.
-    # The G7 floor (68) removes G4, so bar 1 is steered toward the final G.
+    # A final whole note: bar 2 is the forced target alone. The G7 floor (68)
+    # removes G4, so bar 1 is steered toward the final G.
     for seed in range(200):
         notes = _gen(
             Scale("C", "major"),
             ("C", "G7"),
             seed=seed,
-            notes_per_bar=1,
+            final_whole_note=True,
             tessitura_center=62,
             chord_floors=[None, 68],
         )
-        assert len(notes) == 2
-        move = abs(notes[1].pitch - notes[0].pitch)
+        assert [n.start_s >= 2.0 for n in notes].count(True) == 1, seed
+        move = abs(notes[-1].pitch - notes[-2].pitch)
         assert move <= 7 and move != 6, seed
-        assert notes[1].pitch % 12 == 7, seed  # G7 has no C: ends on the root
+        assert notes[-1].pitch % 12 == 7, seed  # G7 has no C: ends on the root
 
 
 def test_floor_yields_when_it_would_remove_the_cadence_target():
@@ -300,22 +274,6 @@ def test_floor_yields_when_it_would_remove_the_cadence_target():
         notes = _gen(Scale("A", "major"), ("A", "Dsus4"), seed=seed, chord_floors=[None, 70])
         assert notes[-1].pitch % 12 == 9, seed
         assert metrics.max_interval(notes) <= MAX_INTERVAL
-
-
-def test_floor_yields_when_nothing_above_it_is_reachable():
-    # Only possible with a wide custom window: floor 80 leaves 80-91, all more
-    # than an octave above a low bar-1 note, so bar 2 must ignore the floor.
-    for seed in range(50):
-        notes = _gen(
-            Scale("C", "major"),
-            ("C", "F", "C"),
-            seed=seed,
-            notes_per_bar=1,
-            pitch_high=91,
-            tessitura_center=62,
-            chord_floors=[None, 80, None],
-        )
-        assert metrics.max_interval(notes) <= MAX_INTERVAL, seed
 
 
 # ---- singable leaps (composer v3) ------------------------------------------
@@ -412,13 +370,10 @@ def test_generated_melodies_obey_the_leap_rules(key, mode, labels):
         _leap_invariants(notes, labels)
 
 
-def test_legacy_grid_and_no_floors_obey_the_leap_rules():  # Review Focus 3
+def test_no_floors_obey_the_leap_rules():  # Review Focus 3
     for seed in range(100):
-        for npb in (1, 4):
-            labels = ("C", "F", "G7", "C")
-            _leap_invariants(
-                _gen(Scale("C", "major"), labels, seed=seed, notes_per_bar=npb), labels
-            )
+        labels = ("C", "F", "G7", "C")
+        _leap_invariants(_gen(Scale("C", "major"), labels, seed=seed), labels)
 
 
 def test_short_pieces_obey_the_leap_rules():  # Review Focus 4
@@ -427,10 +382,6 @@ def test_short_pieces_obey_the_leap_rules():  # Review Focus 4
             floors = [None, 68][: len(labels)]
             notes = _gen(Scale(labels[0][0], "major"), labels, seed=seed, chord_floors=floors)
             _leap_invariants(notes, labels)
-
-
-def test_legacy_grid_over_no_bars_is_empty():  # v2 accepted this; v3 must not raise
-    assert _gen(Scale("C", "major"), (), notes_per_bar=2) == []
 
 
 PROG = [ChordSymbol.parse(c) for c in ("C", "Am", "G", "C")]  # ends on C, so the cadence is C
@@ -476,13 +427,6 @@ def test_allowed_pitches_argument_checks():
             progression=PROG,
             allowed_pitches=ALLOWED,
             chord_floors=[None] * 4,
-        )
-    with pytest.raises(ValueError):
-        generate_melody(
-            scale=Scale("C", "major"),
-            progression=PROG,
-            notes_per_bar=4,
-            final_whole_note=True,
         )
 
 
@@ -615,13 +559,6 @@ def test_phrase_shaping_with_a_one_note_first_bar():
         final_whole_note=True,
     )
     assert len(mel) == 1
-
-
-def test_phrase_shaping_needs_phrase_rhythms():
-    with pytest.raises(ValueError):
-        generate_melody(
-            scale=Scale("C", "major"), progression=PROG8, notes_per_bar=4, phrase_shaping=True
-        )
 
 
 def test_form_labels_follow_the_phrase_layout():

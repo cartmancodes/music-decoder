@@ -99,7 +99,6 @@ def render_fingerstyle_tab(
     part: Sequence[TabbedNote],
     voicings: Sequence[VoicedChord],
     *,
-    bars_per_chord: int,
     tempo_bpm: float,
     tuning: Tuning,
 ) -> str:
@@ -107,11 +106,11 @@ def render_fingerstyle_tab(
     eight eighth-note columns per bar, a chord-name row above each system and
     a count row under it. Held notes are drawn at their onset only.
 
-    ``voicings`` may hold one shape per bar (``bars_per_chord=1``); the
-    ``Chords`` block lists each distinct shape once, in order of first use."""
+    ``voicings`` holds one shape per bar; the ``Chords`` block lists each
+    distinct shape once, in order of first use."""
     labels = string_labels(tuning)
     n_strings = len(labels)
-    n_bars = max(len(voicings) * bars_per_chord, 1)
+    n_bars = max(len(voicings), 1)
     bar_s = 4.0 * 60.0 / tempo_bpm
     eighth_s = bar_s / _COLUMNS_PER_BAR
     # cells[bar][string][column] -> fret text
@@ -140,7 +139,7 @@ def render_fingerstyle_tab(
                 max(1, *(len(cells[bar][s][c]) for s in range(n_strings)))
                 for c in range(_COLUMNS_PER_BAR)
             ]
-            name = voicings[min(bar // bars_per_chord, len(voicings) - 1)].chord.to_label()
+            name = voicings[min(bar, len(voicings) - 1)].chord.to_label()
             offset = len(rows[0])
             starts: list[int] = []
             for width in widths:

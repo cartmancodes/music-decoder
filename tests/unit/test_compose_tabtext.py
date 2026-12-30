@@ -108,9 +108,7 @@ def _sketch_bar():  # spec 5.6: open C at 120 BPM
 
 def test_fingerstyle_tab_matches_the_spec_sketch():
     c = voicings_for(ChordSymbol.parse("C"), STANDARD_EADGBE)
-    text = render_fingerstyle_tab(
-        _sketch_bar(), c, bars_per_chord=1, tempo_bpm=120.0, tuning=STANDARD_EADGBE
-    )
+    text = render_fingerstyle_tab(_sketch_bar(), c, tempo_bpm=120.0, tuning=STANDARD_EADGBE)
     assert text.startswith("Fingerstyle\n" + SKETCH + "\n\nChords\n")
 
 
@@ -118,7 +116,6 @@ def test_two_digit_frets_widen_their_column_on_every_string():
     text = render_fingerstyle_tab(
         [tabbed(0.0, 5, 10)],
         voicings_for(ChordSymbol.parse("C"), STANDARD_EADGBE),
-        bars_per_chord=1,
         tempo_bpm=120.0,
         tuning=STANDARD_EADGBE,
     )
@@ -129,9 +126,7 @@ def test_two_digit_frets_widen_their_column_on_every_string():
 def test_fingerstyle_tab_wraps_every_four_bars():
     notes = [tabbed(2.0 * b, 1, 3) for b in range(5)]
     voicings = voicings_for(ChordSymbol.parse("C"), STANDARD_EADGBE) * 5
-    text = render_fingerstyle_tab(
-        notes, voicings, bars_per_chord=1, tempo_bpm=120.0, tuning=STANDARD_EADGBE
-    )
+    text = render_fingerstyle_tab(notes, voicings, tempo_bpm=120.0, tuning=STANDARD_EADGBE)
     systems = text.split("\n\nChords\n")[0].removeprefix("Fingerstyle\n").split("\n\n")
     assert len(systems) == 2 and systems[0].count("|") == 6 * 5
 
@@ -139,9 +134,7 @@ def test_fingerstyle_tab_wraps_every_four_bars():
 def test_final_roll_stagger_lands_in_column_zero():
     roll = [tabbed(2.0 + 0.010 * i, i, 0) for i in range(6)]
     c = voicings_for(ChordSymbol.parse("C"), STANDARD_EADGBE) * 2
-    text = render_fingerstyle_tab(
-        roll, c, bars_per_chord=1, tempo_bpm=120.0, tuning=STANDARD_EADGBE
-    )
+    text = render_fingerstyle_tab(roll, c, tempo_bpm=120.0, tuning=STANDARD_EADGBE)
     rows = text.split("\n")[2:8]
     assert all(r.split("|")[1:3] == ["-" * 17, "-0" + "-" * 15] for r in rows)
 
@@ -152,7 +145,6 @@ def test_two_notes_on_one_string_and_column_are_rejected():
         render_fingerstyle_tab(
             [tabbed(0.0, 1, 3), tabbed(0.01, 1, 5)],
             c,
-            bars_per_chord=1,
             tempo_bpm=120.0,
             tuning=STANDARD_EADGBE,
         )
@@ -162,9 +154,7 @@ def test_fingerstyle_tab_lists_each_distinct_shape_once():
     c = voicings_for(ChordSymbol.parse("C"), STANDARD_EADGBE)[0]
     g = voicings_for(ChordSymbol.parse("G"), STANDARD_EADGBE)[0]
     notes = [tabbed(2.0 * b, 1, 3) for b in range(3)]
-    text = render_fingerstyle_tab(
-        notes, [c, c, g], bars_per_chord=1, tempo_bpm=120.0, tuning=STANDARD_EADGBE
-    )
+    text = render_fingerstyle_tab(notes, [c, c, g], tempo_bpm=120.0, tuning=STANDARD_EADGBE)
     body, chords = text.split("\n\nChords\n")
     assert chords == render_chord_shapes([c, g], STANDARD_EADGBE)
     assert chords.splitlines()[0].split() == ["C", "G"]
@@ -181,7 +171,6 @@ def test_fingerstyle_tab_lists_two_shapes_of_one_chord_in_order_of_first_use():
     text = render_fingerstyle_tab(
         notes,
         [c_barre, c_open, c_barre],
-        bars_per_chord=1,
         tempo_bpm=120.0,
         tuning=STANDARD_EADGBE,
     )

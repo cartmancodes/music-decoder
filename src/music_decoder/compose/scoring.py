@@ -232,7 +232,6 @@ def phrase_surprises(
     melodies: Sequence[Sequence[Note]],
     piece: Piece,
     *,
-    final_whole_note: bool = True,
     model: PhraseModel | None = None,
 ) -> list[float | None]:
     """:func:`phrase_surprise` of each melody, the model run once over all windows."""
@@ -274,7 +273,7 @@ def phrase_surprises(
         values = []
         for b0, b1 in spans:
             bars = next(bits).reshape(b1 - b0, SLOTS_PER_BAR).sum(1)
-            if final_whole_note and b1 == n_bars and len(bars) > 1:
+            if b1 == n_bars and len(bars) > 1:
                 bars = bars[:-1]
             values.append(float(bars.mean()))
         out.append(float(np.mean(values)))
@@ -288,7 +287,6 @@ def phrase_surprise(
     progression: Sequence[ChordSymbol],
     bars_per_chord: int,
     tempo_bpm: float,
-    final_whole_note: bool = True,
     model: PhraseModel | None = None,
 ) -> float | None:
     """S: the phrase model's mean bits per bar over cold 8-bar windows, the
@@ -302,7 +300,6 @@ def phrase_surprise(
     return phrase_surprises(
         [melody],
         Piece(scale, tuple(progression), bars_per_chord, tempo_bpm),
-        final_whole_note=final_whole_note,
         model=m,
     )[0]
 
@@ -314,7 +311,6 @@ def phrase_distances(
     progression: Sequence[ChordSymbol],
     bars_per_chord: int,
     tempo_bpm: float,
-    final_whole_note: bool = True,
     model: PhraseModel | None = None,
 ) -> list[float]:
     """:func:`phrase_distance` of each melody, the model run once over all windows."""
@@ -325,7 +321,6 @@ def phrase_distances(
     surprises = phrase_surprises(
         melodies,
         Piece(scale, tuple(progression), bars_per_chord, tempo_bpm),
-        final_whole_note=final_whole_note,
         model=m,
     )
     return [PHRASE_OUT_OF_RANGE if s is None else abs(s - median) / iqr for s in surprises]
@@ -338,7 +333,6 @@ def phrase_distance(
     progression: Sequence[ChordSymbol],
     bars_per_chord: int,
     tempo_bpm: float,
-    final_whole_note: bool = True,
     model: PhraseModel | None = None,
 ) -> float:
     """``|S - median| / IQR`` against held-out real tunes of the scale's mode,
@@ -349,6 +343,5 @@ def phrase_distance(
         progression=progression,
         bars_per_chord=bars_per_chord,
         tempo_bpm=tempo_bpm,
-        final_whole_note=final_whole_note,
         model=model,
     )[0]

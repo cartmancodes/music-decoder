@@ -863,7 +863,7 @@ chord scale) live in [compose/harmony.py](../src/music_decoder/compose/harmony.p
    scale. The spelling is a heuristic for chromatic chords without a clear
    function, not a claim of a uniquely correct scale.
 2. **Register.** Candidates are the pool's pitches in
-   `[pitch_low=62, pitch_high=79]` (D4–G5). Over each chord they are also
+   `[PITCH_LOW=62, PITCH_HIGH=79]` (D4–G5). Over each chord they are also
    kept at or above `chord_floors[i]`, a minor third above the voicing's
    highest identity tone (for an open D chord, F#4 + 3 = A4). The floor
    yields to musical necessity: it is dropped for a bar if it would leave
@@ -938,10 +938,6 @@ chord scale) live in [compose/harmony.py](../src/music_decoder/compose/harmony.p
 
 Velocity: 80 on beat 1, 75 on beat 3, 70 elsewhere, and 80 on the final note.
 Each note sounds for 95% of its slot.
-
-`notes_per_bar=N` (an integer) keeps the legacy uniform grid of N equal
-notes per bar, still with the scorer and the final-note target. `compose()`
-always uses the phrase planner.
 
 ### 5.3 Arrangement
 
@@ -1070,8 +1066,8 @@ have no final voicing among the allowed candidates (`C → D#dim` with seed 7 in
 EADGBE is the one the tests list); each is counted in `final_fallback`, and
 the fallback roll stays playable.
 
-`compose/tabtext.py: render_fingerstyle_tab(part, voicings, *, bars_per_chord,
-tempo_bpm, tuning)` draws the combined tab (§5.4).
+`compose/tabtext.py: render_fingerstyle_tab(part, voicings, *, tempo_bpm,
+tuning)` draws the combined tab (§5.4), one voicing per bar.
 
 ### 5.3.2 Composer v5: fingerstyle performance, shapes, hooks and candidates
 
