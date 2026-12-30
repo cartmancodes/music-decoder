@@ -13,6 +13,7 @@ from music_decoder.compose.melody import (
     PRIOR_WEIGHT,
     PRIOR_WIDTH,
     NoteContext,
+    _candidates,
     _prior_target,
     admissible,
     feasible_sets,
@@ -274,6 +275,19 @@ def test_floor_yields_when_it_would_remove_the_cadence_target():
         notes = _gen(Scale("A", "major"), ("A", "Dsus4"), seed=seed, chord_floors=[None, 70])
         assert notes[-1].pitch % 12 == 9, seed
         assert metrics.max_interval(notes) <= MAX_INTERVAL
+
+
+def test_floor_yields_when_nothing_above_it_is_reachable():
+    # Floor 80 leaves 80-91 (at least MIN_FLOOR_CANDIDATES pitches), all more than
+    # MAX_INTERVAL above prev=62, so the bar must ignore the floor.
+    scale, chord = Scale("C", "major"), ChordSymbol.parse("F")
+    floored = _candidates(scale, chord, 62, 91, 80, 62, None)
+    unfloored = _candidates(scale, chord, 62, 91, None, 62, None)
+    above = [p for p in unfloored if p >= 80]
+    assert len(above) >= melody.MIN_FLOOR_CANDIDATES
+    assert all(abs(p - 62) > MAX_INTERVAL for p in above)
+    assert floored == unfloored
+    assert min(floored) < 80
 
 
 # ---- singable leaps (composer v3) ------------------------------------------
