@@ -18,6 +18,12 @@ def _sine(freq_hz: float, seconds: float = 1.0, amp: float = 1.0) -> np.ndarray:
     return dsp.to_stereo(amp * np.sin(2 * np.pi * freq_hz * t))
 
 
+def test_midi_to_hz():
+    assert dsp.midi_to_hz(69) == pytest.approx(440.0)
+    assert dsp.midi_to_hz(30) == pytest.approx(46.249, abs=1e-3)  # F#1
+    assert type(dsp.midi_to_hz(60)) is float
+
+
 def test_db_conversions_round_trip():
     assert dsp.db_to_gain(-6.0) == pytest.approx(0.5012, abs=1e-4)
     assert dsp.gain_to_db(dsp.db_to_gain(-13.0)) == pytest.approx(-13.0)

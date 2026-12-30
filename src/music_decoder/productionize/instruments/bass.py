@@ -15,7 +15,7 @@ import numpy.typing as npt
 
 from music_decoder.productionize import dsp
 from music_decoder.productionize.config import BassConfig
-from music_decoder.productionize.dsp import Audio
+from music_decoder.productionize.dsp import Audio, midi_to_hz
 from music_decoder.productionize.song import Song
 
 
@@ -24,10 +24,6 @@ class BassEvent:
     time_s: float
     pitch: int
     accent: float
-
-
-def midi_to_hz(pitch: float) -> float:
-    return float(440.0 * 2.0 ** ((pitch - 69.0) / 12.0))
 
 
 def bass_events(song: Song, cfg: BassConfig) -> list[BassEvent]:

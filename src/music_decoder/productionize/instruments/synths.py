@@ -21,9 +21,8 @@ from music_decoder.productionize.config import (
     PluckConfig,
     SynthLeadConfig,
 )
-from music_decoder.productionize.dsp import Audio
+from music_decoder.productionize.dsp import Audio, midi_to_hz
 from music_decoder.productionize.instruments import fluid
-from music_decoder.productionize.instruments.bass import midi_to_hz
 from music_decoder.productionize.song import NoteEvent
 
 # The synth lead's pitch before its first note, so a glide never starts from silence's zero.

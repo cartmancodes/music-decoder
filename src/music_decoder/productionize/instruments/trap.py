@@ -12,8 +12,7 @@ import numpy as np
 
 from music_decoder.productionize import dsp
 from music_decoder.productionize.config import TrapDrumsConfig
-from music_decoder.productionize.dsp import Audio
-from music_decoder.productionize.instruments.bass import midi_to_hz
+from music_decoder.productionize.dsp import Audio, midi_to_hz
 
 # 808 click: a 4 ms decaying noise burst on the first samples.
 _SUB_CLICK_S = 0.004

@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from music_decoder.productionize import dsp
 from music_decoder.productionize.config import BassConfig
 from music_decoder.productionize.instruments.bass import (
     bass_events,
@@ -21,9 +22,8 @@ def _render(kicks=()):
     return song, render_bass(song, CFG, kicks, n)
 
 
-def test_midi_to_hz():
-    assert midi_to_hz(69) == pytest.approx(440.0)
-    assert midi_to_hz(30) == pytest.approx(46.249, abs=1e-3)  # F#1
+def test_midi_to_hz_stays_importable_from_bass():
+    assert midi_to_hz is dsp.midi_to_hz
 
 
 def test_events_are_the_bar_root_on_steps_0_and_10():

@@ -33,6 +33,10 @@ def gain_to_db(gain: float) -> float:
     return float(20.0 * np.log10(max(gain, _EPS)))
 
 
+def midi_to_hz(pitch: float) -> float:
+    return float(440.0 * 2.0 ** ((pitch - 69.0) / 12.0))
+
+
 def rms(x: Audio) -> float:
     """Root mean square over every sample of every channel."""
     if x.size == 0:
