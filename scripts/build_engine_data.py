@@ -1,6 +1,8 @@
 """Build the melody engines' shipped data from the research export and models.
 
-    PYTHONPATH=src python scripts/build_engine_data.py {grid,copy,diffusion,rhythm-pitch,all}
+    PYTHONPATH=src python scripts/build_engine_data.py TARGET
+
+with TARGET one of grid, copy, imitation, diffusion, rhythm-pitch or all,
 
 writes, under ``src/music_decoder/compose/data/engines/``:
 
@@ -11,6 +13,15 @@ writes, under ``src/music_decoder/compose/data/engines/``:
     ``mult`` uint64 [20], odd, and ``keys``: the sorted distinct uint32 keys of
     every 11-note run (intervals, then onset gaps in sixteenths) of the
     training songs.
+``imitation.npz``
+    the research count tables (``models/structure_imitation/stats.npz``) under
+    their names, and the library of seed structures, one row per usable
+    training passage in the order of ``windows_train.npz``: ``lib_window``
+    int32 (the passage's row there), ``lib_mode`` int8, ``lib_song`` int32,
+    ``lib_onset`` bool [M, 56] (the seven sung bars), ``lib_dir`` int8 [M, 56]
+    (the direction of the move into each onset, 0 where there is none) and
+    ``lib_change`` bool [M, 56] (the chord differs from the slot before). No
+    pitch and no chord of any passage.
 ``diffusion.npz``
     the masked-diffusion network's state dict as float32 under ``w.<name>``,
     and ``meta``, one JSON string: its size, tempo edges and temperature.
@@ -92,6 +103,48 @@ def build_copy() -> None:
     _report(COPY_PATH, f", {len(keys):,} keys from {len(parts):,} songs")
 
 
+def build_imitation() -> None:
+    from music_decoder.compose.engines.imitation import (
+        IMITATION_PATH,
+        STATS_SHAPES,
+        SUNG,
+        read_data,
+        structure_of,
+        usable,
+    )
+
+    source = RESEARCH / "models/structure_imitation/stats.npz"
+    with np.load(source, allow_pickle=False) as z:
+        stats = {k: np.asarray(z[k]) for k in z.files}
+    assert sorted(stats) == sorted(STATS_SHAPES), sorted(stats)
+    with np.load(DATA / "windows_train.npz", allow_pickle=False) as z:
+        pitch = np.asarray(z["pitch"][:, :SUNG], dtype=np.int64)
+        root, quality = z["root"][:, :SUNG], z["quality"][:, :SUNG]
+        mode, song = z["mode"], z["song"]
+    onset = pitch != NO_ONSET
+    dirs = np.zeros(onset.shape, dtype=np.int8)
+    for i in range(len(pitch)):
+        slots = np.flatnonzero(onset[i])
+        dirs[i, slots[1:]] = np.sign(np.diff(pitch[i, slots]))
+    change = np.zeros(onset.shape, dtype=bool)
+    change[:, 1:] = (root[:, 1:] != root[:, :-1]) | (quality[:, 1:] != quality[:, :-1])
+    keep = np.array([usable(structure_of(onset[i], dirs[i])) for i in range(len(pitch))])
+    rows = np.flatnonzero(keep)
+    OUT.mkdir(parents=True, exist_ok=True)
+    _smaller_npz(
+        IMITATION_PATH,
+        **stats,
+        lib_window=rows.astype(np.int32),
+        lib_mode=mode[rows].astype(np.int8),
+        lib_song=song[rows].astype(np.int32),
+        lib_onset=onset[rows],
+        lib_dir=dirs[rows],
+        lib_change=change[rows],
+    )
+    read_data(IMITATION_PATH)
+    _report(IMITATION_PATH, f", {len(rows):,} usable passages of {len(pitch):,}")
+
+
 def build_diffusion() -> None:
     import torch
 
@@ -153,6 +206,7 @@ def build_rhythm_pitch() -> None:
 TARGETS = {
     "grid": build_grid,
     "copy": build_copy,
+    "imitation": build_imitation,
     "diffusion": build_diffusion,
     "rhythm-pitch": build_rhythm_pitch,
 }
