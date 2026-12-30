@@ -144,3 +144,45 @@ def test_next_chord_is_read_in_the_current_bar_key():
     enc = pt.encode_song(song, -12, 17)
     assert enc.cond["next_root"][0] == 7  # G seen from C
     assert enc.cond["root"][16] == 0  # G in G
+
+
+def _same(cut: pt.Encoded, tokens, cond, out_of_range_bars):
+    assert cut.tokens.tolist() == tokens.tolist()
+    assert set(cut.cond) == set(cond)
+    assert all(cut.cond[k].tolist() == cond[k].tolist() for k in cond)
+    assert cut.out_of_range_bars == out_of_range_bars
+
+
+def test_slots_is_each_cut_it_replaces(mini):
+    enc = pt.encode_song(read_song(mini / "001"), -12, 17)
+    bar, n = pt.SLOTS_PER_BAR, len(enc.tokens)
+    assert n == 8 * bar and not enc.out_of_range_bars
+    for a, e in [
+        (0, min(pt.CONTEXT_SLOTS, n)),  # phrase_train._spans
+        (4 * bar, min(4 * bar + pt.CONTEXT_SLOTS, n)),
+        (0, 8 * bar),  # phrase_train._windows, scoring.phrase_surprises
+        (2 * bar, 6 * bar),
+        (bar, 3 * bar),
+    ]:
+        sl = slice(a, e)
+        _same(enc.slots(a, e), enc.tokens[sl], {k: v[sl] for k, v in enc.cond.items()}, frozenset())
+
+
+def test_slots_keeps_the_out_of_range_bars_inside_counted_from_its_first_bar():
+    scale, prog = _c_major(3)
+    enc = pt.encode_piece(
+        [_note(0.0, 64), _note(2.0, 90), _note(4.0, 64)],
+        scale=scale,
+        progression=prog,
+        bars_per_chord=1,
+        tempo_bpm=120.0,
+        middle=64,
+        pitch_lo=-12,
+        pitch_hi=17,
+    )
+    bar = pt.SLOTS_PER_BAR
+    assert enc.out_of_range_bars == frozenset({1})
+    assert enc.slots(0, bar).out_of_range_bars == frozenset()
+    assert enc.slots(bar, 3 * bar).out_of_range_bars == frozenset({0})
+    assert enc.slots(0, 3 * bar).out_of_range_bars == frozenset({1})
+    assert enc.slots(2 * bar, 3 * bar).out_of_range_bars == frozenset()

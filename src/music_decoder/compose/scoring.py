@@ -284,11 +284,7 @@ def phrase_surprises(
         readable.append(enc is not None and not enc.out_of_range_bars)
         if readable[-1]:
             assert enc is not None
-            for b0, b1 in spans:
-                sl = slice(b0 * SLOTS_PER_BAR, b1 * SLOTS_PER_BAR)
-                windows.append(
-                    Encoded(enc.tokens[sl], {k: v[sl] for k, v in enc.cond.items()}, frozenset())
-                )
+            windows.extend(enc.slots(b0 * SLOTS_PER_BAR, b1 * SLOTS_PER_BAR) for b0, b1 in spans)
     bits = iter(m.slot_bits_many(windows))
     out: list[float | None] = []
     for ok in readable:

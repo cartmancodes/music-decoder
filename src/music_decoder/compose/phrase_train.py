@@ -133,7 +133,8 @@ def _spans(piece: _Piece, overlap: bool) -> list[Span]:
             a // SLOTS_PER_BAR <= x < -(-e // SLOTS_PER_BAR) for x in piece.enc.out_of_range_bars
         ):
             continue
-        out.append((tok[a:e], {k: v[a:e] for k, v in piece.enc.cond.items()}))
+        span = piece.enc.slots(a, e)
+        out.append((span.tokens, span.cond))
         free = e // SLOTS_PER_BAR
     return out
 
@@ -146,8 +147,8 @@ def _windows(piece: _Piece) -> list[tuple[int, Span]]:
             continue
         if any(b <= x < b + WINDOW_BARS for x in piece.enc.out_of_range_bars):
             continue
-        sl = slice(b * SLOTS_PER_BAR, (b + WINDOW_BARS) * SLOTS_PER_BAR)
-        out.append((b, (piece.enc.tokens[sl], {k: v[sl] for k, v in piece.enc.cond.items()})))
+        window = piece.enc.slots(b * SLOTS_PER_BAR, (b + WINDOW_BARS) * SLOTS_PER_BAR)
+        out.append((b, (window.tokens, window.cond)))
     return out
 
 

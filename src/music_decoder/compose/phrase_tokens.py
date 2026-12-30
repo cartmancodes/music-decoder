@@ -68,6 +68,16 @@ class Encoded:
     cond: dict[str, IntArray]  # one per slot per key
     out_of_range_bars: frozenset[int]
 
+    def slots(self, start: int, end: int) -> Encoded:
+        """Slots ``start`` to ``end`` (not included), with the out-of-range
+        bars they touch counted from the bar of ``start``."""
+        first, stop = start // SLOTS_PER_BAR, -(-end // SLOTS_PER_BAR)
+        return Encoded(
+            self.tokens[start:end],
+            {k: v[start:end] for k, v in self.cond.items()},
+            frozenset(b - first for b in self.out_of_range_bars if first <= b < stop),
+        )
+
 
 def anchor_pitch(tonic_pc: int, middle: int) -> int:
     """The pitch with pitch class ``tonic_pc`` at or below ``middle``."""
