@@ -2,8 +2,8 @@
 
 What is left of the melody-algorithm research round of December 2026: the code that trains the three
 algorithms that shipped as melody engines, and the code that checks the engines against the research
-results. It is research code: one unit test (`tests/unit/test_research_trainers.py`), linted, not
-type-checked, and not part of the installed package.
+results. It is research code: one unit test file (`tests/unit/test_research_trainers.py`), linted by `make lint`,
+not type-checked, and not part of the installed package.
 
 | Folder | Engine (`--melody-engine`) | Engine module |
 |---|---|---|
@@ -26,7 +26,7 @@ git live under `~/.music-decoder/research/melody-algos/` (called ROOT below).
 | 2b. Train the `diffusion` network | `python -m spikes.melody_algos.masked_diffusion.train` | `ROOT/data/` | `ROOT/models/masked_diffusion/model.pt` |
 | 2c. Train the `rhythm-pitch` networks | `python -m spikes.melody_algos.rhythm_pitch_transformer.train` | `ROOT/data/` | `ROOT/models/rhythm_pitch_transformer/{rhythm,pitch}.pt` |
 | 3. Build the shipped files | `python scripts/build_engine_data.py all` | `ROOT/data/`, `ROOT/models/` | `src/music_decoder/compose/data/engines/*.npz` |
-| 4. Check the engines | `python -m spikes.melody_algos.engine_port_check research` (also `guitar`, `overlap`) | the engines, `ROOT/data/`, the research scores `ROOT/out/<folder>/scores.jsonl` | `ROOT/out/engine_check_<mode>.json` |
+| 4. Check the engines | `python -m spikes.melody_algos.engine_port_check research` (also `guitar`, `overlap`) | the engines, `ROOT/data/`, the research scores `ROOT/out/<folder>/scores.jsonl`, the two phrase models (below) | `ROOT/out/engine_check_<mode>.json`, and a cache `ROOT/data/runs_*.npy` |
 
 Every trainer takes `--out DIR`. Use it for a trial run: without it a trainer overwrites the model that
 the shipped data file was built from.
@@ -40,7 +40,9 @@ The export of step 1 is large and can be deleted once steps 2 to 4 are done; ste
 ## The rating
 
 `common/evaluate.py` rates a melody from 0 to 10 with the project's two phrase models, as the research
-round did; `common/contract.py` holds the eight test pieces and the tune format. The rating favours
+round did: the shipped one (`src/music_decoder/compose/data/phrase_model.npz`) and the one trained on
+the larger corpus (`~/.music-decoder/datasets/lakh/models/phrase_model_picked.npz`, with
+`tune_stats_full.json` beside it); `common/contract.py` holds the eight test pieces and the tune format. The rating favours
 sparse tunes, and nobody has listened to most of what it rated: read
 `docs/reports/2026-12-melody-algorithm-comparison.md` before relying on it.
 

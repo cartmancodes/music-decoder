@@ -19,7 +19,7 @@ regression:
 	pytest -q -m regression tests/integration/test_regression.py
 
 lint:
-	ruff check src tests
+	ruff check src tests spikes/melody_algos
 
 typecheck:
 	mypy --strict src

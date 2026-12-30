@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
+from music_decoder.compose.engines.grid import MIN_NOTES, REL_HI, REL_LO, SLOTS_PER_BAR
 from music_decoder.compose.harmony import chord_pcs, tonic_pc
 from music_decoder.compose.model import Piece
 from music_decoder.compose.phrase_tokens import QUALITIES, anchor_pitch, chord_code
@@ -26,14 +27,11 @@ from music_decoder.types import ChordSymbol, Note, Scale
 ROOT = Path.home() / ".music-decoder/research/melody-algos"  # data, models, outputs (not in git)
 REPO = Path(__file__).resolve().parents[3]
 PIECES_FILE = REPO / "scripts/data/blind_round_pieces.json"
-SLOTS_PER_BAR = 8  # eighths
 MIDDLE = 67  # the pitch the piece's anchor sits at or below
-REL_LO, REL_HI = -12, 19  # pitches relative to the anchor that the training data holds
 READ_LO, READ_HI = (
     -12,
     17,
 )  # what both judges can read, from the tonic at or below the tune's median
-MIN_NOTES = 8
 TUNES_PER_PIECE = 50
 
 
@@ -139,7 +137,7 @@ def to_notes(spec: Spec, tune: Sequence[Sequence[int]]) -> list[Note]:
     ends = [s for s, _ in tune[1:]] + [spec.n_slots]
     return [
         Note(s * eighth, (s + 0.95 * (e - s)) * eighth, int(p), 80, 1.0)
-        for (s, p), e in zip(tune, ends, strict=True)
+        for (s, p), e in zip(tune, ends, strict=False)  # an empty tune gives no notes
     ]
 
 

@@ -2,7 +2,8 @@
 
 > These notes describe the research run of 2026-12-28. The generator they mention (`generate.py`) is now
 > the engine module `src/music_decoder/compose/engines/diffusion.py`; the research version is in git at
-> commit `21238f8`. `train.py` here is still the trainer.
+> commit `21238f8`. `train.py` here is still the trainer, but
+> the network it trains (`Net`) is now defined in the engine module.
 
 ## The idea in the literature
 

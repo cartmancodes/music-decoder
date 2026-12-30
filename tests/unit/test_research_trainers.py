@@ -47,3 +47,24 @@ def test_the_rhythm_pitch_trainer_uses_the_engine_networks() -> None:
 def test_no_research_file_patches_the_import_path() -> None:
     root = Path(__file__).resolve().parents[2] / "spikes/melody_algos"
     assert [p.name for p in root.rglob("*.py") if "sys.path" in p.read_text()] == []
+
+
+def test_an_empty_tune_gives_no_notes() -> None:
+    from spikes.melody_algos.common import contract
+
+    assert contract.to_notes(contract.pieces()[0], []) == []
+
+
+def test_the_contract_takes_the_frame_from_the_engine_grid() -> None:
+    import ast
+
+    path = Path(__file__).resolve().parents[2] / "spikes/melody_algos/common/contract.py"
+    assigned = {
+        node.id
+        for stmt in ast.parse(path.read_text()).body
+        if isinstance(stmt, ast.Assign)
+        for target in stmt.targets
+        for node in ast.walk(target)
+        if isinstance(node, ast.Name)
+    }
+    assert assigned & {"SLOTS_PER_BAR", "REL_LO", "REL_HI", "MIN_NOTES"} == set()

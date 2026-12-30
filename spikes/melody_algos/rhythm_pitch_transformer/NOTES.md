@@ -2,7 +2,9 @@
 
 > These notes describe the research run of 2026-12-28. The generator they mention (`generate.py`) is now
 > the engine module `src/music_decoder/compose/engines/rhythm_pitch.py`; the research version is in git at
-> commit `21238f8`. `train.py` here is still the trainer.
+> commit `21238f8`. `train.py` here is still the trainer, but
+> the networks it trains are now defined in the engine module, and the sampler comparison it ran was
+> removed with the generator (the engine samples at temperature 1.0).
 
 ## The idea in the literature
 
