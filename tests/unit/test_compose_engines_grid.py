@@ -104,6 +104,20 @@ def test_chords_are_coded_per_slot():
     assert grid.quality.tolist() == [0] * 32 + [1] * 16 + [0] * 16
 
 
+def test_each_bars_chord_tones_are_kept_relative_to_the_tonic():
+    # C G Am G, two bars each, in C major
+    c, g, am = (0, 4, 7), (2, 7, 11), (0, 4, 9)
+    assert make_grid(_request(), "fixed").tones == (c, c, g, g, am, am, g, g)
+    # an "other" chord keeps its own pitch classes: Caug is C E G#
+    aug = _request("Caug G Am F Caug G Am F", 1)
+    assert make_grid(aug, "fixed").tones == ((0, 4, 8), g, am, (0, 5, 9)) * 2
+    # relative to a tonic other than C: G Em C D in G major
+    piece = _piece("G Em C D", 2, "G:major")
+    request = MelodyRequest(piece=piece, allowed=(frozenset(range(55, 85)),) * 8, center=67)
+    tones = ((0, 4, 7),) * 2 + ((0, 4, 9),) * 2 + ((0, 5, 9),) * 2 + ((2, 7, 11),) * 2
+    assert make_grid(request, "fixed").tones == tones
+
+
 def test_mask_follows_each_bars_reachable_pitches_and_the_cadence():
     req = _request(allowed={1: frozenset({60, 64})})
     grid = make_grid(req, "fixed")

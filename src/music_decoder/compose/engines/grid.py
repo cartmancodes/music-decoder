@@ -48,6 +48,7 @@ class Grid:
     tempo_bpm: float
     root: npt.NDArray[np.int64]  # [64] chord root relative to the tonic, 0..11
     quality: npt.NDArray[np.int64]  # [64] index into phrase_tokens.QUALITIES
+    tones: tuple[tuple[int, ...], ...]  # [8] each bar's chord pitch classes from the tonic, sorted
     # [64, 32]: pitch anchor + REL_LO + j may sound in the slot; row LAST holds
     # cadence-class pitches only
     mask: npt.NDArray[np.bool_]
@@ -88,7 +89,8 @@ def make_grid(request: MelodyRequest, name: str) -> Grid:
     tonic = tonic_pc(piece.scale)
     mode = 0 if piece.scale.mode == "major" else 1
     anchor = _anchor(request.allowed, tonic, _rel_hist(GRID_PATH)[mode])
-    codes = [chord_code(frozenset(chord_pcs(piece.chord_of_bar(b))), tonic) for b in range(BARS)]
+    pcs = [frozenset(chord_pcs(piece.chord_of_bar(b))) for b in range(BARS)]
+    codes = [chord_code(bar, tonic) for bar in pcs]
     root = np.repeat(np.array([r for r, _ in codes], dtype=np.int64), SLOTS_PER_BAR)
     quality = np.repeat(np.array([q for _, q in codes], dtype=np.int64), SLOTS_PER_BAR)
     pitches = np.arange(N_PITCH) + anchor + REL_LO
@@ -109,6 +111,7 @@ def make_grid(request: MelodyRequest, name: str) -> Grid:
         tempo_bpm=piece.tempo_bpm,
         root=root,
         quality=quality,
+        tones=tuple(tuple(sorted((pc - tonic) % 12 for pc in bar)) for bar in pcs),
         mask=mask,
     )
 

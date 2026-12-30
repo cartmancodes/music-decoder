@@ -23,7 +23,6 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 
-from music_decoder.compose.engines.base import MelodyRequest
 from music_decoder.compose.engines.copyguard import CopyTable, load_copy_table
 from music_decoder.compose.engines.grid import (
     LAST,
@@ -36,9 +35,7 @@ from music_decoder.compose.engines.grid import (
     Grid,
     GridEngine,
 )
-from music_decoder.compose.harmony import chord_pcs
 from music_decoder.errors import CompositionError
-from music_decoder.types import Note
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -290,19 +287,17 @@ def cadence_indices(row: npt.NDArray[np.bool_]) -> npt.NDArray[np.int64]:
 
 def realise(
     grid: Grid,
-    tones: Sequence[Sequence[int]],
     st: Structure,
     data: ImitationData,
     rng: np.random.Generator,
 ) -> npt.NDArray[np.int64]:
-    """A row [64] on the structure ``st`` over ``grid`` (``tones``: each bar's
-    chord tones relative to the tonic); raises Infeasible.
+    """A row [64] on the structure ``st`` over ``grid``; raises Infeasible.
 
     The free notes are one draw from the product of all their weights (each
     note's pitch weight, each move's interval weight in the seed's direction),
     made exactly with backward messages, so a note is chosen knowing what the
     notes after it need."""
-    stats = data.stats
+    stats, tones = data.stats, grid.tones
     mode, scale = grid.mode, SCALE[grid.mode]
     codes = [
         (int(grid.root[SLOTS_PER_BAR * b]), int(grid.quality[SLOTS_PER_BAR * b]))
@@ -466,7 +461,6 @@ def _copies(row: npt.NDArray[np.int64], grid: Grid, table: CopyTable) -> bool:
 
 def write_seed(
     grid: Grid,
-    tones: Sequence[Sequence[int]],
     st: Structure,
     data: ImitationData,
     table: CopyTable,
@@ -475,7 +469,7 @@ def write_seed(
     """A realisation of ``st`` that holds no training run, in up to REALISATIONS tries, or None."""
     for _ in range(REALISATIONS):
         try:
-            row = realise(grid, tones, st, data, rng)
+            row = realise(grid, st, data, rng)
         except Infeasible:
             continue
         if not _copies(row, grid, table):
@@ -491,20 +485,12 @@ class ImitationEngine(GridEngine):
     def __init__(self, table: Callable[[], CopyTable] = load_copy_table) -> None:
         self._table = table
         self._data: ImitationData | None = None
-        self._bar_pcs: list[frozenset[int]] = []
         self.last_seed_songs: list[int] = []  # the seed song of each row of the latest draw
-
-    def write(self, request: MelodyRequest, seeds: Sequence[int]) -> list[tuple[Note, ...]]:
-        piece = request.piece
-        # the chords' own pitch classes: the grid codes an unusual chord only as "other"
-        self._bar_pcs = [frozenset(chord_pcs(piece.chord_of_bar(b))) for b in range(piece.n_bars)]
-        return super().write(request, seeds)
 
     def _draw(self, grid: Grid, rngs: Sequence[np.random.Generator]) -> npt.NDArray[np.int64]:
         if self._data is None:
             self._data = _cached_data(IMITATION_PATH)
         data, table = self._data, self._table()
-        tones = [sorted({(pc - grid.tonic_pc) % 12 for pc in pcs}) for pcs in self._bar_pcs]
         pool = seed_pool(grid, data)
         songs = sorted(pool)
         free_songs = list(songs)
@@ -516,7 +502,7 @@ class ImitationEngine(GridEngine):
                     free_songs = list(songs)
                 song = free_songs.pop(int(rng.integers(len(free_songs))))
                 st = data.structure(int(rng.choice(pool[song])))
-                row = write_seed(grid, tones, st, data, table, rng)
+                row = write_seed(grid, st, data, table, rng)
                 if row is not None:
                     break
             else:
