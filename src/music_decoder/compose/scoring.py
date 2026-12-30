@@ -126,15 +126,16 @@ def score_arrangement(
 
     ``melody_engine``'s ``score_terms`` trait picks the melody terms: v5's
     for ``"rules"``, the distance from real melodies' bands for ``"bands"``
-    (the tune engine's), which needs ``scale`` (``ValueError`` without it).
-    With ``melody_pick="phrase"`` (tune engine only) the band term is
-    replaced by ``-W_PHRASE x`` :func:`phrase_distance`; a caller that has it
-    already (from :func:`phrase_distances`) passes it as ``phrase_dist``.
+    (the tune engine's and the experimental engines'), which needs ``scale``
+    (``ValueError`` without it). With ``melody_pick="phrase"`` (every engine
+    but ``"rules"``) the band term is replaced by ``-W_PHRASE x``
+    :func:`phrase_distance`; a caller that has it already (from
+    :func:`phrase_distances`) passes it as ``phrase_dist``.
     """
     validate_pick(melody_pick, melody_engine)
     if melody_engine in engines.names_with(lambda t: t.score_terms == "bands"):
         if scale is None:
-            raise ValueError('score_arrangement(melody_engine="tune") needs the scale')
+            raise ValueError(f'score_arrangement(melody_engine="{melody_engine}") needs the scale')
         piece = Piece(scale, tuple(progression), bars_per_chord, tempo_bpm)
         return _tune_score(arr, piece, tuning, melody_pick, phrase_dist)
     melody = arr.melody

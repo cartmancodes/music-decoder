@@ -1,7 +1,8 @@
 """The named melody engines, their traits and their lazy creation.
 
 Each engine's module is imported by its factory when ``engine(name)`` first
-creates it, so reading names and traits loads nothing.
+creates it, so reading names and traits loads nothing. The experimental
+engines come wrapped in the copy guard.
 """
 
 from __future__ import annotations
@@ -23,6 +24,39 @@ def _rules() -> Engine:
     from music_decoder.compose.engines.classic import RulesEngine
 
     return RulesEngine()
+
+
+def _imitation() -> Engine:
+    from music_decoder.compose.engines.copyguard import CopyGuard
+    from music_decoder.compose.engines.imitation import ImitationEngine
+
+    return CopyGuard(ImitationEngine(), "imitation")
+
+
+def _diffusion() -> Engine:
+    from music_decoder.compose.engines.copyguard import CopyGuard
+    from music_decoder.compose.engines.diffusion import DiffusionEngine
+
+    return CopyGuard(DiffusionEngine(), "diffusion")
+
+
+def _rhythm_pitch() -> Engine:
+    from music_decoder.compose.engines.copyguard import CopyGuard
+    from music_decoder.compose.engines.rhythm_pitch import RhythmPitchEngine
+
+    return CopyGuard(RhythmPitchEngine(), "rhythm-pitch")
+
+
+def _experimental(summary: str) -> EngineTraits:
+    """The traits the experimental 8-bar engines share."""
+    return EngineTraits(
+        score_terms="bands",
+        phrase_pick=True,
+        default_pick="phrase",
+        takes_prior=False,
+        experimental=True,
+        summary=summary,
+    )
 
 
 _TABLE: dict[str, tuple[EngineTraits, Callable[[], Engine]]] = {
@@ -47,6 +81,18 @@ _TABLE: dict[str, tuple[EngineTraits, Callable[[], Engine]]] = {
             summary="rules is composer v5's",
         ),
         _rules,
+    ),
+    "imitation": (
+        _experimental("imitation keeps a real passage's rhythm and writes new pitches"),
+        _imitation,
+    ),
+    "diffusion": (
+        _experimental("diffusion fills the eight bars with a small network"),
+        _diffusion,
+    ),
+    "rhythm-pitch": (
+        _experimental("rhythm-pitch writes the rhythm, then the pitches, with two networks"),
+        _rhythm_pitch,
     ),
 }
 

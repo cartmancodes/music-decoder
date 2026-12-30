@@ -14,8 +14,9 @@ from music_decoder.types import ChordSymbol, Note, Scale, TabbedNote, VoicedChor
 
 Style = Literal["strum", "arpeggio", "fingerstyle"]
 Sound = Literal["soundfont", "plucked"]
-# The fingerstyle melody generator: the v6 tune engine, or v5's rules engine.
-MelodyEngine = Literal["tune", "rules"]
+# The fingerstyle melody generator: the v6 tune engine, v5's rules engine, or
+# one of the experimental 8-bar engines (imitation, diffusion, rhythm-pitch).
+MelodyEngine = Literal["tune", "rules", "imitation", "diffusion", "rhythm-pitch"]
 MelodyPick = Literal["bands", "phrase"]
 
 

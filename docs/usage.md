@@ -253,7 +253,7 @@ music-decoder compose --scale TONIC:MODE --progression "CHORDS..."
                        [--tuning ...] [--sound soundfont | plucked]
                        [--candidates N] [--rank-audio]
                        [--melody-model none | amt]
-                       [--melody-engine tune | rules]
+                       [--melody-engine tune | rules | imitation | diffusion | rhythm-pitch]
                        [--melody-pick bands | phrase] --out DIR
                        [--format pretty | json]
 ```
@@ -304,17 +304,37 @@ music-decoder compose --scale TONIC:MODE --progression "CHORDS..."
   bars after 40 s are composed without the hint; the command says so on
   stderr (`note: the melody model guides the first 40 s`) and
   `metadata.melody_model_seconds` records the seconds it covered.
-- `--melody-engine tune | rules` — `fingerstyle` only. Which generator
-  writes the melody. `tune` (the default, new in composer version 6) builds it
-  from the statistics of real tunes: real bar rhythms, real note-to-note
-  moves, real chord-tone and scale-degree habits (see
-  [what the tune engine does](#what-the-tune-engine-does-composer-version-6)).
-  `rules` is composer version 5's hand-written generator, note for note, so
-  a seed from version 5 still gives its old melody. `strum` and `arpeggio` always use the rules
-  engine and ignore the option without a message. It works together with
-  `--melody-model amt`, `--candidates` and `--rank-audio`.
-- `--melody-pick bands | phrase` — `fingerstyle` with the `tune` engine.
-  How the best candidate is chosen. `phrase` (the default since composer
+  Only the `tune` and `rules` engines take the hint: with any other
+  `--melody-engine` the command stops with an error before anything loads.
+- `--melody-engine tune | rules | imitation | diffusion | rhythm-pitch` —
+  `fingerstyle` only. Which generator writes the melody:
+  - `tune` (the default, new in composer version 6) builds it from the
+    statistics of real tunes: real bar rhythms, real note-to-note moves,
+    real chord-tone and scale-degree habits (see
+    [what the tune engine does](#what-the-tune-engine-does-composer-version-6)).
+  - `rules` is composer version 5's hand-written generator, note for note,
+    so a seed from version 5 still gives its old melody.
+  - `imitation` (experimental, 8-bar pieces only) keeps the rhythm, the up
+    and down of the moves and the repeated bars of a real passage whose
+    chords change in the same places, and writes new pitches onto them.
+  - `diffusion` (experimental, 8-bar pieces only) fills the eight bars with
+    a small network that writes one eighth-note slot at a time, in a random
+    order.
+  - `rhythm-pitch` (experimental, 8-bar pieces only) writes the rhythm with
+    one small network, then the pitches with a second that sees the whole
+    rhythm.
+
+  The three experimental engines write 8-bar pieces only (4 chords with
+  `--bars 2`, or 8 chords with `--bars 1`): any other length is refused with
+  an error, and so is `--melody-model`. A melody they write that repeats an
+  11-note run of a song they learned from is drawn again. The networks of
+  `diffusion` and `rhythm-pitch` run on the CPU; an engine's data loads on
+  the first compose that uses it. `strum` and `arpeggio` always use the
+  rules engine and ignore the option without a message. Every engine works
+  together with `--candidates` and `--rank-audio`; `tune` and `rules` also
+  with `--melody-model amt`.
+- `--melody-pick bands | phrase` — `fingerstyle` with any engine but
+  `rules`. How the best candidate is chosen. `phrase` (the default since composer
   version 8) keeps the one a small model trained on real pop melodies finds
   about as predictable as a real tune: neither more surprising nor more
   obvious (see [the phrase model](#the-phrase-model)). With `phrase` the
@@ -322,7 +342,8 @@ music-decoder compose --scale TONIC:MODE --progression "CHORDS..."
   (version 7's rule) keeps the one whose melody sits most inside the ranges
   of real tunes, from 12 candidates. In two blind listening rounds
   (2026-11-25 and 26, 8 rated pieces per option) `phrase` averaged 6.5 out of
-  10 against 5.4 for `bands`. With `--melody-engine rules` the default is
+  10 against 5.4 for `bands`. The three experimental engines default to
+  `phrase` as `tune` does. With `--melody-engine rules` the default is
   `bands`, and asking for `phrase` is refused with an error; with `strum` or
   `arpeggio` the option is ignored, with a note on stderr if you gave
   `phrase`.
@@ -765,14 +786,19 @@ result = compose_with_options(
     candidates=None,          # pieces to write (None: 200, or 12 with bands)
     rank_audio=False,         # True needs the `ml` extra and the weights
     melody_model=None,        # "amt" needs the `ml` extra and the weights
-    melody_engine="tune",     # or "rules": composer v5's melody, note for note
-    melody_pick=None,         # "phrase" (tune engine) or "bands"; None picks by engine
+    melody_engine="tune",     # or "rules": composer v5's melody, note for note;
+                              # or "imitation", "diffusion", "rhythm-pitch" (8 bars)
+    melody_pick=None,         # "phrase" (not with "rules") or "bands"; None picks by engine
 )
 ```
 
 Asking for `rank_audio` or `melody_model="amt"` without the extra or the
 weights raises `music_decoder.compose.ml.MLUnavailableError`. Any other
 `melody_engine` raises `ValueError`; for `strum` and `arpeggio` it is ignored.
+`"imitation"`, `"diffusion"` and `"rhythm-pitch"` are experimental: a
+fingerstyle piece that is not 8 bars long raises
+`music_decoder.errors.InvalidProgressionError`, and `melody_model="amt"` with
+one of them raises `ValueError` before any model loads.
 `candidates` defaults to `None`: 200 with the phrase pick, else 12.
 `melody_pick="phrase"` with `melody_engine="rules"` raises `ValueError`; for
 `strum` and `arpeggio` it is ignored. A missing or unreadable weights file
@@ -1239,14 +1265,16 @@ essential tone; `null` for strum and arpeggio, which do not count them); `rank_a
 seconds from the start the melody model proposed for, at most 40; `null`
 without it).
 
-The metadata key added in version 6: `melody_engine` (`"tune"` or
-`"rules"`: the generator that wrote the melody; always `"rules"` for strum
-and arpeggio). With the tune engine `score` is on a smaller scale than in version 5
+The metadata key added in version 6: `melody_engine` (`"tune"`,
+`"rules"`, or one of the experimental `"imitation"`, `"diffusion"` and
+`"rhythm-pitch"`: the generator that wrote the melody; always `"rules"` for
+strum and arpeggio). With the tune engine `score` is on a smaller scale than in version 5
 (a few points, not a dozen) and can drop below zero: it is the same kind of
 sum, but the melody terms are replaced by a penalty for lying outside the
 ranges of real tunes (see
 [what the tune engine does](#what-the-tune-engine-does-composer-version-6)),
-so compare scores only within one engine.
+so compare scores only within one engine. The experimental engines' pieces
+are scored as the tune engine's are.
 
 The metadata keys added in version 8: `melody_pick` (`"phrase"` or
 `"bands"`; always `"bands"` for strum, arpeggio and the rules engine) and
@@ -1583,7 +1611,7 @@ Custom tunings: see [Library API: Tuning presets](#tuning-presets).
 
   What composer version 5 adds to fingerstyle (the hook, arch and peak
   bullet below describes the version 5 melody, so it holds only with
-  `--melody-engine rules`; the other bullets hold with both engines):
+  `--melody-engine rules`; the other bullets hold with the tune engine too):
 
   - **Per-bar shapes.** Each bar may use a different shape of its chord
     (open, or a barre up to the 9th fret). The composer picks the
@@ -1647,8 +1675,8 @@ Custom tunings: see [Library API: Tuning presets](#tuning-presets).
   [What the tune engine does](#what-the-tune-engine-does-composer-version-6)
   below. Everything above works as in version 5 except the hook, arch and
   peak bullet, which is rules-engine only: the shapes, thumb, fills,
-  performance, best of 12 and the models apply to both engines. The A A' B A'
-  form still sets which bars copy an earlier rhythm, but B's contrasting
+  performance, best of 12 and the models apply to the tune engine too. The
+  A A' B A' form still sets which bars copy an earlier rhythm, but B's contrasting
   rhythm and higher arch are rules-engine behaviour.
 
   Limits. The melody's pitches are never changed to fit the chord, and in

@@ -112,7 +112,10 @@ def test_final_fallback_costs_three_points():
 def test_validate_pick_refuses_the_phrase_pick_without_the_tune_engine():
     with pytest.raises(ValueError) as refused:
         validate_pick("phrase", "rules")
-    assert str(refused.value) == 'melody_pick="phrase" needs melody_engine="tune"'
+    assert str(refused.value) == (
+        'melody_pick="phrase" needs melody_engine='
+        '"tune", "imitation", "diffusion" or "rhythm-pitch"'
+    )
     with pytest.raises(ValueError) as unknown:
         validate_pick("best", "tune")
     assert str(unknown.value) == "melody_pick must be 'bands' or 'phrase', got 'best'"
@@ -125,7 +128,10 @@ def test_score_arrangement_refuses_the_phrase_pick_without_the_tune_engine():
     kwargs = {"bars_per_chord": 1, "tempo_bpm": 100.0, "tuning": STANDARD_EADGBE}
     with pytest.raises(ValueError) as refused:
         score_arrangement(arr, PROG8, melody_pick="phrase", **kwargs)
-    assert str(refused.value) == 'melody_pick="phrase" needs melody_engine="tune"'
+    assert str(refused.value) == (
+        'melody_pick="phrase" needs melody_engine='
+        '"tune", "imitation", "diffusion" or "rhythm-pitch"'
+    )
 
 
 @pytest.mark.parametrize(

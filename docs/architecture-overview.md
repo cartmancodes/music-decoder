@@ -86,6 +86,24 @@ seed, get a different piece.
 Why this matters: it's a fast way to sketch an idea — pick a scale and
 some chords, hit a button, hear it. No music theory degree required.
 
+**Three experimental melody writers (fingerstyle, 8-bar pieces only).**
+Besides `tune` and `rules`, `--melody-engine` offers three melody writers
+that learned from real melodies, each for pieces exactly 8 bars long:
+
+- `imitation` takes the rhythm, the up-and-down of the moves and the
+  repeated bars of a real passage whose chords change in the same places,
+  and writes new pitches onto them.
+- `diffusion` fills the eight bars with a small network that writes one
+  eighth-note slot at a time, in a random order.
+- `rhythm-pitch` writes the rhythm with one small network, then the pitches
+  with a second that sees the whole rhythm.
+
+They play only notes the hand's chord shape can reach and end on the same
+cadence note as the other writers. A melody that repeats an 11-note stretch
+of a song they learned from is thrown away and written again. They do not
+take the melody model's hint (`--melody-model`), and a piece of another
+length is refused with an error.
+
 **What version 6 of the composer adds (fingerstyle only).** Listening to
 version 5, the melodies did not sound like tunes. So version 6 measured real
 ones and changed how the fingerstyle melody is written. It is the default;
@@ -358,6 +376,42 @@ You give the tool a scale, a chord progression, and a few options
    targets (stepwise motion, fewest repeated notes and so on). The odds come
    from a small file of statistics built offline from the POP909 song
    collection; the engine reads that file and nothing else.
+
+   Who writes the fingerstyle melody is a choice among five melody engines
+   (`--melody-engine`), and every engine is asked the same way: here is the
+   piece and, for each bar, the notes the held shape can reach; write one
+   melody per seed. The tool then arranges the guitar part around each
+   melody and keeps the best, whichever engine wrote it.
+
+   A list inside the tool names the five engines and what each one allows:
+   which score judges its melodies, whether the phrase pick may rank them,
+   which pick is its default, whether it takes the melody model's hint, and
+   whether it is experimental. The tool and the command line read that list
+   to check options and to write their help and error messages. An engine's
+   code and data load only when a compose first uses it, so choosing `tune`
+   or `rules` loads nothing of the other three.
+
+   The three experimental engines share one frame. It refuses a piece that
+   is not 8 bars long, lays the eight bars out as 64 eighth-note slots with
+   32 possible pitches around the key's home note, marks in each slot the
+   notes the hand can reach (and, where the held last note starts, only the
+   cadence note), lets the engine fill the slots, writes again any result
+   with fewer than 8 notes or without the held last note, and turns the
+   slots into notes.
+   Each engine supplies only the filling.
+
+   A copy check wraps each of the three: it compares every melody with all
+   11-note stretches (the steps between notes and the gaps between onsets)
+   of the songs they learned from, and writes a copying melody again from a
+   new seed, up to 16 times. `imitation` also checks its own drafts the
+   same way before handing them over.
+
+   The three engines' data ship with the tool, 17.8 MB in all: the
+   networks of `diffusion` (3.0 MB) and `rhythm-pitch` (7.5 MB), the
+   `imitation` count tables and rhythm library (0.7 MB; rhythms, up-and-down
+   moves and chord-change places of real passages, no pitch and no chord of
+   any of them), the copy check's table (6.6 MB) and the frame's note
+   histogram (under 1 kB).
 
 4. **Render the audio**. The melody and accompaniment together get
    written to a MIDI file (a digital score) and then synthesized to a

@@ -326,12 +326,14 @@ def arrange_candidates(
     per-bar shapes, seeded with the base seed, is made once and is every
     candidate's ``pitch_prior`` (v5 spec 5.5). ``melody_engine`` picks the
     fingerstyle melody generator and the matching score (v6 spec 5.3, 5.4);
-    the default ``"rules"`` is v5's. ``melody_pick="phrase"`` (tune engine
-    only, else ``ValueError``) ranks by the phrase model's distance from real
-    tunes in place of the band distance (phrase-model spec 5.4). Strum and
-    arpeggio ignore ``candidates``, ``melody_proposer``, ``melody_engine`` and
-    ``melody_pick`` and give their single arrangement, its melody from the
-    rules engine.
+    the default ``"rules"`` is v5's; ``"imitation"``, ``"diffusion"`` and
+    ``"rhythm-pitch"`` are experimental, 8-bar pieces only, and take no
+    ``melody_proposer`` (engines spec 6.5). ``melody_pick="phrase"`` (every
+    engine but ``"rules"``, else ``ValueError``) ranks by the phrase model's
+    distance from real tunes in place of the band distance (phrase-model
+    spec 5.4). Strum and arpeggio ignore ``candidates``, ``melody_proposer``,
+    ``melody_engine`` and ``melody_pick`` and give their single arrangement,
+    its melody from the rules engine.
     """
     piece = _validated_piece(scale, progression, bars_per_chord, tempo_bpm)
     _validate_candidates(candidates)
@@ -444,8 +446,10 @@ def arrange(
     per piece, every candidate's soft pitch prior (v5 spec 5.5).
     ``melody_engine`` (fingerstyle only) picks the melody generator: the
     default ``"rules"`` is v5's, note for note; :func:`compose_with_options`
-    defaults to ``"tune"`` (v6 spec 5.3). Strum and arpeggio ignore
-    ``candidates``, ``melody_proposer`` and ``melody_engine``.
+    defaults to ``"tune"`` (v6 spec 5.3); ``"imitation"``, ``"diffusion"``
+    and ``"rhythm-pitch"`` are experimental, 8-bar pieces only (engines spec
+    6.5). Strum and arpeggio ignore ``candidates``, ``melody_proposer`` and
+    ``melody_engine``.
     """
     return arrange_candidates(
         scale,
@@ -818,19 +822,24 @@ def compose_with_options(
 
     ``melody_engine`` picks the fingerstyle melody generator (v6 spec 5.3):
     ``"tune"`` (the default, and what compose() uses) builds it from the
-    statistics of real tunes; ``"rules"`` is composer v5's, note for note.
-    Strum and arpeggio always use the rules engine.
+    statistics of real tunes; ``"rules"`` is composer v5's, note for note;
+    ``"imitation"``, ``"diffusion"`` and ``"rhythm-pitch"`` are experimental:
+    they write 8-bar pieces only (else
+    :class:`~music_decoder.errors.InvalidProgressionError`) and refuse
+    ``melody_model`` (``ValueError``, before any model loads; engines spec
+    6.5). Strum and arpeggio always use the rules engine.
     ``metadata["melody_engine"]`` records the engine that made the melody.
 
     ``melody_pick`` picks how the best fingerstyle candidate is chosen. With
     ``None`` (the default) it is ``"phrase"`` for the tune engine (composer
-    version 8) and ``"bands"`` for the rules engine. ``"phrase"`` ranks by the
-    phrase model's distance from real tunes (tune engine only, else
-    ``ValueError``); ``"bands"`` is version 7's band distance. Strum and
-    arpeggio ignore it. ``candidates`` defaults to ``PHRASE_PICK_CANDIDATES``
-    (200) with the phrase pick, else 12. ``metadata["melody_pick"]`` records
-    the rule and ``metadata["phrase_model"]`` the weights hash (``None``
-    without the phrase model).
+    version 8) and the experimental ones, and ``"bands"`` for the rules
+    engine. ``"phrase"`` ranks by the phrase model's distance from real tunes
+    (every engine but ``"rules"``, else ``ValueError``); ``"bands"`` is
+    version 7's band distance. Strum and arpeggio ignore it. ``candidates``
+    defaults to ``PHRASE_PICK_CANDIDATES`` (200) with the phrase pick, else
+    12. ``metadata["melody_pick"]`` records the rule and
+    ``metadata["phrase_model"]`` the weights hash (``None`` without the
+    phrase model).
 
     ``metadata["seed_used"]`` is the seed the piece was made with: ``seed``,
     or the one drawn when ``seed`` is ``None``. Passing it back as ``seed``

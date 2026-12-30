@@ -11,7 +11,8 @@ from music_decoder.compose.model import MelodyEngine
 
 
 def test_registry_names_are_the_melody_engine_literal():
-    assert engines.engine_names() == get_args(MelodyEngine) == ("tune", "rules")
+    names = ("tune", "rules", "imitation", "diffusion", "rhythm-pitch")
+    assert engines.engine_names() == get_args(MelodyEngine) == names
 
 
 def test_traits_of_tune_and_rules():
@@ -35,7 +36,10 @@ def test_traits_of_tune_and_rules():
 def test_unknown_engine_message_lists_the_names():
     with pytest.raises(ValueError) as e:
         engines.traits("jazz")
-    assert str(e.value) == "melody_engine must be 'tune' or 'rules', got 'jazz'"
+    assert str(e.value) == (
+        "melody_engine must be 'tune', 'rules', 'imitation', 'diffusion' or 'rhythm-pitch', "
+        "got 'jazz'"
+    )
 
 
 def test_unknown_engine_is_refused_by_engine_too():
@@ -55,16 +59,24 @@ def test_engine_is_created_once():
 
 
 def test_names_with():
-    assert engines.names_with(lambda t: t.phrase_pick) == ("tune",)
+    assert engines.names_with(lambda t: t.phrase_pick) == (
+        "tune",
+        "imitation",
+        "diffusion",
+        "rhythm-pitch",
+    )
+    assert engines.names_with(lambda t: t.takes_prior) == ("tune", "rules")
 
 
 def test_reading_the_registry_imports_no_engine_module_and_no_torch():
     # `import music_decoder` already loads compose.api, tune and melody; reading
-    # the registry must add neither torch nor the classic engines' module.
+    # the registry must add neither torch nor any engine's module.
+    engine_modules = ("classic", "grid", "copyguard", "diffusion", "rhythm_pitch", "imitation")
+    mods = ("torch", *(f"music_decoder.compose.engines.{m}" for m in engine_modules))
     code = (
         "import sys; from music_decoder.compose import engines; "
-        "engines.engine_names(); engines.traits('tune'); "
-        "mods = ('torch', 'music_decoder.compose.engines.classic'); "
+        "[engines.traits(n) for n in engines.engine_names()]; "
+        f"mods = {mods!r}; "
         "bad = [m for m in mods if m in sys.modules]; "
         "assert not bad, bad"
     )

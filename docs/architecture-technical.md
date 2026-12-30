@@ -73,7 +73,7 @@ Source layout under [src/music_decoder/](../src/music_decoder/):
 - [chords/](../src/music_decoder/chords/) — chord recognition (templates + 97-state Viterbi, optional madmom backend).
 - [transcription/](../src/music_decoder/transcription/) — basic-pitch wrapper + post-processing.
 - [tabs/](../src/music_decoder/tabs/) — A* fret search + ASCII/SVG renderers. [tuning.py](../src/music_decoder/tabs/tuning.py) holds the presets, `TUNING_CHOICES` (the six display names the CLI and the UI list, in order), `position_pitch` (a tab position's MIDI pitch) and `hashable_tuning`.
-- [compose/](../src/music_decoder/compose/) — voicings, melody generator, arrangement, public `compose()`. [model.py](../src/music_decoder/compose/model.py) holds the composer's shared types (`Style`, `Sound`, `MelodyEngine`, `MelodyPick`, `Arrangement`, and the frozen `Piece` value object: scale, progression, bars per chord, tempo, with `n_bars`, `beat_s`, `bar_s` and `chord_of_bar`); it imports no other composer module, and `api` and `scoring` re-export the names. [rules.py](../src/music_decoder/compose/rules.py) holds the melody rules both engines share (cadence pitch, final target, smooth moves, feasibility sets, the pitch prior, the forbidden intervals). Composer v5 adds, for fingerstyle: [shapes.py](../src/music_decoder/compose/shapes.py) (per-bar shapes and the identity repair), [performance.py](../src/music_decoder/compose/performance.py) (dynamics, let-ring, micro-timing), [scoring.py](../src/music_decoder/compose/scoring.py) (the symbolic score for best-of-N) and [ml/](../src/music_decoder/compose/ml/) (the opt-in models: [aesthetics.py](../src/music_decoder/compose/ml/aesthetics.py), [amt.py](../src/music_decoder/compose/ml/amt.py)). Composer v6 adds the tune engine, the default fingerstyle melody generator (§5.3.3): [tune.py](../src/music_decoder/compose/tune.py) (the engine), [tune_stats.py](../src/music_decoder/compose/tune_stats.py) (the typed loader of the shipped statistics), [tune_metrics.py](../src/music_decoder/compose/tune_metrics.py) (features and band distance), [tune_corpus.py](../src/music_decoder/compose/tune_corpus.py) (reads POP909 and builds the statistics) and [data/tune_stats.json](../src/music_decoder/compose/data/tune_stats.json) (the statistics, shipped as package data).
+- [compose/](../src/music_decoder/compose/) — voicings, melody generator, arrangement, public `compose()`. [model.py](../src/music_decoder/compose/model.py) holds the composer's shared types (`Style`, `Sound`, `MelodyEngine`, `MelodyPick`, `Arrangement`, and the frozen `Piece` value object: scale, progression, bars per chord, tempo, with `n_bars`, `beat_s`, `bar_s` and `chord_of_bar`); it imports no other composer module, and `api` and `scoring` re-export the names. [rules.py](../src/music_decoder/compose/rules.py) holds the melody rules the tune and rules engines share (cadence pitch, final target, smooth moves, feasibility sets, the pitch prior, the forbidden intervals). Composer v5 adds, for fingerstyle: [shapes.py](../src/music_decoder/compose/shapes.py) (per-bar shapes and the identity repair), [performance.py](../src/music_decoder/compose/performance.py) (dynamics, let-ring, micro-timing), [scoring.py](../src/music_decoder/compose/scoring.py) (the symbolic score for best-of-N) and [ml/](../src/music_decoder/compose/ml/) (the opt-in models: [aesthetics.py](../src/music_decoder/compose/ml/aesthetics.py), [amt.py](../src/music_decoder/compose/ml/amt.py)). Composer v6 adds the tune engine, the default fingerstyle melody generator (§5.3.3): [tune.py](../src/music_decoder/compose/tune.py) (the engine), [tune_stats.py](../src/music_decoder/compose/tune_stats.py) (the typed loader of the shipped statistics), [tune_metrics.py](../src/music_decoder/compose/tune_metrics.py) (features and band distance), [tune_corpus.py](../src/music_decoder/compose/tune_corpus.py) (reads POP909 and builds the statistics) and [data/tune_stats.json](../src/music_decoder/compose/data/tune_stats.json) (the statistics, shipped as package data). [engines/](../src/music_decoder/compose/engines/) holds the melody engines behind one interface (§5.3.4): `base.py` (the interface and the traits), `registry.py` (the named engines), `classic.py` (the tune and rules adapters), `grid.py` (the experimental engines' shared 8-bar frame), `copyguard.py` (the copy table and guard), and `imitation.py`, `diffusion.py` and `rhythm_pitch.py`; their data ship in [data/engines/](../src/music_decoder/compose/data/engines/), built by [scripts/build_engine_data.py](../scripts/build_engine_data.py).
 - [synth/](../src/music_decoder/synth/) — MIDI to WAV via fluidsynth or sine fallback (`resolve_soundfont_path` finds the soundfont for `render_wav`, `doctor` and `productionize`); [plucked.py](../src/music_decoder/synth/plucked.py), the numpy plucked-string renderer (v5).
 - [assets.py](../src/music_decoder/assets.py) — model/asset provisioning: bundled soundfont, soundfont download + validation, Demucs weight cache check/fetch (used by `fetch-models`, `doctor`, `setup.sh`).
 - [config/](../src/music_decoder/config/) — runtime + hyperparameter loaders. `try_load_hyperparameters()` is the loader for adapters that have their own fallback: on any error it logs a `hyperparameters_load_failed` warning (unless called with `quiet=True`, as the tab weights and `analyze`'s `hyperparameter_set` id are, which have always failed silently) and returns `None`; it does not cache.
@@ -671,17 +671,22 @@ arrange(...)                                   # pure: no files, no YAML
   │   accompany(voicings, melody, ...)         # melody-aware accompaniment
   │   _melody_tab(melody, tuning)              # A* with pinned weights + fallback
   │
-  │ fingerstyle (one playable part, §5.3.1; v5 §5.3.2), for each of N candidates:
-  │   choose_bar_shapes(...)                   # one shape per bar (Viterbi)
-  │   hand_shape(shape, tuning) for each bar   # what the held shape can reach
-  │   melody_engine="tune" (default):  generate_tune(..., allowed_pitches=, tessitura_center=,
-  │                   final_whole_note=True, pitch_prior=)           # §5.3.3, statistics of real tunes
-  │   melody_engine="rules" (v5):      generate_melody(..., allowed_pitches=, tessitura_center=,
-  │                   final_whole_note=True, phrase_shaping=True, pitch_prior=)
-  │   arrange_fingerstyle(...)                 # melody tab + accompaniment tab, bar by bar
-  │   repair_identity(...)                     # re-voice bars that still miss a tone
-  │   shape_dynamics(...); let_ring(...)       # velocities and lengths (still on the grid)
-  │   score_arrangement(..., melody_engine=)   # the symbolic score of the candidate
+  │ fingerstyle (one playable part, §5.3.1; v5 §5.3.2; the engines §5.3.4):
+  │   engine = engines.engine(melody_engine)   # the registry; created on first use
+  │   _melody_request(piece, tuning, prior)    # once per compose:
+  │     choose_bar_shapes(...)                 #   one shape per bar (Viterbi)
+  │     hand_shape(shape, tuning) per bar      #   what the held shape can reach
+  │     → MelodyRequest(piece, allowed, center, pitch_prior)
+  │   engine.check(request)                    # e.g. the 8-bar engines refuse other lengths
+  │   engine.write(request, candidate_seeds(seed, N))   # one melody per candidate:
+  │     "tune" (default):  generate_tune(...)            # §5.3.3, statistics of real tunes
+  │     "rules" (v5):      generate_melody(..., phrase_shaping=True)
+  │     "imitation" | "diffusion" | "rhythm-pitch"       # §5.3.4, 8 bars, in the copy guard
+  │   for each melody, _arrange_around(...):
+  │     arrange_fingerstyle(...)               # melody tab + accompaniment tab, bar by bar
+  │     repair_identity(...)                   # re-voice bars that still miss a tone
+  │     shape_dynamics(...); let_ring(...)     # velocities and lengths (still on the grid)
+  │   score_arrangement(..., melody_engine=)   # the symbolic score of each candidate
   │ keep the best candidate (ties: the lowest k)
   ▼
 Arrangement(melody, voicings, accompaniment, melody_tab,
@@ -722,11 +727,13 @@ writes the accompaniment notes it is given instead of generating the pattern
 for `style`, and `compose()` passes `arrangement.accompaniment` for
 fingerstyle (fingerstyle without it raises).
 
-Composer v6 adds a `melody_engine` parameter (`"tune"` or `"rules"`) to
-`compose_with_options()` (default `"tune"`, which is what `compose()` uses),
-`arrange()` and `arrange_candidates()` (default `"rules"`, so direct callers
-and the tests written for v5 are unchanged), and `metadata["melody_engine"]`
-records the engine that made the melody. Strum and arpeggio always use
+Composer v6 adds a `melody_engine` parameter to `compose_with_options()`
+(default `"tune"`, which is what `compose()` uses), `arrange()` and
+`arrange_candidates()` (default `"rules"`, so direct callers and the tests
+written for v5 are unchanged), and `metadata["melody_engine"]` records the
+engine that made the melody. Its values are the `MelodyEngine` literal of
+`compose/model.py`: `"tune"`, `"rules"` and the experimental `"imitation"`,
+`"diffusion"` and `"rhythm-pitch"` (§5.3.4). Strum and arpeggio always use
 `generate_melody` (the `compose_with_options` call resets the engine to
 `"rules"` for them). Any other value raises `ValueError`.
 
@@ -744,7 +751,7 @@ the `api.py` message. The tests pin `scoring.py`'s wording exactly and
 `api.py`'s only loosely (they match on the parameter name).
 
 `compose()` is fully synchronous. Determinism: the randomness is
-`numpy.random.default_rng(seed)` inside the melody generator (either
+`numpy.random.default_rng(seed)` inside the melody generator (every
 engine), which drives both the rhythm plan and the pitch choices (v5 fingerstyle draws the seed of
 candidate k from `candidate_seeds(seed, N)`, which does not depend on
 `PYTHONHASHSEED`; the optional models add their own seeded CPU RNG, §5.3.2),
@@ -1233,16 +1240,19 @@ real tunes do. The tune engine samples the melody from tables of counts taken
 from real tunes instead. `generate_melody` is untouched and still serves the
 `"rules"` engine, strum and arpeggio.
 
-**Where it sits.** `_arrange_fingerstyle` picks the bar shapes and the
-`allowed_pitches` of each bar exactly as in v5, then calls `generate_tune`
-(`melody_engine="tune"`) or `generate_melody` (`"rules"`) with the same
-arguments (scale, progression, `bars_per_chord`, tempo, seed,
-`tessitura_center`, `allowed_pitches`, `final_whole_note=True`,
-`pitch_prior`). Everything after the melody (the one-guitar part, identity
-repair, dynamics, let-ring, the tab) is the same code, so the v4 guarantees
-(P1 playable moments, P2 melody on top, P3 chord identity, P4 tab equals MIDI,
-P5 final fallback) are inherited. `score_arrangement` takes the engine too
-(below), and `--melody-model amt` feeds `pitch_prior` to either engine.
+**Where it sits.** `_melody_request` (in `compose/api.py`) picks the bar
+shapes and the `allowed_pitches` of each bar exactly as in v5, once per
+compose; the tune engine's adapter (`engines/classic.py`, §5.3.4) then calls
+`generate_tune` once per candidate seed, as the rules engine's calls
+`generate_melody`, with the same arguments (scale, progression,
+`bars_per_chord`, tempo, seed, `tessitura_center`, `allowed_pitches`,
+`final_whole_note=True`, `pitch_prior`). Everything after the melody
+(`_arrange_around`: the one-guitar part, identity repair, dynamics, let-ring;
+then the tab) is the same code, so the v4 guarantees (P1 playable moments, P2
+melody on top, P3 chord identity, P4 tab equals MIDI, P5 final fallback) are
+inherited. `score_arrangement` takes the engine too (below), and
+`--melody-model amt` feeds `pitch_prior` to either of the two (the only
+engines that take one).
 
 **The statistics** ([compose/data/tune_stats.json](../src/music_decoder/compose/data/tune_stats.json)).
 One JSON file in the package, loaded once per process by
@@ -1389,8 +1399,8 @@ floor on the width). `scoring._tune_score` is the best-of-12 score for the
 `"tune"` engine: the identity (+3), melody-above (+1), shape-move (-0.5) and
 fallback (-3) terms of v5 minus `W_CORPUS` (2.0) x `band_distance` against the
 statistics of the scale's mode. So the best candidate is the one closest to
-the ranges of real tunes, with the guitar guarantees kept. Scores of the two
-engines are on different scales (a tune score is a few points; a rules score
+the ranges of real tunes, with the guitar guarantees kept. Scores of the tune
+and rules engines are on different scales (a tune score is a few points; a rules score
 is about a dozen).
 
 **Gates and harness** ([evaluation/compose_tune.py](../src/music_decoder/evaluation/compose_tune.py),
@@ -1427,6 +1437,105 @@ best-of-12 arrangement and the features of candidate 0. The gates:
 The existing musicality harness ([compose_musicality.py](../src/music_decoder/evaluation/compose_musicality.py))
 builds its fingerstyle cases with `melody_engine="rules"`, so every v3 to v5
 gate keeps guarding the rules engine unchanged.
+
+### 5.3.4 Melody engines: the interface, the registry and the experimental three
+
+Everything here is fingerstyle only. Spec:
+[the melody engines design](superpowers/specs/2026-12-29-melody-engines-design.md).
+
+**The interface** ([engines/base.py](../src/music_decoder/compose/engines/base.py)).
+An engine is any object with two methods: `check(request)` raises if it
+cannot write the request, and `write(request, seeds)` returns one melody (a
+tuple of `Note`) per seed, in the order of the seeds. A `MelodyRequest` is
+frozen and built once per compose by `api._melody_request`: the `Piece`, the
+pitches each bar's hand can reach (the last bar's are the final bar's,
+§5.3.1), the tessitura centre, and the melody model's pitch prior when there
+is one. Nothing in it takes the seed. A fixed request and list of seeds
+always gives the same melodies; each candidate's random numbers come from its
+own seed. `_ranked_candidates` calls `check` once, `write` once with every
+candidate seed, then `_arrange_around` per melody. The tune and rules engines
+([engines/classic.py](../src/music_decoder/compose/engines/classic.py)) call
+`generate_tune` and `generate_melody` once per seed with the arguments the
+composer has always passed, so their seeds give the same music.
+
+**The registry** ([engines/registry.py](../src/music_decoder/compose/engines/registry.py)).
+One table maps each name to its `EngineTraits` and a factory; its names equal
+`get_args(MelodyEngine)`, checked when the module loads. The traits are what
+the rest of the composer asks instead of testing names:
+
+| Trait | `tune` | `rules` | `imitation`, `diffusion`, `rhythm-pitch` |
+|---|---|---|---|
+| `score_terms` (melody terms of the score) | bands | rules | bands |
+| `phrase_pick` (may be ranked by the phrase model) | yes | no | yes |
+| `default_pick` | phrase | bands | phrase |
+| `takes_prior` (accepts `--melody-model amt`) | yes | yes | no |
+| `experimental` | no | no | yes |
+
+`score_arrangement`, the audio re-rank's scale, the option checks of
+`compose/api.py` and `scoring.validate_pick`, their error messages and the
+CLI help of `--melody-engine`, `--melody-pick` and `--melody-model` are all
+built from the traits (`names_with`, `quoted`). A factory imports its
+engine's module only when `engine(name)` first calls it, and the engine is
+kept for the process, so reading names or traits loads no engine module,
+torch or data file, and a compose with `tune` or `rules` loads nothing of the
+other three. Constructing an engine reads no file either: its data load on
+its first `write`.
+
+**The frame** ([engines/grid.py](../src/music_decoder/compose/engines/grid.py)).
+`GridEngine` is the base of the three experimental engines and does every
+step but the draw. `check` refuses a piece that is not exactly 8 bars with
+an `InvalidProgressionError` naming the engine and the bar count. `write`
+builds a `Grid`: 64 eighth slots, 32 pitches from 12 below to 19 above an
+anchor (the tonic in the octave whose reachable pitches cover the largest
+share of the training passages' notes), each slot's chord root and quality,
+the mode, the tempo, and a mask of the pitches each slot may sound (the bar's
+reachable pitches inside the 32; in slot 56, the held last note, only those
+of the cadence pitch class). A bar with no allowed pitch is a
+`CompositionError` that names it. The subclass's `_draw` fills one row per
+seed, each from its own `numpy` generator; a row with fewer than 8 onsets or
+without the held last note is drawn again from the same generator, up to 12
+times. Every onset is checked against the mask, and the rows become notes by
+`tune.py`'s rule (a note lasts until the next onset or the bar line). Torch
+runs in float32, in `eval()` mode, on at most 4 threads while an engine
+draws (`limited_threads`, restored afterwards).
+
+- `imitation` ([engines/imitation.py](../src/music_decoder/compose/engines/imitation.py))
+  takes a training passage of the piece's mode whose chords change in the
+  same places and keeps only its structure (onset slots of the seven sung
+  bars, the direction of every move, which bars repeat an earlier bar's
+  rhythm and contour), then draws the pitches exactly from a product of
+  count tables limited to the mask. It checks each realisation against the
+  copy table itself and draws again, up to 8 times per seed.
+- `diffusion` ([engines/diffusion.py](../src/music_decoder/compose/engines/diffusion.py))
+  is masked (absorbing-state) diffusion: a bidirectional transformer writes
+  one slot per step in a random order at temperature 0.95; the mask limits
+  pitch, not rhythm.
+- `rhythm-pitch` ([engines/rhythm_pitch.py](../src/music_decoder/compose/engines/rhythm_pitch.py))
+  draws the onsets with a causal rhythm model, then the pitches with a pitch
+  model whose encoder reads the whole rhythm, both at temperature 1.0.
+
+**The copy guard** ([engines/copyguard.py](../src/music_decoder/compose/engines/copyguard.py)).
+A melody copies a training song when some run of 11 notes has the intervals
+and onset gaps (in sixteenths) of a run of that song. `CopyGuard(inner, name)`
+is itself an engine: it passes `check` through, and after `write` draws each
+copying melody again with a seed derived from its own and the attempt, up to
+16 rounds, then raises a `CompositionError`. The registry wraps each of the
+three experimental engines in it; `tune` and `rules` are not wrapped. The
+table holds a 32-bit key of every 11-note run of the training songs, so a
+false match (rare) only costs a redraw.
+
+**Data files** (under [compose/data/engines/](../src/music_decoder/compose/data/engines/),
+`.npz` read with `allow_pickle=False`, 17.8 MB in all; rebuilt by
+`scripts/build_engine_data.py`, the only code that reads
+`~/.music-decoder/research/`):
+
+| File | Bytes | Holds |
+|---|---|---|
+| `grid.npz` | 782 | per mode, the share of the training passages' onsets at each pitch relative to the anchor |
+| `copy_runs.npz` | 6,587,429 | the multipliers and the sorted distinct 32-bit keys of every 11-note run of the training songs |
+| `diffusion.npz` | 3,006,687 | the diffusion network's float32 weights and a JSON entry of its size, tempo edges and temperature |
+| `rhythm_pitch.npz` | 7,507,080 | the rhythm and pitch networks' float32 weights and a JSON entry of their sizes, tempo edges and slot cap |
+| `imitation.npz` | 654,069 | the count tables and the structure library: per training passage its mode, song, onsets, move directions and chord-change places; no pitch and no chord of any passage |
 
 ### 5.4 ASCII tab for the composition
 
@@ -1676,8 +1785,11 @@ five subcommands:
   - `--rank-audio` (fingerstyle only; needs the `ml` extra and weights).
   - `--melody-model none | amt` (default `none`; fingerstyle only; needs the
     `ml` extra and weights).
-  - `--melody-engine tune | rules` (default `tune`; fingerstyle only, ignored
-    for strum and arpeggio without a message).
+  - `--melody-engine tune | rules | imitation | diffusion | rhythm-pitch`
+    (default `tune`; fingerstyle only, ignored for strum and arpeggio without
+    a message; the last three are experimental, 8-bar pieces only, and
+    refuse `--melody-model`). The help of `--melody-engine`, `--melody-pick`
+    and `--melody-model` is built from the engines' traits (§5.3.4).
   - `--out DIR` (required).
   - `--format pretty | json`.
 - `ui` — launches Streamlit via `subprocess` on

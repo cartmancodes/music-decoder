@@ -28,6 +28,7 @@ import click
 from click.core import ParameterSource
 
 from music_decoder.api import analyze
+from music_decoder.compose import engines
 from music_decoder.compose.api import compose_with_options
 from music_decoder.compose.ml import MLUnavailableError
 from music_decoder.compose.model import MelodyEngine, MelodyPick, Sound, Style
@@ -76,6 +77,42 @@ _TUNINGS = _cli_tunings()
 
 # The CLI lists the composer styles in this order; the library's `Style` is ordered otherwise.
 _COMPOSE_STYLES = ("arpeggio", "strum", "fingerstyle")
+
+
+def _melody_engine_help() -> str:
+    """``--melody-engine``'s help: each engine's summary, the experimental ones last."""
+
+    def summaries(experimental: bool) -> str:
+        names = engines.names_with(lambda t: t.experimental == experimental)
+        return ", ".join(engines.traits(n).summary for n in names)
+
+    return (
+        f"fingerstyle: the melody generator; {summaries(False)}; "
+        f"experimental, 8-bar pieces only: {summaries(True)}"
+    )
+
+
+def _melody_pick_help() -> str:
+    """``--melody-pick``'s help: the engines it applies to and its default per engine."""
+    no_phrase = engines.quoted(engines.names_with(lambda t: not t.phrase_pick))
+    bands_by_default = engines.quoted(
+        engines.names_with(lambda t: t.default_pick == "bands"), quote=""
+    )
+    return (
+        f"fingerstyle, engines other than {no_phrase}: how the best candidate is chosen; "
+        "phrase by a phrase model trained on real melodies, bands by real tunes' statistics "
+        f"(composer version 7) [default: phrase, or bands with --melody-engine {bands_by_default}]"
+    )
+
+
+def _melody_model_help() -> str:
+    """``--melody-model``'s help: the engines that take a melody model's prior."""
+    prior_engines = engines.quoted(engines.names_with(lambda t: t.takes_prior))
+    return (
+        "fingerstyle: a pretrained melody model (the Anticipatory Music Transformer) "
+        f"proposes the tune as a soft prior; engines {prior_engines} only "
+        '(needs `pip install -e ".[ml]"` and `fetch-models --composer-models`)'
+    )
 
 
 def _tuning_option(command: Callable[..., object]) -> Callable[..., object]:
@@ -222,31 +259,20 @@ def cli_analyze(
     type=click.Choice(["none", "amt"]),
     default="none",
     show_default=True,
-    help=(
-        "fingerstyle: a pretrained melody model (the Anticipatory Music Transformer) "
-        "proposes the tune as a soft prior "
-        '(needs `pip install -e ".[ml]"` and `fetch-models --composer-models`)'
-    ),
+    help=_melody_model_help(),
 )
 @click.option(
     "--melody-engine",
     type=click.Choice(get_args(MelodyEngine)),
     default="tune",
     show_default=True,
-    help=(
-        "fingerstyle: the melody generator; tune builds it from the statistics of real "
-        "tunes, rules is composer v5's"
-    ),
+    help=_melody_engine_help(),
 )
 @click.option(
     "--melody-pick",
     type=click.Choice(get_args(MelodyPick)),
     default=None,
-    help=(
-        "fingerstyle, tune engine: how the best candidate is chosen; phrase by a phrase "
-        "model trained on real melodies, bands by real tunes' statistics "
-        "(composer version 7) [default: phrase, or bands with --melody-engine rules]"
-    ),
+    help=_melody_pick_help(),
 )
 @click.option("--out", type=click.Path(file_okay=False), required=True)
 @_format_option
