@@ -26,7 +26,7 @@ git live under `~/.music-decoder/research/melody-algos/` (called ROOT below).
 | 2b. Train the `diffusion` network | `python -m spikes.melody_algos.masked_diffusion.train` | `ROOT/data/` | `ROOT/models/masked_diffusion/model.pt` |
 | 2c. Train the `rhythm-pitch` networks | `python -m spikes.melody_algos.rhythm_pitch_transformer.train` | `ROOT/data/` | `ROOT/models/rhythm_pitch_transformer/{rhythm,pitch}.pt` |
 | 3. Build the shipped files | `python scripts/build_engine_data.py all` | `ROOT/data/`, `ROOT/models/` | `src/music_decoder/compose/data/engines/*.npz` |
-| 4. Check the engines | `python -m spikes.melody_algos.engine_port_check research` (also `guitar`, `overlap`) | the engines, `ROOT/data/` | `ROOT/out/engine_check_<mode>.json` |
+| 4. Check the engines | `python -m spikes.melody_algos.engine_port_check research` (also `guitar`, `overlap`) | the engines, `ROOT/data/`, the research scores `ROOT/out/<folder>/scores.jsonl` | `ROOT/out/engine_check_<mode>.json` |
 
 Every trainer takes `--out DIR`. Use it for a trial run: without it a trainer overwrites the model that
 the shipped data file was built from.

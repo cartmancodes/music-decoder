@@ -111,8 +111,10 @@ one line each, and the commit that still has them.
 ## 7. Files outside git
 
 `~/.music-decoder/research/melody-algos/` is 63 MB. After this change the models of the seven removed
-algorithms (18 MB), the tune and score files of all twelve (4.5 MB) and the hand-over clips (23 MB,
-already sent in chat) are read by no code. **Deleting them is the owner's call and is not part of the
+algorithms (18 MB), the tune and score files of the nine removed folders (3.4 MB) and the hand-over clips
+(23 MB, already sent in chat) are read by no code. The score files of the three shipped algorithms
+(`out/<algorithm>/scores.jsonl`) stay: the port check reads the research note counts from them (found
+while verifying; the first version of this section counted them as unread). **Deleting them is the owner's call and is not part of the
 branch.** The three shipped algorithms' models (11 MB) stay either way: the build script reads them. So
 do `reference.jsonl`, which `evaluate.py reference` writes, and `table.json`, the record of the research
 ratings that the port check quotes.

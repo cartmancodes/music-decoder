@@ -2,7 +2,7 @@
 
 > These notes describe the research run of 2026-12-28. The generator they mention (`generate.py`) is now
 > the engine module `src/music_decoder/compose/engines/imitation.py`; the research version is in git at
-> commit `21238f8`. `train.py` here is still the trainer.
+> commit `21238f8`. `train.py` here holds the counting that the generator did on its first run.
 
 New pitches written onto the rhythm and repetition structure of a real passage.
 
