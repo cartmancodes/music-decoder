@@ -191,6 +191,24 @@ def test_beat_master_and_section_joins():
     assert (beat_section_joins(trap), beat_section_joins(boombap)) == ("bar", "first_beat")
 
 
+def test_a_beat_outside_the_table_reads_as_the_boombap_beat_here():
+    """Pinned before the table: the beat readers tested ``beat == "trap"``, so any other
+    name took the boom-bap numbers, master and joins (the mix plays it on trap drums)."""
+    from music_decoder.productionize.config import (
+        MasterConfig,
+        PopRapConfig,
+        beat_config,
+        beat_master,
+        beat_section_joins,
+    )
+
+    master = MasterConfig()
+    other, boombap = PopRapConfig(beat="no-such-beat"), PopRapConfig(beat="boom-bap")  # type: ignore[arg-type]
+    assert beat_config(other) == dataclasses.replace(beat_config(boombap), beat="no-such-beat")
+    assert beat_master(other, master) == beat_master(boombap, master)
+    assert beat_section_joins(other) == "first_beat"
+
+
 def test_the_reference_song_constants_are_the_ones_it_plays():
     from music_decoder.productionize import config, hisaab
 

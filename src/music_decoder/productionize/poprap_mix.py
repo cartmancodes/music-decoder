@@ -25,6 +25,8 @@ from music_decoder.productionize.config import (
     PopRapFormConfig,
     PopRapLead,
     PopRapMixConfig,
+    _beat_spec,
+    _BeatSpec,
     beat_config,
 )
 from music_decoder.productionize.dsp import Audio
@@ -71,6 +73,10 @@ class _Buses:
         self, bus: str, clip: Audio, start_s: float, pan: float = 0.0, gain: float = 1.0
     ) -> None:
         dsp.mix_into(self.audio[bus], dsp.constant_power_pan(clip, pan), start_s, self.sr, gain)
+
+
+# A beat's drums, placed on the buses: returns the kick envelope.
+_DrumRenderer = Callable[[PopRapSong, PopRapConfig, _Buses, ProgressCallback], Audio]
 
 
 def _kick_envelope(
@@ -128,11 +134,21 @@ def _render_drums(
 
 def _hits(song: PopRapSong, cfg: PopRapConfig) -> list[DrumHit]:
     """The drum hits of ``cfg``'s beat."""
-    if cfg.beat == "boom-bap":
-        return boombap_beat.boombap_hits(
-            song, cfg.boombap, cfg.drums, riser_bars=cfg.form.riser_bars
-        )
+    hits: Callable[[PopRapSong, PopRapConfig], list[DrumHit]] = globals()[_beat(cfg).hits]
+    return hits(song, cfg)
+
+
+def _trap_hits(song: PopRapSong, cfg: PopRapConfig) -> list[DrumHit]:
     return drum_hits(song, cfg.drums, riser_bars=cfg.form.riser_bars)
+
+
+def _boombap_hits(song: PopRapSong, cfg: PopRapConfig) -> list[DrumHit]:
+    return boombap_beat.boombap_hits(song, cfg.boombap, cfg.drums, riser_bars=cfg.form.riser_bars)
+
+
+def _beat(cfg: PopRapConfig) -> _BeatSpec:
+    """``cfg``'s beat; a name outside the table plays the trap drums, as before it."""
+    return _beat_spec(cfg, "trap")
 
 
 def _render_boombap_drums(
@@ -344,8 +360,8 @@ def render_poprap_mix(
 ) -> MixResult:
     """Render every bus, level it, and sum to the pre-master mix.
 
-    ``store`` holds the piano samples; only the piano lead needs it. With
-    ``cfg.beat == "boom-bap"`` the drums, the bass and the levels are that beat's
+    ``store`` holds the piano samples; only the piano lead needs it. Under the
+    boom-bap beat the drums, the bass and the levels are that beat's
     (:func:`beat_config`).
     """
     cb: ProgressCallback = progress if progress is not None else NullProgress()
@@ -354,7 +370,7 @@ def render_poprap_mix(
     n = poprap_length(song, cfg.form)
     buses = _Buses(n, sr, cfg.seed)
 
-    render_drums = _render_boombap_drums if cfg.beat == "boom-bap" else _render_drums
+    render_drums: _DrumRenderer = globals()[_beat(cfg).drums]
     kick_env = render_drums(song, cfg, buses, cb)
     _render_pad_and_pluck(song, cfg, buses, cb)
     duck = 1.0 - cfg.drums.sidechain_depth * kick_env

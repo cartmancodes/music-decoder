@@ -17,6 +17,8 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from music_decoder.productionize.qc import SectionJoins
 
 SAMPLE_RATE = 44_100
@@ -946,13 +948,43 @@ class PopRapConfig:
     mp3_guard_attempts: int = 3
 
 
+@dataclass(frozen=True)
+class _BeatSpec:
+    """What differs between the pop-rap beats."""
+
+    # Its own intro, bus levels, sidechain depth and loudness target; None: the
+    # config's and the master's own.
+    numbers: Callable[[PopRapConfig], BoomBapBeatConfig] | None
+    section_joins: SectionJoins  # how the checks hold a section's end against the next
+    # The `poprap_mix` functions that place its drums and list its drum hits, by name:
+    # looked up when a render runs, so a replaced module attribute is the one that runs.
+    drums: str
+    hits: str
+
+
+_BEATS: dict[PopRapBeat, _BeatSpec] = {
+    "trap": _BeatSpec(None, "bar", drums="_render_drums", hits="_trap_hits"),
+    "boom-bap": _BeatSpec(
+        lambda cfg: cfg.boombap, "first_beat", drums="_render_boombap_drums", hits="_boombap_hits"
+    ),
+}
+
+
+def _beat_spec(cfg: PopRapConfig, other: PopRapBeat) -> _BeatSpec:
+    """``cfg``'s beat in :data:`_BEATS`. A name outside the table reads ``other``'s
+    row, as it did before the table: the config readers tested for the trap beat
+    (so ``other`` is the boom-bap beat), the mix for the boom-bap beat (the trap)."""
+    return _BEATS.get(cfg.beat, _BEATS[other])
+
+
 def beat_config(cfg: PopRapConfig) -> PopRapConfig:
     """The pop-rap config a render uses: ``cfg`` itself for the trap beat; for the
     boom-bap beat, ``cfg`` with that beat's intro, bus levels and sidechain depth.
     Applying it twice changes nothing."""
-    if cfg.beat == "trap":
+    numbers = _beat_spec(cfg, "boom-bap").numbers
+    if numbers is None:
         return cfg
-    b = cfg.boombap
+    b = numbers(cfg)
     return replace(
         cfg,
         form=replace(cfg.form, intro_bars=b.intro_bars, intro_hats_from_bar=b.intro_hats_from_bar),
@@ -964,18 +996,17 @@ def beat_config(cfg: PopRapConfig) -> PopRapConfig:
 def beat_master(cfg: PopRapConfig, master: MasterConfig) -> MasterConfig:
     """The master settings for ``cfg``'s beat: ``master`` itself for the trap beat;
     for the boom-bap beat, ``master`` at that beat's loudness target."""
-    if cfg.beat == "trap":
+    numbers = _beat_spec(cfg, "boom-bap").numbers
+    if numbers is None:
         return master
-    return replace(master, target_lufs=cfg.boombap.target_lufs)
+    return replace(master, target_lufs=numbers(cfg).target_lufs)
 
 
 def beat_section_joins(cfg: PopRapConfig) -> SectionJoins:
     """How the checks hold a section's end against the next one under ``cfg``'s
     beat: against the last bar for the trap beat; against beat 1 of the last bar
     for the boom-bap beat, whose beat 4 is a lone snare (see ``run_qc``)."""
-    if cfg.beat == "trap":
-        return "bar"
-    return "first_beat"
+    return _beat_spec(cfg, "boom-bap").section_joins
 
 
 # ---- The whole recipe ------------------------------------------------------

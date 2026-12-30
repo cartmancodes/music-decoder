@@ -351,6 +351,16 @@ def test_every_lead_has_a_spec():
     assert set(_LEADS) == set(get_args(PopRapLead))
 
 
+def test_every_beat_has_a_spec_whose_functions_are_in_the_mix():
+    from music_decoder.productionize import poprap_mix
+    from music_decoder.productionize.config import _BEATS, PopRapBeat
+
+    assert set(_BEATS) == set(get_args(PopRapBeat))
+    for spec in _BEATS.values():
+        assert callable(getattr(poprap_mix, spec.drums))
+        assert callable(getattr(poprap_mix, spec.hits))
+
+
 def test_each_lead_is_levelled_by_its_own_mix_number():
     m = PopRapMixConfig()
     levels = {lead: spec.level(m) for lead, spec in _LEADS.items()}
@@ -366,3 +376,49 @@ def test_each_lead_is_levelled_by_its_own_mix_number():
         "synth": "guitar",
         "piano": "piano",
     }
+
+
+# The beats whose render reaches `poprap_mix._render_drums` and `poprap_mix.drum_hits`
+# through the module attribute, which the spikes replace while running
+# (`spikes/desi-beat-poprap/render*.py`, `spikes/boombap-beat/render.py`); a name outside
+# the table plays the trap drums, as it did before the table.
+_BEAT_REACHES_TRAP_DRUMS = [("trap", True), ("boom-bap", False), ("no-such-beat", True)]
+
+
+@pytest.mark.parametrize(("beat", "reaches"), _BEAT_REACHES_TRAP_DRUMS)
+def test_a_replaced_render_drums_is_the_one_that_runs(tmp_path, monkeypatch, beat, reaches):
+    from music_decoder.productionize import poprap_mix
+
+    calls = []
+
+    def stub(song, cfg, buses, progress):
+        calls.append(cfg.beat)
+        return np.zeros(len(buses.audio["drums"]))
+
+    monkeypatch.setattr(poprap_mix, "_render_drums", stub)
+    cfg = replace(CFG, beat=beat)
+    song = _song(tmp_path, cfg)
+    result = render_poprap_mix(song, cfg, tmp_path)
+    assert calls == ([beat] if reaches else [])
+    assert (not result.stems["drums"].any()) == reaches
+
+
+@pytest.mark.parametrize(("beat", "reaches"), _BEAT_REACHES_TRAP_DRUMS)
+def test_a_replaced_drum_hits_is_the_one_that_runs(tmp_path, monkeypatch, beat, reaches):
+    """The trap drums and the drum onsets both read the replaced ``drum_hits``."""
+    from music_decoder.productionize import poprap_mix
+
+    calls = []
+
+    def kicks_only(song, drums, riser_bars):
+        calls.append(drums)
+        return [h for h in drum_hits(song, drums, riser_bars=riser_bars) if h.kind == "kick"]
+
+    monkeypatch.setattr(poprap_mix, "drum_hits", kicks_only)
+    cfg = replace(CFG, beat=beat)
+    song = _song(tmp_path, cfg)
+    result = render_poprap_mix(song, cfg, tmp_path)
+    assert len(calls) == (2 if reaches else 0)
+    if reaches:
+        hits = kicks_only(song, calls[0], riser_bars=cfg.form.riser_bars)
+        assert list(result.drum_onsets_s) == pytest.approx(sorted(h.time_s for h in hits))
