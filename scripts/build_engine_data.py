@@ -1,6 +1,6 @@
 """Build the melody engines' shipped data from the research export and models.
 
-    PYTHONPATH=src python scripts/build_engine_data.py {grid,copy,diffusion,all}
+    PYTHONPATH=src python scripts/build_engine_data.py {grid,copy,diffusion,rhythm-pitch,all}
 
 writes, under ``src/music_decoder/compose/data/engines/``:
 
@@ -14,6 +14,10 @@ writes, under ``src/music_decoder/compose/data/engines/``:
 ``diffusion.npz``
     the masked-diffusion network's state dict as float32 under ``w.<name>``,
     and ``meta``, one JSON string: its size, tempo edges and temperature.
+``rhythm_pitch.npz``
+    the rhythm and pitch networks' state dicts as float32 under ``rhythm.<name>``
+    and ``pitch.<name>``, and ``meta``, one JSON string: their sizes, tempo
+    edges and the cap on the slots to the next chord change.
 
 This is the only code that reads ``~/.music-decoder/research/``; it reads, never
 writes, there.
@@ -114,7 +118,44 @@ def build_diffusion() -> None:
     _report(DIFFUSION_PATH, f", {len(state)} tensors equal to {source.name}'s")
 
 
-TARGETS = {"grid": build_grid, "copy": build_copy, "diffusion": build_diffusion}
+def build_rhythm_pitch() -> None:
+    import torch
+
+    from music_decoder.compose.engines.rhythm_pitch import (
+        META,
+        PREFIXES,
+        RHYTHM_PITCH_PATH,
+        read_models,
+    )
+
+    folder = RESEARCH / "models/rhythm_pitch_transformer"
+    states = {
+        prefix: torch.load(folder / f"{prefix}.pt", map_location="cpu", weights_only=True)
+        for prefix in PREFIXES
+    }
+    arrays = {
+        f"{prefix}.{k}": v.numpy().astype(np.float32)
+        for prefix, state in states.items()
+        for k, v in state.items()
+    }
+    OUT.mkdir(parents=True, exist_ok=True)
+    _smaller_npz(RHYTHM_PITCH_PATH, meta=np.array([json.dumps(META)]), **arrays)
+    models = read_models(RHYTHM_PITCH_PATH)
+    for prefix, net in (("rhythm", models.rhythm), ("pitch", models.pitch)):
+        loaded, state = net.state_dict(), states[prefix]
+        assert loaded.keys() == state.keys(), sorted(set(loaded) ^ set(state))
+        for k, v in state.items():
+            assert torch.equal(loaded[k], v), f"{prefix}.{k}"
+    counts = " and ".join(f"{len(states[p])} {p}.pt" for p in PREFIXES)
+    _report(RHYTHM_PITCH_PATH, f", tensors equal to {counts}'s")
+
+
+TARGETS = {
+    "grid": build_grid,
+    "copy": build_copy,
+    "diffusion": build_diffusion,
+    "rhythm-pitch": build_rhythm_pitch,
+}
 
 
 def main() -> None:
