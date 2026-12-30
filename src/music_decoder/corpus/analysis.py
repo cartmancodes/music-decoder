@@ -12,7 +12,6 @@ file holds only frame-rate and event arrays plus a JSON ``meta`` string; nothing
 from __future__ import annotations
 
 import contextlib
-import dataclasses
 import json
 import sys
 import tempfile
@@ -35,8 +34,6 @@ _CONTOUR_SR = 16_000
 _FMIN_HZ = 65.0
 _FMAX_HZ = 1_047.0
 _MEDIAN_FRAMES = 5
-_CHROMA_HOP = 512  # librosa's chroma_cqt default, which compute_chroma_with_hpss uses
-_HPSS_MARGIN = 8.0  # the package's analyze() chroma setting
 
 F32 = np.ndarray[Any, np.dtype[np.float32]]
 U8 = np.ndarray[Any, np.dtype[np.uint8]]
@@ -135,33 +132,20 @@ def _beats(samples: F32, sr: int) -> BeatGrid | None:
 
 
 def _chroma(samples: F32, sr: int) -> F32:
-    from music_decoder.dsp.chroma import compute_chroma_with_hpss
+    from music_decoder.chords import hpss_chroma
 
-    return compute_chroma_with_hpss(samples, sr=sr, hpss_margin=_HPSS_MARGIN)
+    return hpss_chroma(samples, sr)  # the package's analyze() chroma
 
 
 def _chords(samples: F32, sr: int, chroma: F32, grid: BeatGrid) -> Sequence[ChordSegment]:
-    from music_decoder.chords.api import detect_chords
-    from music_decoder.chords.templates import QUALITIES
+    from music_decoder.chords import detect_with_templates
     from music_decoder.config.hyperparameters import load_hyperparameters
-    from music_decoder.dsp.tempwav import temp_wav
 
-    # The YAML's quality list reads `7` as a number and is ordered differently from the
-    # templates, so detect_chords refuses it; the templated vocabulary is what every chord
-    # backend uses, as in chords.recognize_chords.
-    params = dataclasses.replace(load_hyperparameters().chord_detection, qualities=list(QUALITIES))
-    with contextlib.ExitStack() as stack:
-        audio_path = None
-        if params.backend.startswith("madmom"):  # madmom backends read an audio file
-            audio_path = stack.enter_context(temp_wav(samples, sr))
-        result = detect_chords(
-            chroma=chroma,
-            sr=sr,
-            hop_length=_CHROMA_HOP,
-            beat_grid=grid,
-            params=params,
-            audio_path=audio_path,
-        )
+    # The YAML's chord settings, its minimum segment length included, with the templated
+    # vocabulary every chord backend uses, as in chords.recognize_chords.
+    result = detect_with_templates(
+        samples, sr, chroma=chroma, beat_grid=grid, params=load_hyperparameters().chord_detection
+    )
     return result.segments
 
 

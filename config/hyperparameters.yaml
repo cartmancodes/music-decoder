@@ -18,7 +18,7 @@ beat_tracking:
 chord_detection:
   backend: madmom_deep_chroma            # dev majmin 0.469; madmom_cnn 0.462 (better comp, worse solo)
   qualities: [maj, min, maj7, min7, 7, dim, sus4, aug]
-  min_segment_duration_s: 0.4
+  min_segment_duration_s: 0.4            # only the corpus analysis reads this; analyze() uses 0.25
 tab_assignment:
   weights:                               # coordinate-descent tuned on GuitarSet dev
     w_move: 0.5

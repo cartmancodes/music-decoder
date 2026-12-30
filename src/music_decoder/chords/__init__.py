@@ -3,18 +3,66 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from music_decoder.config.hyperparameters import try_load_hyperparameters
+from music_decoder.config.hyperparameters import ChordDetectionParams, try_load_hyperparameters
 from music_decoder.dsp.tempwav import temp_wav
-from music_decoder.types import BeatGrid, ChordSegment
+from music_decoder.types import BeatGrid, ChordRecognitionResult, ChordSegment
 
 # Minimum beats the template-HMM backend needs (matches its internal threshold).
 _MIN_BEATS = 4
+_CHROMA_HOP = 512  # librosa's chroma_cqt default, which compute_chroma_with_hpss uses
+_HPSS_MARGIN = 8.0
+
+
+def hpss_chroma(
+    samples: np.ndarray[Any, np.dtype[np.float32]], sr: int
+) -> np.ndarray[Any, np.dtype[np.float32]]:
+    """The chroma chord detection reads: HPSS harmonic part, margin 8.0, hop 512."""
+    from music_decoder.dsp.chroma import compute_chroma_with_hpss
+
+    return compute_chroma_with_hpss(samples, sr=sr, hpss_margin=_HPSS_MARGIN)
+
+
+def detect_with_templates(
+    samples: np.ndarray[Any, np.dtype[np.float32]],
+    sr: int,
+    *,
+    chroma: np.ndarray[Any, np.dtype[np.float32]],
+    beat_grid: BeatGrid,
+    params: ChordDetectionParams,
+) -> ChordRecognitionResult:
+    """Run ``detect_chords`` on *chroma* (hop 512) with the templated vocabulary.
+
+    *params*' qualities are replaced by the templates' (the YAML's list reads
+    ``7`` as a number and is ordered differently, so detect_chords refuses it);
+    every other value, the minimum segment length included, is the caller's.
+    madmom backends operate on an audio file, not on pre-computed chroma, so
+    for them the samples go to a temporary WAV; template_hmm ignores it.
+    """
+    # Lazy imports: ``music_decoder.chords.api`` pulls in the template-HMM
+    # backend on import; keep ``import music_decoder.chords`` itself cheap.
+    from music_decoder.chords.api import detect_chords
+    from music_decoder.chords.templates import QUALITIES
+
+    params = dataclasses.replace(params, qualities=list(QUALITIES))
+    with contextlib.ExitStack() as stack:
+        audio_path: Path | None = None
+        if params.backend.startswith("madmom"):
+            audio_path = stack.enter_context(temp_wav(samples, sr))
+        return detect_chords(
+            chroma=chroma,
+            sr=sr,
+            hop_length=_CHROMA_HOP,
+            beat_grid=beat_grid,
+            params=params,
+            audio_path=audio_path,
+        )
 
 
 def _resolve_backend() -> str:
@@ -77,23 +125,9 @@ def recognize_chords(
     keeps short / static / sustained-chord clips from silently producing zero
     segments.
     """
-    # Lazy imports: ``music_decoder.chords.api`` pulls in the template-HMM
-    # backend on import; keep ``import music_decoder.chords`` itself cheap.
-    from music_decoder.chords.api import detect_chords
-    from music_decoder.chords.templates import QUALITIES
-    from music_decoder.config.hyperparameters import ChordDetectionParams
-    from music_decoder.dsp.chroma import compute_chroma_with_hpss
-
     backend = _resolve_backend()
     if chroma is None:
-        chroma = compute_chroma_with_hpss(samples, sr=sr, hpss_margin=8.0)
-    params = ChordDetectionParams(
-        qualities=list(QUALITIES),
-        hmm_self_transition_prob=0.9,
-        no_chord_threshold=0.3,
-        min_segment_duration_s=0.25,
-        backend=backend,
-    )
+        chroma = hpss_chroma(samples, sr)
 
     # If the beat grid degenerates, swap in a synthetic 4-beat grid spanning
     # the audio. This costs us beat-synchronous accuracy on the segmentation
@@ -102,21 +136,19 @@ def recognize_chords(
         duration_s = float(samples.shape[-1]) / float(sr) if samples.size else 1.0
         beat_grid = _synthetic_beat_grid(duration_s)
 
-    # madmom backends operate on an audio file, not on pre-computed chroma.
-    # Materialize a temp WAV only when a madmom backend is requested;
-    # template_hmm ignores audio_path.
-    with contextlib.ExitStack() as stack:
-        audio_path: Path | None = None
-        if backend.startswith("madmom"):
-            audio_path = stack.enter_context(temp_wav(samples, sr))
-        result = detect_chords(
-            chroma=chroma,
-            sr=sr,
-            hop_length=512,
-            beat_grid=beat_grid,
-            params=params,
-            audio_path=audio_path,
-        )
+    result = detect_with_templates(
+        samples,
+        sr,
+        chroma=chroma,
+        beat_grid=beat_grid,
+        params=ChordDetectionParams(
+            qualities=[],  # detect_with_templates puts the templated vocabulary in
+            hmm_self_transition_prob=0.9,
+            no_chord_threshold=0.3,
+            min_segment_duration_s=0.25,
+            backend=backend,
+        ),
+    )
 
     if result.skipped_reason is not None and not result.segments:
         # Final safety net: if the backend still bailed (e.g. chroma window
@@ -136,4 +168,4 @@ def recognize_chords(
     return tuple(result.segments)
 
 
-__all__ = ["recognize_chords"]
+__all__ = ["detect_with_templates", "hpss_chroma", "recognize_chords"]

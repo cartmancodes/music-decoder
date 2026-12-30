@@ -55,7 +55,7 @@ seed.
 Source layout under [src/music_decoder/](../src/music_decoder/):
 
 - [api.py](../src/music_decoder/api.py) — public synchronous entry points: `analyze()`, `compose()`.
-- [types.py](../src/music_decoder/types.py) — frozen dataclasses shared across modules, and the one home for note names and chord arithmetic: `VALID_TONICS`, `FLAT_TO_SHARP`, `CHORD_INTERVALS` (quality → semitones above the root) and `ChordSymbol.root_pc`.
+- [types.py](../src/music_decoder/types.py) — frozen dataclasses shared across modules, and the one home for note names and chord arithmetic: `VALID_TONICS`, `FLAT_TO_SHARP`, `CHORD_INTERVALS` (quality → semitones above the root), `tonic_index` (a sharp or flat name's pitch class) and `ChordSymbol.root_pc`.
 - [errors.py](../src/music_decoder/errors.py) — typed exception hierarchy.
 - [progress.py](../src/music_decoder/progress.py) — `ProgressCallback` protocol + null implementation.
 - [logging_setup.py](../src/music_decoder/logging_setup.py) — `get_logger`, the package's named loggers.
@@ -388,8 +388,13 @@ back to the `krumhansl_kessler` top-1 estimate. If no estimates were produced at
    clips, sustained chords), it swaps in a synthetic uniform 4-beat grid
    spanning the audio so the recognizer can still emit at least one
    segment.
-4. Calls `detect_chords(...)` (the dispatcher in
-   [chords/api.py](../src/music_decoder/chords/api.py)).
+4. Calls `detect_with_templates(...)`, which the corpus analysis also uses:
+   it puts the templated vocabulary in the params, writes the samples to a
+   temporary WAV for a madmom backend, and calls `detect_chords(...)` at
+   hop 512 (the dispatcher in
+   [chords/api.py](../src/music_decoder/chords/api.py)). The corpus passes
+   the YAML's chord settings, so it keeps the YAML's
+   `min_segment_duration_s` (0.4) where `analyze()` uses 0.25.
 5. As a final safety net, if the backend returns `skipped_reason` and an
    empty segment list, emits a single `("N", "no-chord")` segment over
    the full duration so downstream code never sees zero segments.
