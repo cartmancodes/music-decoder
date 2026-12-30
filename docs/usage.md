@@ -1931,8 +1931,6 @@ Only if fluidsynth itself is missing does it fall back to
 `pretty_midi.PrettyMIDI.synthesize` (a sine synth), with one warning log
 line. To use another soundfont, point `fluidsynth_soundfont` at it or run
 `python scripts/download_soundfont.py --url <url> --dest <path>`.
-Callers who want to force a backend can pass `backend=SynthBackend.SINE`
-or `backend=SynthBackend.FLUIDSYNTH` to `synth.render_wav` directly.
 
 ### Caching the YouTube downloads
 

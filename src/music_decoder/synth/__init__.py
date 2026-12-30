@@ -72,29 +72,15 @@ def fluidsynth_importable() -> bool:
     return True
 
 
-def render_wav(
-    midi_path: Path,
-    out_path: Path,
-    *,
-    backend: SynthBackend | None = None,
-) -> Path:
+def render_wav(midi_path: Path, out_path: Path) -> Path:
     """Render `midi_path` to `out_path` as WAV.
 
-    With ``backend=None`` (the default) auto-selects fluidsynth when both
-    a soundfont is configured and the ``fluidsynth`` Python module is
-    importable; otherwise falls back to the built-in pretty-MIDI sine
-    synthesizer with a single-line warning.
+    Uses fluidsynth when both a soundfont is configured and the
+    ``fluidsynth`` Python module is importable; otherwise falls back to the
+    built-in pretty-MIDI sine synthesizer with a single-line warning.
     """
-    soundfont = _resolve_soundfont_path() if backend is None else None
+    soundfont = _resolve_soundfont_path()
     chosen: SynthBackend
-    if backend is not None:
-        chosen = backend
-        return synthesize_midi_to_wav(
-            midi_path,
-            out_path,
-            backend=chosen,
-            soundfont_path=soundfont,
-        )
     if soundfont is not None and fluidsynth_importable():
         chosen = SynthBackend.FLUIDSYNTH
     else:

@@ -1674,8 +1674,7 @@ does this lookup, and `doctor` and `productionize` call it too), else pretty_mid
 `TimGM6mb.sf2` ([assets.bundled_soundfont](../src/music_decoder/assets.py)),
 so a fresh install needs no soundfont download. Otherwise it logs a single
 warning line and falls back to `SynthBackend.SINE`
-(`pretty_midi.PrettyMIDI.synthesize(fs=sr)`, no external deps). Callers
-can force a specific backend via the optional `backend` keyword. The
+(`pretty_midi.PrettyMIDI.synthesize(fs=sr)`, no external deps). The
 output is peak-normalized to 0.9 and written as 16-bit PCM at
 `sr=22050` Hz. Composer v5: the fingerstyle WAV is rendered from a temporary
 performance MIDI (`humanize`, §5.3.2), and `--sound plucked` replaces this
@@ -2147,8 +2146,7 @@ and composition output folders).
   [synth/__init__.py](../src/music_decoder/synth/__init__.py)
   `render_wav` uses fluidsynth whenever `pyfluidsynth` imports (falling
   back to the bundled TimGM6mb when no configured soundfont exists) and
-  the sine synth otherwise. Callers can force a specific
-  backend via the optional `backend=` keyword.
+  the sine synth otherwise.
 - **Change the synthetic regression fixtures**: drop a `.mid` under
   [tests/fixtures/synthetic/](../tests/fixtures/synthetic/) and add
   ground truth in
