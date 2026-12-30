@@ -31,7 +31,7 @@ from music_decoder.compose.tune_corpus import SIXTEENTHS_PER_BAR, Song
 from music_decoder.corpus.analysis import Analysis, analyze, load_analysis, save_analysis
 from music_decoder.corpus.download import Cookies, download, song_tmp
 from music_decoder.corpus.extract import Grid, NoteMethod, build_grid, extract
-from music_decoder.corpus.pipeline import MAX_GAP_S, MIN_GAP_S, Analyze, Download
+from music_decoder.corpus.pipeline import Analyze, Download, _Pacer
 from music_decoder.corpus.state import Layout
 from music_decoder.ingest.youtube import BotBlocked
 
@@ -236,15 +236,7 @@ def evaluate(
     method when its mean F is at least ``MIN_F``, and only then is it written to
     ``method.json``; else ``None``.
     """
-    rng = rng or random.Random()
-    downloads = 0
-
-    def wait() -> None:
-        nonlocal downloads
-        if downloads:
-            sleep(rng.uniform(MIN_GAP_S, MAX_GAP_S))
-        downloads += 1
-
+    pacer = _Pacer(sleep, rng or random.Random())
     by_video: dict[str, list[RefSection]] = {}
     for s in sections:
         by_video.setdefault(s.video_id, []).append(s)
@@ -253,7 +245,12 @@ def evaluate(
     for video_id, group in by_video.items():
         try:
             a = _analysis(
-                layout, video_id, cookies=cookies, download=download, analyze=analyze, wait=wait
+                layout,
+                video_id,
+                cookies=cookies,
+                download=download,
+                analyze=analyze,
+                wait=pacer.wait,
             )
         except BotBlocked:
             raise

@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import importlib.util
 import json
+import random
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -359,6 +360,23 @@ def test_evaluate_reuses_saved_analyses(tmp_path: Path) -> None:
     out = evaluate(sections, lay, methods=_METHODS, **again.kw())
     assert again.downloads == [] and again.sleeps == []
     assert out["methods"]["contour"]["f"] == pytest.approx(_CONTOUR_F)
+
+
+def test_evaluate_waits_a_seeded_gap_before_every_download_but_the_first(tmp_path: Path) -> None:
+    lay = layout(tmp_path / "root")
+    entries = {
+        "a1": _entry("vidA", melody=_scale_melody(8, 16)),
+        "b1": _entry("vidB", melody=_scale_melody(8, 16)),
+        "c1": _entry("vidC", melody=_scale_melody(8, 16)),
+        "d1": _entry("vidD", melody=_scale_melody(8, 16)),
+    }
+    sections = sorted(_sections(tmp_path, entries), key=lambda s: s.key)
+    evaluate(sections[:1], lay, methods=_METHODS, **_Fakes().kw())  # vidA's analysis is kept
+    fakes = _Fakes(fail={"vidB": YouTubeError("Video unavailable")})
+    evaluate(sections, lay, methods=_METHODS, rng=random.Random(7), **fakes.kw())
+    assert fakes.downloads == ["vidB", "vidC", "vidD"]  # a failed download counts as one
+    rng = random.Random(7)
+    assert fakes.sleeps == [rng.uniform(5.0, 30.0), rng.uniform(5.0, 30.0)]
 
 
 def test_evaluate_writes_no_method_json_below_half(tmp_path: Path) -> None:
