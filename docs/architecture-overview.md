@@ -43,7 +43,7 @@ Same input — a song or a YouTube link — but now the answer is
 **guitar tablature** ("tab"). Tab is the guitar-specific shorthand
 that says, for each note: which string to play, and which fret to press.
 The output is the standard six-line ASCII tab guitarists already know
-how to read, plus a graphical fretboard view in the desktop app.
+how to read.
 
 You can pick the tuning you actually have your guitar in (standard,
 Drop D, half-step down, Drop C, DADGAD, etc.) and the tool will pick

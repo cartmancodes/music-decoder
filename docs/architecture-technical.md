@@ -58,7 +58,7 @@ Source layout under [src/music_decoder/](../src/music_decoder/):
 - [types.py](../src/music_decoder/types.py) — frozen dataclasses shared across modules, and the one home for note names and chord arithmetic: `VALID_TONICS`, `FLAT_TO_SHARP`, `CHORD_INTERVALS` (quality → semitones above the root) and `ChordSymbol.root_pc`.
 - [errors.py](../src/music_decoder/errors.py) — typed exception hierarchy.
 - [progress.py](../src/music_decoder/progress.py) — `ProgressCallback` protocol + null implementation.
-- [logging_setup.py](../src/music_decoder/logging_setup.py) — structured JSON logger.
+- [logging_setup.py](../src/music_decoder/logging_setup.py) — `get_logger`, the package's named loggers.
 - [ingest/](../src/music_decoder/ingest/) — local-file and YouTube ingestion.
   - [audio_file.py](../src/music_decoder/ingest/audio_file.py) — ffmpeg-backed loader; mono float32 at configured SR. Raises the `errors.py` classes (`CorruptAudioError`, `SilentAudioError`, `ClipTooShortError`), so the CLI reports them as `Error: ...`.
   - [ffmpeg.py](../src/music_decoder/ingest/ffmpeg.py) — `find_ffmpeg`, `decode_to_wav`.
@@ -72,14 +72,14 @@ Source layout under [src/music_decoder/](../src/music_decoder/):
 - [key/](../src/music_decoder/key/) — Krumhansl-Kessler / Temperley key estimation.
 - [chords/](../src/music_decoder/chords/) — chord recognition (templates + 97-state Viterbi, optional madmom backend).
 - [transcription/](../src/music_decoder/transcription/) — basic-pitch wrapper + post-processing.
-- [tabs/](../src/music_decoder/tabs/) — A* fret search + ASCII/SVG renderers. [tuning.py](../src/music_decoder/tabs/tuning.py) holds the presets, `TUNING_CHOICES` (the six display names the CLI and the UI list, in order), `position_pitch` (a tab position's MIDI pitch) and `hashable_tuning`.
+- [tabs/](../src/music_decoder/tabs/) — A* fret search + ASCII tab renderer. [tuning.py](../src/music_decoder/tabs/tuning.py) holds the presets, `TUNING_CHOICES` (the six display names the CLI and the UI list, in order), `position_pitch` (a tab position's MIDI pitch) and `hashable_tuning`.
 - [compose/](../src/music_decoder/compose/) — voicings, melody generator, arrangement, public `compose()`. [model.py](../src/music_decoder/compose/model.py) holds the composer's shared types (`Style`, `Sound`, `MelodyEngine`, `MelodyPick`, `Arrangement`, and the frozen `Piece` value object: scale, progression, bars per chord, tempo, with `n_bars`, `beat_s`, `bar_s` and `chord_of_bar`); it imports no other composer module, and `api` and `scoring` re-export the names. [rules.py](../src/music_decoder/compose/rules.py) holds the melody rules the tune and rules engines share (cadence pitch, final target, smooth moves, feasibility sets, the pitch prior, the forbidden intervals). Composer v5 adds, for fingerstyle: [shapes.py](../src/music_decoder/compose/shapes.py) (per-bar shapes and the identity repair), [performance.py](../src/music_decoder/compose/performance.py) (dynamics, let-ring, micro-timing), [scoring.py](../src/music_decoder/compose/scoring.py) (the symbolic score for best-of-N) and [ml/](../src/music_decoder/compose/ml/) (the opt-in models: [aesthetics.py](../src/music_decoder/compose/ml/aesthetics.py), [amt.py](../src/music_decoder/compose/ml/amt.py)). Composer v6 adds the tune engine, the default fingerstyle melody generator (§5.3.3): [tune.py](../src/music_decoder/compose/tune.py) (the engine), [tune_stats.py](../src/music_decoder/compose/tune_stats.py) (the typed loader of the shipped statistics), [tune_metrics.py](../src/music_decoder/compose/tune_metrics.py) (features and band distance), [tune_corpus.py](../src/music_decoder/compose/tune_corpus.py) (reads POP909 and builds the statistics) and [data/tune_stats.json](../src/music_decoder/compose/data/tune_stats.json) (the statistics, shipped as package data). [engines/](../src/music_decoder/compose/engines/) holds the melody engines behind one interface (§5.3.4): `base.py` (the interface and the traits), `registry.py` (the named engines), `classic.py` (the tune and rules adapters), `grid.py` (the experimental engines' shared 8-bar frame), `copyguard.py` (the copy table and guard), and `imitation.py`, `diffusion.py` and `rhythm_pitch.py`; their data ship in [data/engines/](../src/music_decoder/compose/data/engines/), built by [scripts/build_engine_data.py](../scripts/build_engine_data.py).
 - [synth/](../src/music_decoder/synth/) — MIDI to WAV via fluidsynth or sine fallback (`resolve_soundfont_path` finds the soundfont for `render_wav`, `doctor` and `productionize`); [plucked.py](../src/music_decoder/synth/plucked.py), the numpy plucked-string renderer (v5).
 - [assets.py](../src/music_decoder/assets.py) — model/asset provisioning: bundled soundfont, soundfont download + validation, Demucs weight cache check/fetch (used by `fetch-models`, `doctor`, `setup.sh`).
 - [config/](../src/music_decoder/config/) — runtime + hyperparameter loaders. `try_load_hyperparameters()` is the loader for adapters that have their own fallback: on any error it logs a `hyperparameters_load_failed` warning (unless called with `quiet=True`, as the tab weights and `analyze`'s `hyperparameter_set` id are, which have always failed silently) and returns `None`; it does not cache.
 - [evaluation/](../src/music_decoder/evaluation/) — mir_eval wrappers + synthetic fixture loader; the composer's evaluation matrices ([compose_musicality.py](../src/music_decoder/evaluation/compose_musicality.py), and for the v6 tune engine [compose_tune.py](../src/music_decoder/evaluation/compose_tune.py), §5.3.3).
 - [cli/](../src/music_decoder/cli/) — Click entry point.
-- [ui/](../src/music_decoder/ui/) — Streamlit single-page app + display components.
+- [ui/](../src/music_decoder/ui/) — Streamlit single-page app + its chord-progression display component.
 
 The IO/ML/DSP/rule-based boundaries:
 
@@ -628,12 +628,8 @@ preset table:
   6-line ASCII tab with E/A/D/G/B/e labels. Notes are placed at column
   `int((start_s / end_time) * (columns - 4))`. Multi-digit fret numbers
   occupy multiple columns.
-- `render_svg_fretboard(notes, num_strings=6, max_fret=12)`: emits raw
-  SVG with horizontal strings and vertical fret bars; markers are
-  colored by confidence (green ≥ 0.8, gold ≥ 0.5, red < 0.5). Used by
-  the Streamlit UI.
 
-Both accept `num_strings` (v2) and `n_strings` (legacy) for backward
+It accepts `num_strings` (v2) and `n_strings` (legacy) for backward
 compatibility.
 
 ---
@@ -2093,7 +2089,7 @@ and composition output folders).
 - Lazy imports for heavy ML modules (`demucs`, `basic_pitch`, `madmom`)
   go inside the function that needs them, not at module top.
 - Logging via [logging_setup.py](../src/music_decoder/logging_setup.py)
-  `get_logger("...")` — JSON output, structured `extra={...}`. No bare
+  `get_logger("...")`, structured `extra={...}`. No bare
   `print` in library code.
 
 ---
