@@ -7,13 +7,11 @@ import pretty_midi
 import pytest
 
 from music_decoder.productionize.config import StringsConfig
-from music_decoder.productionize.instruments import strings
+from music_decoder.productionize.instruments import fluid, strings
 from music_decoder.productionize.instruments.strings import (
     fade_in,
-    fluidsynth_command,
     render_strings,
     resolve_soundfont,
-    write_strings_midi,
 )
 from music_decoder.productionize.song import ProductionError, hisaab_song
 from tests.productionize_helpers import SR, tiny_song
@@ -22,7 +20,9 @@ CFG = StringsConfig()
 
 
 def test_fluidsynth_command_matches_the_build_spec():
-    cmd = fluidsynth_command(CFG, Path("font.sf2"), Path("strings.mid"), Path("strings.wav"), SR)
+    cmd = fluid.fluidsynth_command(
+        CFG.fluidsynth_gain, Path("font.sf2"), Path("strings.mid"), Path("strings.wav"), SR
+    )
     assert cmd == [
         "fluidsynth", "-ni", "-q", "-g", "0.6", "-r", "44100",
         "-o", "synth.reverb.active=1", "-o", "synth.chorus.active=0",
@@ -32,7 +32,9 @@ def test_fluidsynth_command_matches_the_build_spec():
 
 def test_strings_midi_uses_string_ensemble_2(tmp_path):
     song = hisaab_song()
-    path = write_strings_midi(song, CFG, tmp_path / "strings.mid")
+    path = fluid.write_midi(
+        song.strings, CFG.program, song.grid.tempo_bpm, tmp_path / "strings.mid", "strings"
+    )
     (inst,) = pretty_midi.PrettyMIDI(str(path)).instruments
     assert inst.program == 49 and len(inst.notes) == 34
     assert min(n.start for n in inst.notes) == pytest.approx(song.grid.time(6), abs=2e-3)

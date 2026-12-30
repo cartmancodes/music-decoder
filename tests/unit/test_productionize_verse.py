@@ -16,7 +16,6 @@ from music_decoder.productionize.verse import (
     fold_up,
     guide_lines,
     left_hand,
-    pitch_name,
     skeleton_pitches,
     voice_led_voicings,
 )
@@ -35,7 +34,7 @@ def _harmonies(progression=TURNAROUND, scale=C_MAJOR):
 
 
 def _names(pitches):
-    return " ".join(pitch_name(p) for p in pitches)
+    return " ".join(note_name(p) for p in pitches)
 
 
 def test_harmony_roles_and_in_scale_ninths():
@@ -86,10 +85,6 @@ def test_fold_up_moves_a_pitch_class_into_the_octave_from_low():
     assert [fold_up(pc, 28) for pc in (0, 4, 3)] == [36, 28, 39]
 
 
-def test_pitch_names_are_the_sample_note_names():
-    assert pitch_name is note_name
-
-
 def test_left_hand_is_root_and_fifth_in_the_low_register():
     harmonies = _harmonies()
     assert [_names(left_hand(h, CFG)) for h in harmonies] == ["C3 G3", "A2 E3", "D3 A3", "G2 D3"]
@@ -101,7 +96,7 @@ def test_guide_line_moves_by_step_over_chord_tones():
     harmonies = _harmonies()
     floors = [max(v) + 3 for v in voice_led_voicings(harmonies, CFG)]
     lines = guide_lines(harmonies, floors, 79, [frozenset()] * 4, limit=5)
-    assert lines[0].names() == "E5 G5 F5 D5"  # third, seventh, third, fifth
+    assert _names(lines[0].pitches) == "E5 G5 F5 D5"  # third, seventh, third, fifth
     assert [line.cost for line in lines] == sorted(line.cost for line in lines)
     assert len({line.pitches[0] for line in lines}) == len(lines)  # one per starting note
     for line in lines:

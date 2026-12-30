@@ -568,16 +568,6 @@ def read_manifest(midi_path: Path) -> dict[str, Any] | None:
     return data
 
 
-def manifest_kwargs(metadata: Mapping[str, Any]) -> dict[str, Any]:
-    """The tempo, progression, scale, title and key a take's metadata records."""
-    return read_take(metadata).as_kwargs()
-
-
-def composition_kwargs(composition: Composition) -> dict[str, Any]:
-    """The tempo, progression, scale, title and key ``compose()`` recorded."""
-    return manifest_kwargs(composition.metadata)
-
-
 def song_from_composition(
     composition: Composition,
     *,
@@ -586,7 +576,10 @@ def song_from_composition(
 ) -> Song:
     """A :class:`Song` from what ``compose()`` returned (uses its metadata)."""
     return song_from_midi(
-        composition.midi_path, **composition_kwargs(composition), sections=sections, arrange=arrange
+        composition.midi_path,
+        **read_take(composition.metadata).as_kwargs(),
+        sections=sections,
+        arrange=arrange,
     )
 
 

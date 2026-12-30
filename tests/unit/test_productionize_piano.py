@@ -7,7 +7,7 @@ from music_decoder.productionize.config import PianoConfig
 from music_decoder.productionize.instruments.bass import midi_to_hz
 from music_decoder.productionize.instruments.piano import (
     nearest_sample,
-    plan_voices,
+    plan_note_voices,
     render_piano,
     reverb_feed,
     reverb_send_gain,
@@ -17,6 +17,12 @@ from music_decoder.productionize.song import NoteEvent, hisaab_song
 from tests.productionize_helpers import SR, fake_store, tiny_song
 
 CFG = PianoConfig()
+
+
+def _voices(song):
+    return plan_note_voices(
+        song.piano, bar_s=song.grid.bar_s, tail_start_s=song.tail_start_s, cfg=CFG
+    )
 
 
 def _song(notes):
@@ -44,21 +50,21 @@ def test_nearest_sample():
 
 def test_pedal_holds_a_note_to_the_end_of_its_bar():
     song = _song([NoteEvent(0.5, 0.7, 60, 70)])
-    (voice,) = plan_voices(song, CFG)
+    (voice,) = _voices(song)
     assert voice.hold_s == pytest.approx(song.grid.bar_s - 0.020 - 0.5)
     assert voice.tau_s == 0.22
 
 
 def test_a_note_just_before_the_bar_line_belongs_to_the_next_bar():
     song = _song([NoteEvent(song_bar := tiny_song().grid.bar_s - 0.002, song_bar + 0.5, 60, 70)])
-    (voice,) = plan_voices(song, CFG)
+    (voice,) = _voices(song)
     assert voice.hold_s == pytest.approx(song.grid.bar_s - 0.020 + 0.002)
 
 
 def test_tail_notes_ring_for_their_length_and_release_slowly():
     song = tiny_song()
     tail = song.tail_start_s
-    (voice,) = plan_voices(_song([NoteEvent(tail + 0.05, tail + 4.0, 60, 70)]), CFG)
+    (voice,) = _voices(_song([NoteEvent(tail + 0.05, tail + 4.0, 60, 70)]))
     assert voice.hold_s == pytest.approx(3.95)
     assert voice.tau_s == 0.8
 
@@ -67,7 +73,7 @@ def test_restrike_damps_the_previous_note():
     song = _song(
         [NoteEvent(0.0, 0.5, 60, 70), NoteEvent(0.8, 1.2, 60, 70), NoteEvent(0.8, 1.2, 64, 70)]
     )
-    first, second, other = plan_voices(song, CFG)
+    first, second, other = _voices(song)
     assert first.hold_s == pytest.approx(0.8 + 0.030)
     assert first.tau_s == 0.03
     assert second.tau_s == 0.22 and other.tau_s == 0.22
@@ -76,7 +82,7 @@ def test_restrike_damps_the_previous_note():
 def test_a_note_that_already_died_is_not_cut():
     bar = tiny_song().grid.bar_s
     song = _song([NoteEvent(0.0, 0.5, 60, 70), NoteEvent(2 * bar + 1.0, 2 * bar + 1.5, 60, 70)])
-    first, _ = plan_voices(song, CFG)
+    first, _ = _voices(song)
     assert first.tau_s == 0.22 and first.hold_s == pytest.approx(bar - 0.020)
 
 
@@ -149,15 +155,6 @@ def test_reverb_feed_is_band_limited():
 # ---- The note-level core the pop-rap piano lead plays through ----------------
 
 
-def test_plan_voices_matches_plan_note_voices():
-    from music_decoder.productionize.instruments.piano import plan_note_voices
-
-    song = tiny_song()
-    assert plan_voices(song, CFG) == plan_note_voices(
-        song.piano, bar_s=song.grid.bar_s, tail_start_s=song.tail_start_s, cfg=CFG
-    )
-
-
 def test_render_piano_is_unchanged_by_the_split(tmp_path):
     from music_decoder.productionize.instruments.piano import render_piano_notes
 
@@ -201,7 +198,7 @@ def test_piano_note_refs_are_the_samples_the_render_loads(tmp_path):
     from music_decoder.productionize.samples import piano_ref
 
     song = tiny_song()
-    want = {piano_ref(v.sample_pitch, v.layer) for v in plan_voices(song, CFG)}
+    want = {piano_ref(v.sample_pitch, v.layer) for v in _voices(song)}
     assert (
         piano_note_refs(song.piano, bar_s=song.grid.bar_s, tail_start_s=song.tail_start_s, cfg=CFG)
         == want

@@ -33,16 +33,6 @@ def resolve_soundfont(cfg: StringsConfig) -> Path:
     return found
 
 
-def write_strings_midi(song: Song, cfg: StringsConfig, path: Path) -> Path:
-    return fluid.write_midi(song.strings, cfg.program, song.grid.tempo_bpm, path, "strings")
-
-
-def fluidsynth_command(
-    cfg: StringsConfig, soundfont: Path, midi: Path, wav: Path, sr: int
-) -> list[str]:
-    return fluid.fluidsynth_command(cfg.fluidsynth_gain, soundfont, midi, wav, sr)
-
-
 def fade_in(song: Song, cfg: StringsConfig, n_samples: int) -> npt.NDArray[np.float64]:
     """0 before the first strings section, then ``ramp ** curve`` up to 1."""
     sr = song.grid.sample_rate

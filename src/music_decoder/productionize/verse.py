@@ -24,7 +24,6 @@ from itertools import combinations, pairwise
 
 from music_decoder.compose.harmony import chord_pcs, chord_scale_pcs, essential_pcs
 from music_decoder.productionize.config import ComposerArrangeConfig
-from music_decoder.productionize.samples import note_name
 from music_decoder.types import ChordSymbol, Scale
 
 
@@ -58,9 +57,6 @@ class BarHarmony:
         the ninth when the scale has it (so never a flat ninth)."""
         ninth = (self.root + 2) % 12
         return self.tones | ({ninth} if ninth in self.scale else set())
-
-
-pitch_name = note_name
 
 
 def bar_harmonies(
@@ -225,9 +221,6 @@ def _return_cost(a: int, c: int) -> float:
 class GuideLine:
     pitches: tuple[int, ...]
     cost: float
-
-    def names(self) -> str:
-        return " ".join(pitch_name(p) for p in self.pitches)
 
 
 def line_candidates(h: BarHarmony, low: int, high: int) -> list[int]:

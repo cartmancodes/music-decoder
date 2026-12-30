@@ -25,8 +25,6 @@ from music_decoder.productionize.samples import SampleStore
 from music_decoder.productionize.song import Song
 from music_decoder.progress import NullProgress, ProgressCallback
 
-STEM_NAMES = ("drums", "bass", "piano", "strings", "kick", "snare", "hats", "crash")
-
 
 @dataclass(frozen=True)
 class MixResult:

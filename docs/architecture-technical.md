@@ -68,7 +68,6 @@ Source layout under [src/music_decoder/](../src/music_decoder/):
   - [tempwav.py](../src/music_decoder/dsp/tempwav.py) — `write_wav_pcm16` (the one 16-bit WAV writer, optionally peak-normalising) and `temp_wav` (the temp file madmom reads).
   - [chroma.py](../src/music_decoder/dsp/chroma.py) — CQT chroma after harmonic-percussive separation.
   - [beats.py](../src/music_decoder/dsp/beats.py) — librosa beat tracking.
-  - [time_signature.py](../src/music_decoder/dsp/time_signature.py) — meter inference (kept; not wired into the public pipeline yet).
 - [key/](../src/music_decoder/key/) — Krumhansl-Kessler / Temperley key estimation.
 - [chords/](../src/music_decoder/chords/) — chord recognition (templates + 97-state Viterbi, optional madmom backend).
 - [transcription/](../src/music_decoder/transcription/) — basic-pitch wrapper + post-processing.
@@ -299,11 +298,6 @@ picks a backend from `beat_tracking.backend` in
 
 If the input is essentially silent (`RMS < 1e-5`) the librosa path returns
 an empty BeatGrid rather than letting librosa raise.
-
-The richer time-signature inference in
-[dsp/time_signature.py](../src/music_decoder/dsp/time_signature.py) (a
-beat-strength autocorrelation peak picker over the candidate set
-`(3, 4, 6, 5, 7)`) is not currently wired into the public pipeline.
 
 ### 4.4 Chroma
 

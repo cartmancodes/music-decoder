@@ -18,9 +18,7 @@ from music_decoder.productionize.song import (
     NoteEvent,
     ProductionError,
     Song,
-    composition_kwargs,
     hisaab_song,
-    manifest_kwargs,
     read_composer_parts,
     read_note_file,
     song_from_composition,
@@ -262,7 +260,7 @@ def test_composer_parts_match_the_song(composer_midi):
     assert all(0 <= parts.bar_of(n) < parts.n_bars for n in parts.melody)
 
 
-def test_composition_kwargs_parse_the_metadata(composer_midi):
+def test_read_take_parses_a_compositions_metadata(composer_midi):
     composition = Composition(
         midi_path=composer_midi,
         wav_path=composer_midi.with_suffix(".wav"),
@@ -271,7 +269,7 @@ def test_composition_kwargs_parse_the_metadata(composer_midi):
         chord_voicings=(),
         metadata={"scale": "A:minor", "progression": ["Am", "F", "C", "G"], "tempo_bpm": 92},
     )
-    kwargs = composition_kwargs(composition)
+    kwargs = read_take(composition.metadata).as_kwargs()
     assert kwargs["key"] == "Am"
     assert kwargs["title"] == "Composition in A minor"
     assert kwargs["tempo_bpm"] == 92.0
@@ -292,7 +290,6 @@ AM_TAKE = TakeInfo(
 def test_read_take_is_what_the_manifest_records():
     take = read_take(AM_METADATA)
     assert take == AM_TAKE
-    assert take.as_kwargs() == manifest_kwargs(AM_METADATA)
     assert list(take.as_kwargs()) == ["tempo_bpm", "progression", "scale", "title", "key"]
 
 

@@ -31,9 +31,6 @@ class BassNote:
     from_pitch: int | None = None  # glides in from this pitch
 
 
-fold_bass = fold_up  # tests import it by this name
-
-
 _FAR_STEPS = (5, 7, 4, 6, 3)  # semitones above the root, best first
 _NEAR_STEPS = (1, 2, 3)
 

@@ -50,13 +50,6 @@ def nearest_sample(pitch: int, cfg: PianoConfig) -> tuple[int, int]:
     return sample, pitch - sample
 
 
-def plan_voices(song: Song, cfg: PianoConfig) -> list[Voice]:
-    """Pedal and re-strike rules applied to the song's piano notes."""
-    return plan_note_voices(
-        song.piano, bar_s=song.grid.bar_s, tail_start_s=song.tail_start_s, cfg=cfg
-    )
-
-
 def plan_note_voices(
     notes_in: Sequence[NoteEvent], *, bar_s: float, tail_start_s: float, cfg: PianoConfig
 ) -> list[Voice]:

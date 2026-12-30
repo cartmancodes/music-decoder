@@ -6,7 +6,6 @@ import pytest
 from music_decoder.productionize import dsp
 from music_decoder.productionize.config import MixConfig, ProductionConfig
 from music_decoder.productionize.mix import (
-    STEM_NAMES,
     fade_out,
     finish,
     mix_length,
@@ -70,7 +69,9 @@ def test_each_bus_lands_on_its_level(tmp_path):
     song = tiny_song()
     cfg = ProductionConfig()
     result = render_mix(song, cfg, fake_store(tmp_path, song, cfg), tmp_path / "work")
-    assert set(result.stems) == set(STEM_NAMES)
+    assert set(result.stems) == {
+        "drums", "bass", "piano", "strings", "kick", "snare", "hats", "crash"
+    }  # fmt: skip
     n = mix_length(song, cfg.mix)
     assert result.mix.shape == (n, 2)
     verse = [song.section_span(1)]

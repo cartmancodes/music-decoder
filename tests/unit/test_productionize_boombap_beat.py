@@ -12,7 +12,6 @@ from music_decoder.compose.harmony import chord_scale_pcs
 from music_decoder.productionize.boombap_beat import (
     bass_notes,
     boombap_hits,
-    fold_bass,
     walk_into,
 )
 from music_decoder.productionize.config import (
@@ -156,7 +155,7 @@ def test_bass_root_on_steps_0_to_3_in_every_drum_and_intro_bar(song):
                 assert at_one == []
                 continue
             (n,) = at_one
-            assert n.pitch == fold_bass(song.parts.bar_roots[song.pass_bar(b)], 31)
+            assert n.pitch == fold_up(song.parts.bar_roots[song.pass_bar(b)], 31)
             assert 31 <= n.pitch <= 42
             assert n.length_s == pytest.approx(4 * step)
             assert n.gain == (0.8 if section.role == "intro" else 1.0)
@@ -172,7 +171,7 @@ def _next_is_drum_bar(song, section, b):
 def _next_root(song, section, b):
     bars = [(s, i) for s in song.sections for i in range(s.bars)]
     _, nb = bars[bars.index((section, b)) + 1]
-    return nb, fold_bass(song.parts.bar_roots[song.pass_bar(nb)], 31)
+    return nb, fold_up(song.parts.bar_roots[song.pass_bar(nb)], 31)
 
 
 def test_pickup_on_14_when_b_mod_4_is_1_or_3(song):
@@ -230,9 +229,8 @@ def test_walk_into_uses_the_given_scale():
     assert walk_into(35, frozenset({11, 0, 2, 6, 7, 9})) == (42, 36)
 
 
-def test_fold_bass():
-    assert [fold_bass(p, 31) for p in (31, 42, 43, 30, 59)] == [31, 42, 31, 42, 35]
-    assert fold_bass is fold_up
+def test_fold_up_folds_a_bass_root_into_the_octave_from_the_bass_floor():
+    assert [fold_up(p, 31) for p in (31, 42, 43, 30, 59)] == [31, 42, 31, 42, 35]
 
 
 def test_bass_plan_counts_bars_in_the_section_with_a_2_bar_pass(tmp_path):
@@ -244,7 +242,7 @@ def test_bass_plan_counts_bars_in_the_section_with_a_2_bar_pass(tmp_path):
     for b in (2, 6):
         late = [(s, n) for s, n in _bar_bass(song, notes, hook, b) if s != 0]
         nb = b + 1
-        root = fold_bass(song.parts.bar_roots[song.pass_bar(nb)], 31)
+        root = fold_up(song.parts.bar_roots[song.pass_bar(nb)], 31)
         far, near = walk_into(root, song.parts.harmonies[song.pass_bar(nb)].scale)
         assert [(s, n.pitch) for s, n in late] == [(12, far), (14, near)]
 
@@ -260,7 +258,7 @@ ALL_CHORDS = [
 
 
 def _root_and_pool(scale, chord):
-    return fold_bass(VALID_TONICS.index(chord.root), 31), chord_scale_pcs(scale, chord)
+    return fold_up(VALID_TONICS.index(chord.root), 31), chord_scale_pcs(scale, chord)
 
 
 def test_walk_stays_in_the_pool_for_every_key_and_chord():

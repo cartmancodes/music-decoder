@@ -72,12 +72,15 @@ def fake_store(
 ) -> SampleStore:
     """An offline store holding every drum sample and the piano samples
     ``song`` needs."""
-    from music_decoder.productionize.instruments.piano import plan_voices
+    from music_decoder.productionize.instruments.piano import plan_note_voices
 
     cfg = cfg or ProductionConfig()
     write_drum_samples(root, drum_refs(cfg.drums))
     if song is not None:
-        for voice in plan_voices(song, cfg.piano):
+        voices = plan_note_voices(
+            song.piano, bar_s=song.grid.bar_s, tail_start_s=song.tail_start_s, cfg=cfg.piano
+        )
+        for voice in voices:
             if not (root / piano_ref(voice.sample_pitch, voice.layer).path).exists():
                 write_piano_sample(root, voice.sample_pitch, voice.layer)
     return SampleStore(root, download=False)
