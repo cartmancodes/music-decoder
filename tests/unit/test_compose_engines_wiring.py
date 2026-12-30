@@ -104,6 +104,20 @@ def test_the_request_is_built_once_per_compose(monkeypatch):
     assert len(calls) == 1
 
 
+def test_the_pick_is_validated_once_per_compose(monkeypatch):
+    calls = []
+    real = scoring.validate_pick
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(api, "validate_pick", counting)
+    monkeypatch.setattr(scoring, "validate_pick", counting)
+    api.arrange(SCALE, PROG, bars_per_chord=2, seed=5, candidates=6, melody_engine="tune")
+    assert len(calls) == 1
+
+
 def test_an_engine_that_takes_no_prior_refuses_a_melody_model(monkeypatch):
     _stand_in(monkeypatch, "tune", takes_prior=False)
     with pytest.raises(ValueError) as e:

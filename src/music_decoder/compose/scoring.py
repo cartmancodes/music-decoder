@@ -103,15 +103,19 @@ def candidate_seeds(seed: int, n: int) -> tuple[int, ...]:
     )
 
 
-def validate_pick(melody_pick: str, melody_engine: str) -> None:
+def validate_pick(melody_pick: str, melody_engine: str | None, *, quote: str = '"') -> None:
     """``ValueError`` unless ``melody_pick`` is a pick that ``melody_engine``'s
-    melodies can be ranked by."""
+    melodies can be ranked by; with ``melody_engine=None`` (nothing is ranked)
+    only the pick's name is checked. ``quote`` quotes the names in the message
+    of an engine the phrase pick cannot rank."""
     if melody_pick not in get_args(MelodyPick):
         raise ValueError(f"melody_pick must be 'bands' or 'phrase', got {melody_pick!r}")
+    if melody_engine is None or melody_pick != "phrase":
+        return
     phrase_engines = engines.names_with(lambda t: t.phrase_pick)
-    if melody_pick == "phrase" and melody_engine not in phrase_engines:
-        names = engines.quoted(phrase_engines, quote='"')
-        raise ValueError(f'melody_pick="phrase" needs melody_engine={names}')
+    if melody_engine not in phrase_engines:
+        names = engines.quoted(phrase_engines, quote=quote)
+        raise ValueError(f"melody_pick={quote}phrase{quote} needs melody_engine={names}")
 
 
 def score_arrangement(
@@ -137,6 +141,33 @@ def score_arrangement(
     :func:`phrase_distances`) passes it as ``phrase_dist``.
     """
     validate_pick(melody_pick, melody_engine)
+    return score_checked(
+        arr,
+        progression,
+        bars_per_chord=bars_per_chord,
+        tempo_bpm=tempo_bpm,
+        tuning=tuning,
+        scale=scale,
+        melody_engine=melody_engine,
+        melody_pick=melody_pick,
+        phrase_dist=phrase_dist,
+    )
+
+
+def score_checked(
+    arr: Arrangement,
+    progression: Sequence[ChordSymbol],
+    *,
+    bars_per_chord: int,
+    tempo_bpm: float,
+    tuning: Tuning,
+    scale: Scale | None,
+    melody_engine: MelodyEngine,
+    melody_pick: MelodyPick,
+    phrase_dist: float | None,
+) -> float:
+    """:func:`score_arrangement` of a pick its caller has checked with
+    :func:`validate_pick` once for all its candidates."""
     # Membership, not engines.traits(melody_engine): an unknown name stays on the rules path.
     if melody_engine in engines.names_with(lambda t: t.score_terms == "bands"):
         if scale is None:

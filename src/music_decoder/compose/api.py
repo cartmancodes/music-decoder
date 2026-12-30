@@ -10,7 +10,7 @@ import tempfile
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import Any, Literal
 
 import numpy as np
 import pretty_midi
@@ -38,7 +38,12 @@ from music_decoder.compose.model import MelodyPick as MelodyPick
 from music_decoder.compose.model import Piece, Sound, Style
 from music_decoder.compose.performance import humanize, let_ring, shape_dynamics
 from music_decoder.compose.rules import cadence_pc
-from music_decoder.compose.scoring import candidate_seeds, phrase_distances, score_arrangement
+from music_decoder.compose.scoring import (
+    candidate_seeds,
+    phrase_distances,
+    score_checked,
+    validate_pick,
+)
 from music_decoder.compose.shapes import choose_bar_shapes, repair_identity
 from music_decoder.compose.tabtext import render_composition_tab, render_fingerstyle_tab
 from music_decoder.compose.tune_stats import load_tune_stats
@@ -113,12 +118,8 @@ def _validate_candidates(candidates: int) -> None:
 def _validate_pick(melody_pick: str, melody_engine: str, style: str) -> None:
     """``ValueError`` for an unknown engine (any style), an unknown pick, or,
     for fingerstyle, the phrase pick with an engine it cannot rank."""
-    traits = engines.traits(melody_engine)
-    if melody_pick not in get_args(MelodyPick):
-        raise ValueError(f"melody_pick must be 'bands' or 'phrase', got {melody_pick!r}")
-    if style == "fingerstyle" and melody_pick == "phrase" and not traits.phrase_pick:
-        phrase_engines = engines.quoted(engines.names_with(lambda t: t.phrase_pick))
-        raise ValueError(f"melody_pick='phrase' needs melody_engine={phrase_engines}")
+    engines.traits(melody_engine)
+    validate_pick(melody_pick, melody_engine if style == "fingerstyle" else None, quote="'")
 
 
 def _validate_prior(wants_prior: bool, melody_engine: str, style: str) -> None:
@@ -390,8 +391,8 @@ def _ranked_candidates(
                 tempo_bpm=piece.tempo_bpm,
             )
         )
-    scores = [
-        score_arrangement(
+    scores = [  # the pick was validated with the request
+        score_checked(
             a,
             piece.progression,
             bars_per_chord=piece.bars_per_chord,

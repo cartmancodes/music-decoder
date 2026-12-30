@@ -667,7 +667,7 @@ arrange(...)                                   # pure: no files, no YAML
   │     arrange_fingerstyle(...)               # melody tab + accompaniment tab, bar by bar
   │     repair_identity(...)                   # re-voice bars that still miss a tone
   │     shape_dynamics(...); let_ring(...)     # velocities and lengths (still on the grid)
-  │   score_arrangement(..., melody_engine=)   # the symbolic score of each candidate
+  │   score_checked(..., melody_engine=)       # the symbolic score of each candidate
   │ keep the best candidate (ties: the lowest k)
   ▼
 Arrangement(melody, voicings, accompaniment, melody_tab,
@@ -724,12 +724,11 @@ fingerstyle-only normalisation once, into a frozen `_Options`),
 `_ranked_candidates()` (or `_rank_by_audio()` with `--rank-audio`),
 `_take_folder()`, `_render_wav()`, `_ascii_tab()` and `_metadata()`. The
 `api.py` melody-engine and melody-pick checks run once per call, in
-`_resolve_options()`; `scoring.validate_pick` also runs inside
-`score_arrangement`, so once per scored candidate. `compose/api.py`
-(`_validate_pick`) and `compose/scoring.py` (`validate_pick`, the scoring
-side's own check) each keep their own error wording, because the CLI prints
-the `api.py` message. The tests pin `scoring.py`'s wording exactly and
-`api.py`'s only loosely (they match on the parameter name).
+`_resolve_options()`. The pick check is `scoring.validate_pick` on both
+sides, each with its own quote character in the message: `api.py`
+(`_validate_pick`) quotes with `'`, the wording the CLI prints, and
+`score_arrangement` with `"`. The candidates of a call are scored with
+`scoring.score_checked`, which does not check the pick again.
 
 `compose()` is fully synchronous. Determinism: the randomness is
 `numpy.random.default_rng(seed)` inside the melody generator (every

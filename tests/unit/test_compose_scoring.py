@@ -123,6 +123,19 @@ def test_validate_pick_refuses_the_phrase_pick_for_an_engine_that_lacks_it():
     assert validate_pick("phrase", "tune") is None
 
 
+def test_validate_pick_quotes_as_asked_and_checks_only_the_name_without_an_engine():
+    with pytest.raises(ValueError) as refused:
+        validate_pick("phrase", "rules", quote="'")
+    assert str(refused.value) == (
+        "melody_pick='phrase' needs melody_engine="
+        "'tune', 'imitation', 'diffusion' or 'rhythm-pitch'"
+    )
+    with pytest.raises(ValueError) as unknown:
+        validate_pick("best", None, quote="'")
+    assert str(unknown.value) == "melody_pick must be 'bands' or 'phrase', got 'best'"
+    assert validate_pick("phrase", None) is None
+
+
 def test_score_arrangement_refuses_the_phrase_pick_for_an_engine_that_lacks_it():
     arr = arrange(Scale("C", "major"), PROG8, seed=4)
     kwargs = {"bars_per_chord": 1, "tempo_bpm": 100.0, "tuning": STANDARD_EADGBE}
