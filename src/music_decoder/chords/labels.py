@@ -24,17 +24,17 @@ _QUALITY_MAP: dict[str, str] = {
     "min": "min",
     "7": "7",
     "maj7": "maj7",
-    "min7": "min7",  # Phase B-3: now first-class
-    "dim": "dim",  # Phase B-3
-    "sus4": "sus4",  # Phase B-3
-    "aug": "aug",  # Phase B-3
+    "min7": "min7",  # in templates.QUALITIES
+    "dim": "dim",  # in templates.QUALITIES
+    "sus4": "sus4",  # in templates.QUALITIES
+    "aug": "aug",  # in templates.QUALITIES
     # Conservative downgrades — same root / third / fifth as our vocabulary.
     "minmaj7": "min7",  # close enough for chord recognition purposes
     "maj6": "maj",
     "min6": "min",
     "9": "7",
     "maj9": "maj7",
-    "min9": "min7",  # promoted to its own quality
+    "min9": "min7",  # the 9th is dropped
     "11": "7",
     "13": "7",
     "sus2": "sus4",  # both suspensions; sus4 covers it acceptably
