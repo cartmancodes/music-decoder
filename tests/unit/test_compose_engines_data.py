@@ -78,6 +78,17 @@ def test_the_state_under_a_prefix_is_float32_without_the_prefix(tmp_path):
     assert state["a"].tolist() == [0.0, 1.0, 2.0]
 
 
+def test_the_state_takes_the_dtype_asked_for(tmp_path):
+    import torch
+
+    path = tmp_path / "x.npz"
+    np.savez(path, **{"w.a": np.array([0.5, 1.25], dtype=np.float16), "v.b": np.ones(2)})
+    state = data.read_npz(path, lambda z: data.float32_state(z, "w.", np.float64))
+    assert list(state) == ["a"]
+    assert state["a"].dtype == torch.float64
+    assert state["a"].tolist() == [0.5, 1.25]
+
+
 def test_the_module_loads_no_torch():
     code = (
         "import sys\n"

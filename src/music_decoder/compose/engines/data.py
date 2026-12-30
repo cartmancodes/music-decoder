@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import numpy as np
 
@@ -38,13 +38,16 @@ def read_npz(path: Path, build: Callable[[NpzFile], T]) -> T:
         raise CompositionError(f"melody engine data not readable: {path} ({exc})") from exc
 
 
-def float32_state(z: NpzFile, prefix: str) -> dict[str, torch.Tensor]:
-    """The arrays of ``z`` whose names start with ``prefix``, as float32 tensors
-    named without it, in the file's order: a network's state dict."""
+def float32_state(
+    z: NpzFile, prefix: str, dtype: type[np.floating[Any]] = np.float32
+) -> dict[str, torch.Tensor]:
+    """The arrays of ``z`` whose names start with ``prefix``, as float32 (or
+    ``dtype``) tensors named without it, in the file's order: a network's state
+    dict."""
     import torch
 
     return {
-        k[len(prefix) :]: torch.from_numpy(np.asarray(z[k], dtype=np.float32))
+        k[len(prefix) :]: torch.from_numpy(np.asarray(z[k], dtype=dtype))
         for k in z.files
         if k.startswith(prefix)
     }

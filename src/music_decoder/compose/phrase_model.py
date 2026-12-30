@@ -20,6 +20,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from music_decoder.compose.engines.data import float32_state
 from music_decoder.compose.phrase_tokens import (
     CONDITION_KEYS,
     CONDITION_SIZES,
@@ -289,7 +290,7 @@ def load_phrase_model(path: Path | None = None) -> PhraseModel:
     if not path.is_file():
         raise PhraseModelError(f"phrase model weights not found: {path}")
     try:
-        import torch
+        import torch  # noqa: F401 - a missing torch is its own error, before the file is read
     except ImportError as exc:  # pragma: no cover - torch is a core dependency
         raise PhraseModelError(
             f"the phrase model at {path} needs torch, which is not installed"
@@ -298,11 +299,7 @@ def load_phrase_model(path: Path | None = None) -> PhraseModel:
         raw = path.read_bytes()
         with np.load(path, allow_pickle=False) as z:
             meta = PhraseMeta.from_json(str(z["meta"][0]))
-            state = {
-                k[len(_PREFIX) :]: torch.from_numpy(z[k].astype(np.float64))
-                for k in z.files
-                if k.startswith(_PREFIX)
-            }
+            state = float32_state(z, _PREFIX, np.float64)
             figures = np.asarray(z["figures"], dtype=np.uint32)
         net = make_net(meta.arch, meta.vocab).double()
         net.load_state_dict(state)

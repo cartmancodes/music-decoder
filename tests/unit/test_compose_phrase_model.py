@@ -155,3 +155,17 @@ def test_old_meta_without_aim_reads_with_the_default():
     raw = json.loads(tiny_meta().to_json())
     del raw["aim"]
     assert pm.PhraseMeta.from_json(json.dumps(raw)).aim == "all held-out songs"
+
+
+def test_shipped_weights_load_to_the_same_network():
+    import hashlib
+
+    m = pm.load_phrase_model(pm.WEIGHTS_PATH)
+    assert m.weights_hash == "9070f033c2b2"
+    state = m.net.state_dict()
+    assert {str(v.dtype) for v in state.values()} == {"torch.float64"}
+    digest = hashlib.sha256()
+    for name, value in state.items():
+        digest.update(name.encode())
+        digest.update(value.detach().cpu().numpy().tobytes())
+    assert digest.hexdigest()[:12] == "87cb1e096fed"
