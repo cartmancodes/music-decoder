@@ -1,6 +1,6 @@
 import pytest
 
-from music_decoder.types import VALID_TONICS, ChordSymbol, Scale
+from music_decoder.types import VALID_TONICS, ChordSymbol, Scale, tonic_index
 
 
 def test_scale_parse_major():
@@ -72,3 +72,34 @@ def test_chord_intervals_cover_exactly_the_detector_qualities():
 
     assert CHORD_INTERVALS["min7"] == (0, 3, 7, 10)
     assert set(CHORD_INTERVALS) == set(QUALITIES)
+
+
+@pytest.mark.parametrize(
+    ("name", "index"),
+    [
+        ("C", 0),
+        ("C#", 1),
+        ("Db", 1),
+        ("D", 2),
+        ("D#", 3),
+        ("Eb", 3),
+        ("E", 4),
+        ("F", 5),
+        ("F#", 6),
+        ("Gb", 6),
+        ("G", 7),
+        ("G#", 8),
+        ("Ab", 8),
+        ("A", 9),
+        ("A#", 10),
+        ("Bb", 10),
+        ("B", 11),
+    ],
+)
+def test_tonic_index_reads_all_17_spellings(name, index):
+    assert tonic_index(name) == index
+
+
+def test_tonic_index_refuses_an_unknown_name():
+    with pytest.raises(ValueError, match=r"x not in tuple"):
+        tonic_index("H")

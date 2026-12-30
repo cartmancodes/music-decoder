@@ -26,7 +26,7 @@ import numpy as np
 
 from music_decoder.corpus.files import whole_file
 from music_decoder.errors import BeatTrackingError
-from music_decoder.types import FLAT_TO_SHARP, VALID_TONICS, BeatGrid, ChordSegment, KeyEstimate
+from music_decoder.types import BeatGrid, ChordSegment, KeyEstimate, tonic_index
 
 ANALYSIS_VERSION = 1
 CONTOUR_HOP_S = 0.01
@@ -182,12 +182,8 @@ DEFAULT_STEPS = AnalysisSteps(
 )
 
 
-def _pc(name: str) -> int:
-    return VALID_TONICS.index(FLAT_TO_SHARP.get(name, name))
-
-
 def _chord_row(seg: ChordSegment) -> ChordRow:
-    root = -1 if seg.root == "N" else _pc(seg.root)
+    root = -1 if seg.root == "N" else tonic_index(seg.root)
     return (float(seg.start_s), float(seg.end_s), root, str(seg.quality))
 
 
@@ -254,7 +250,7 @@ def _analyze(wav: Path, video_id: str, steps: AnalysisSteps) -> Analysis:
         downbeat_times_s=np.asarray(grid.downbeat_times_s, dtype=np.float64),
         meter=int(grid.ts_numerator),
         tempo_bpm=float(grid.tempo_bpm),
-        key_tonic_pc=_pc(key.tonic),
+        key_tonic_pc=tonic_index(key.tonic),
         key_mode=key.mode,
         key_margin=float(key.margin),
         chords=[_chord_row(seg) for seg in segments],

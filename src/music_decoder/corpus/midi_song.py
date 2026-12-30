@@ -33,7 +33,7 @@ from music_decoder.corpus.gates import DEFAULT_GATES, GateConfig, check
 from music_decoder.corpus.phrases import label_phrases
 from music_decoder.errors import MusicDecoderError
 from music_decoder.key import estimate_key
-from music_decoder.types import FLAT_TO_SHARP, VALID_TONICS
+from music_decoder.types import tonic_index
 
 MelodySignal = Literal["name", "lyrics", "picked"]
 Picker = Callable[
@@ -224,7 +224,7 @@ def _key_of(pm: pretty_midi.PrettyMIDI) -> tuple[int, Literal["major", "minor"],
     starts, ends, pcs = _pitched_notes(pitched)
     profile = np.bincount(pcs, weights=ends - starts, minlength=12).astype(np.float64)
     key = estimate_key(profile)
-    tonic = VALID_TONICS.index(FLAT_TO_SHARP.get(key.tonic, key.tonic))
+    tonic = tonic_index(key.tonic)
     return tonic, key.mode, float(key.margin)
 
 

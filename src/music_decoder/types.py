@@ -34,6 +34,12 @@ VALID_TONICS: tuple[str, ...] = (
 )
 FLAT_TO_SHARP: dict[str, str] = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
 
+
+def tonic_index(name: str) -> int:
+    """Pitch class (C=0 … B=11) of a tonic or root name, sharp or flat."""
+    return VALID_TONICS.index(FLAT_TO_SHARP.get(name, name))
+
+
 ChordQuality = Literal["maj", "min", "maj7", "min7", "7", "dim", "sus4", "aug"]
 
 # Chord quality -> semitone offsets above the root.
