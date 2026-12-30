@@ -20,9 +20,9 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
-from dataclasses import asdict, is_dataclass, replace
+from dataclasses import asdict, dataclass, is_dataclass, replace
 from pathlib import Path
-from typing import cast, get_args
+from typing import Any, cast, get_args
 
 import click
 from click.core import ParameterSource
@@ -553,9 +553,7 @@ def cli_productionize(
                 progress=progress,
                 tempo_bpm=tempo,
             )
-    except MusicDecoderError as e:
-        raise click.ClickException(str(e)) from e
-    except ValueError as e:
+    except (MusicDecoderError, ValueError) as e:
         raise click.ClickException(str(e)) from e
 
     _echo_production(result, fmt)
@@ -686,40 +684,66 @@ def cli_fetch_models(no_demucs: bool, no_soundfont: bool, composer_models: bool)
     """
     from music_decoder import assets
 
-    rc = 0
+    steps: list[_ModelStep] = []
     if not no_demucs:
-        click.echo("Demucs htdemucs_6s weights ...")
-        try:
-            assets.fetch_demucs()
-            click.echo("  OK (cached)")
-        except Exception as e:
-            click.echo(f"  FAILED: {e}")
-            rc = 1
+        steps.append(
+            _ModelStep("Demucs htdemucs_6s weights", assets.fetch_demucs, lambda _: " (cached)")
+        )
     if not no_soundfont:
-        click.echo("GeneralUser GS soundfont ...")
-        try:
-            path = assets.fetch_soundfont()
-            click.echo(f"  OK: {path}")
-        except Exception as e:
-            click.echo(f"  FAILED: {e} (the bundled TimGM6mb soundfont will be used)")
-            rc = 1
+        bundled = " (the bundled TimGM6mb soundfont will be used)"
+        steps.append(
+            _ModelStep(
+                "GeneralUser GS soundfont",
+                assets.fetch_soundfont,
+                lambda path: f": {path}",
+                failed=bundled,
+                import_failed=bundled,
+            )
+        )
     if composer_models:
-        composer = [
-            (f"Audiobox Aesthetics weights ({assets.AUDIOBOX_REPO})", assets.fetch_audiobox),
-            (f"Anticipatory Music Transformer weights ({assets.AMT_REPO})", assets.fetch_amt),
+        steps += [
+            _ModelStep(
+                f"Audiobox Aesthetics weights ({assets.AUDIOBOX_REPO})",
+                assets.fetch_audiobox,
+                _path_and_size,
+                import_failed=_ML_EXTRA,
+            ),
+            _ModelStep(
+                f"Anticipatory Music Transformer weights ({assets.AMT_REPO})",
+                assets.fetch_amt,
+                _path_and_size,
+                import_failed=_ML_EXTRA,
+            ),
         ]
-        for label, fetch in composer:
-            click.echo(f"{label} ...")
-            try:
-                path = fetch()
-                click.echo(f"  OK: {path} ({_folder_mb(path):.1f} MB)")
-            except ImportError as e:
-                click.echo(f'  FAILED: {e}; install the ml extra: pip install -e ".[ml]"')
-                rc = 1
-            except Exception as e:
-                click.echo(f"  FAILED: {e}")
-                rc = 1
+    rc = 0
+    for step in steps:
+        click.echo(f"{step.label} ...")
+        try:
+            result = step.fetch()
+            click.echo(f"  OK{step.ok(result)}")
+        except Exception as e:
+            note = step.import_failed if isinstance(e, ImportError) else step.failed
+            click.echo(f"  FAILED: {e}{note}")
+            rc = 1
     sys.exit(rc)
+
+
+_ML_EXTRA = '; install the ml extra: pip install -e ".[ml]"'
+
+
+@dataclass(frozen=True)
+class _ModelStep:
+    """One download of ``fetch-models``: its line, and what follows "OK" or "FAILED: <error>"."""
+
+    label: str
+    fetch: Callable[[], Any]
+    ok: Callable[[Any], str]  # given what fetch returned
+    failed: str = ""
+    import_failed: str = ""  # after an ImportError
+
+
+def _path_and_size(path: Path) -> str:
+    return f": {path} ({_folder_mb(path):.1f} MB)"
 
 
 def _folder_mb(path: Path) -> float:
