@@ -119,6 +119,26 @@ def _voicing_cost(
     return shape + _movement(prev, voicing)
 
 
+def _closest(
+    options: Sequence[tuple[int, ...]],
+    h: BarHarmony,
+    prev: tuple[int, ...] | None,
+    centre: float,
+) -> tuple[int, ...]:
+    """The voicing of ``h`` in ``options`` that moves least from ``prev``.
+
+    Only voicings of ``prev``'s size are weighed when there are any; with no
+    ``prev`` (or none of its size) every option is, scored without movement.
+    """
+    same_size = [o for o in options if prev is None or len(o) == len(prev)] or options
+    return min(
+        same_size,
+        key=lambda o: _voicing_cost(
+            o, h, prev if prev is None or len(o) == len(prev) else None, centre
+        ),
+    )
+
+
 def right_hand_options(
     h: BarHarmony, cfg: ComposerArrangeConfig, ceiling: int | None = None
 ) -> list[tuple[int, ...]]:
@@ -157,13 +177,7 @@ def voice_led_voicings(
         chosen: list[tuple[int, ...]] = []
         prev = first_prev
         for h, opts in zip(harmonies, options, strict=True):
-            same_size = [o for o in opts if prev is None or len(o) == len(prev)] or opts
-            best = min(
-                same_size,
-                key=lambda o: _voicing_cost(
-                    o, h, prev if prev is None or len(o) == len(prev) else None, centre
-                ),
-            )
+            best = _closest(opts, h, prev, centre)
             chosen.append(best)
             prev = best
         return chosen
@@ -178,12 +192,7 @@ def resolve_voicing(
     """The right-hand voicing of ``h`` that moves least from ``prev`` (a final
     chord resolving from the last chord of the loop)."""
     centre = (cfg.rh_low + cfg.rh_high) / 2.0
-    options = right_hand_options(h, cfg)
-    same_size = [o for o in options if len(o) == len(prev)] or options
-    return min(
-        same_size,
-        key=lambda o: _voicing_cost(o, h, prev if len(o) == len(prev) else None, centre),
-    )
+    return _closest(right_hand_options(h, cfg), h, prev, centre)
 
 
 def tonic_harmony(
